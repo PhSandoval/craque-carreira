@@ -796,11 +796,16 @@ export function generateTeamLineupAndBench(
 
       usedSquadIds.add(match.id);
       const isNewSigning = signingPlayerIds.has(match.id);
+      const usedNumbers = starters.map(s => s.number);
+      const starterNum =
+        match.number && match.number > 0 && !usedNumbers.includes(match.number)
+          ? match.number
+          : getJerseyNumberForPosition(pos, usedNumbers);
 
       starters.push({
         id: match.id,
         name: match.name,
-        number: getJerseyNumberForPosition(pos, starters.map(s => s.number)),
+        number: starterNum,
         position: pos,
         ovr: match.ovr,
         stamina: Math.floor(Math.random() * 8) + 92,
@@ -829,11 +834,16 @@ export function generateTeamLineupAndBench(
     if (match) {
       usedSquadIds.add(match.id);
       const isNewSigning = signingPlayerIds.has(match.id);
+      const usedNumbers = starters.map(s => s.number);
+      const compatNum =
+        match.number && match.number > 0 && !usedNumbers.includes(match.number)
+          ? match.number
+          : getJerseyNumberForPosition(pos, usedNumbers);
 
       starters.push({
         id: match.id,
         name: match.name,
-        number: getJerseyNumberForPosition(pos, starters.map(s => s.number)),
+        number: compatNum,
         position: pos,
         ovr: Math.max(58, match.ovr - 2),
         stamina: Math.floor(Math.random() * 8) + 92,
@@ -890,13 +900,19 @@ export function generateTeamLineupAndBench(
     });
   }
 
-  // Jogadores restantes do elenco real
+  // Jogadores restantes do elenco real (até 9 reservas reais no banco)
   for (const p of squad) {
+    if (bench.length >= 9) break;
     if (!usedSquadIds.has(p.id)) {
+      const usedNumbers = [...starters, ...bench].map(s => s.number);
+      const benchNum =
+        p.number && p.number > 0 && !usedNumbers.includes(p.number)
+          ? p.number
+          : getJerseyNumberForPosition(p.position, usedNumbers);
       bench.push({
         id: p.id,
         name: p.name,
-        number: getJerseyNumberForPosition(p.position, [...starters, ...bench].map(s => s.number)),
+        number: benchNum,
         position: p.position,
         ovr: p.ovr,
         stamina: 100,

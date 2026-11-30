@@ -1,5 +1,6 @@
 import { Club, WorldTransferEvent } from '../types';
 import { LEAGUES } from './leagues';
+import { applyRealSquad2026ToClub } from './realSquads2026';
 
 const RAW_CLUBS: Record<string, Club> = {
   // ==========================================
@@ -7728,6 +7729,9 @@ const RAW_CLUBS: Record<string, Club> = {
     ]
   },
 };
+
+// Aplica o plantel oficial completo e técnicos atualizados (2026) em todos os clubes cadastrados
+Object.values(RAW_CLUBS).forEach(applyRealSquad2026ToClub);
 
 /**
  * Proxy inteligente que busca clubes por qualquer chave:

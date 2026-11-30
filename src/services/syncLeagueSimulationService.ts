@@ -1,6 +1,7 @@
 import { Club, LeagueStanding, PlayerProfile } from '../types';
 import { CLUBS } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
+import { applyRealSquad2026ToClub } from '../data/realSquads2026';
 import { SUPPLEMENTAL_LEAGUE_TABLES, CONTINENTAL_ONLY_CLUBS, getClubCompetitions } from './tournamentService';
 
 const ACTIVE_LEAGUES_STORAGE_KEY = 'craque_active_leagues_v2';
@@ -191,6 +192,7 @@ export function ensureSupplementalClubsHydrated(): void {
             { id: `${entry.id}_ca`, name: `${entry.shortName} Artilheiro`, position: 'CA', ovr: baseOvr + 2, age: 26, nationality: country, flag, marketValueEur: 4.0, isStar: true }
           ]
         };
+        applyRealSquad2026ToClub(newClub);
         (CLUBS as any)[entry.name] = newClub;
       }
     });
@@ -238,6 +240,7 @@ export function ensureSupplementalClubsHydrated(): void {
           { id: `${cEntry.id}_gk`, name: `${cEntry.shortName} Goleiro`, position: 'GOL', ovr: baseOvr + 1, age: 28, nationality: cEntry.country, flag: cEntry.flag, marketValueEur: 2.5 }
         ]
       };
+      applyRealSquad2026ToClub(contClub);
       (CLUBS as any)[cEntry.name] = contClub;
     });
   }

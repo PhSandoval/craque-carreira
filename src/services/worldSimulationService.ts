@@ -17,7 +17,7 @@ import {
   ensureSupplementalClubsHydrated
 } from './syncLeagueSimulationService';
 
-const WORLD_STATE_STORAGE_KEY = 'craque_world_state_v1';
+const WORLD_STATE_STORAGE_KEY = 'craque_world_state_v2';
 
 export function getActiveLeagueIds(): string[] {
   return getUnifiedActiveLeagueIds();

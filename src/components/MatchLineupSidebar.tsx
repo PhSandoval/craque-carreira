@@ -174,7 +174,7 @@ export const MatchLineupSidebar: React.FC<MatchLineupSidebarProps> = ({
             Banco ({bench.length})
           </span>
           <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-300">
-            {bench.slice(0, 5).map(sub => (
+            {bench.slice(0, 9).map(sub => (
               <span
                 key={sub.id}
                 className="bg-white/[0.04] px-2 py-0.5 rounded-md"

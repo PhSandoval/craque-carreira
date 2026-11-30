@@ -340,6 +340,7 @@ export interface TeammateAffinity {
 export interface RealPlayer {
   id: string;
   name: string;
+  number?: number;
   position: Position;
   ovr: number;
   age: number;
