@@ -372,11 +372,31 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (Math.random() < 0.45) {
-        const fixture = getNextMatchFixture(nextPlayer);
-        generateRandomCareerOpportunity(nextPlayer, effectiveMatchDay, apiKey, {
-          opponentName: fixture.opponent.name
-        }).then(opp => {
+      const totalPlayedGames =
+        (nextPlayer.history || []).reduce((acc, h) => acc + (h.games || 0), 0) +
+        (nextPlayer.currentSeasonStats?.games || 0);
+
+      if (totalPlayedGames >= 1 && Math.random() < 0.45) {
+        const lastPlayed = (nextPlayer.matchHistory || [])
+          .filter(m => !m.skippedReason)
+          .slice(-1)[0];
+        generateRandomCareerOpportunity(
+          nextPlayer,
+          effectiveMatchDay,
+          apiKey,
+          lastPlayed
+            ? {
+                opponentName: lastPlayed.opponentName,
+                playerGoals: lastPlayed.goals,
+                playerAssists: lastPlayed.assists,
+                playerRating: lastPlayed.rating,
+                playerScore: lastPlayed.playerTeamScore,
+                opponentScore: lastPlayed.opponentTeamScore,
+                hadYellowCard: lastPlayed.yellowCard,
+                hadRedCard: lastPlayed.redCard
+              }
+            : undefined
+        ).then(opp => {
           if (opp) {
             setPlayer(curr => (curr ? { ...curr, activeOpportunity: opp } : null));
             setShowOpportunityModal(true);

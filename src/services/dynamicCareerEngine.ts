@@ -297,6 +297,89 @@ Responda ESTRITAMENTE em JSON com 4 campos curtos e vívidos (máx 2 frases cada
   return null;
 }
 
+export interface OpportunityEligibility {
+  allowedThemes: ('scout' | 'sponsorship' | 'locker_room')[];
+  totalCareerGames: number;
+  seasonGames: number;
+  recentAvgRating: number;
+  recentGoalContrib: number;
+  isAlreadyInEurope: boolean;
+}
+
+const EUROPE_COUNTRIES = new Set([
+  'Inglaterra',
+  'Espanha',
+  'Alemanha',
+  'Itália',
+  'França',
+  'Portugal',
+  'Holanda',
+  'Turquia',
+  'Escócia',
+  'Bélgica',
+  'Grécia',
+  'Rússia'
+]);
+
+/**
+ * Avalia com rigor quais tipos de acontecimentos fazem sentido considerando partidas reais disputadas,
+ * média recente em campo, participações em gol e localização geográfica do clube atual.
+ */
+export function getEligibleOpportunityThemes(
+  player: PlayerProfile,
+  matchContext?: RecentMatchContext
+): OpportunityEligibility {
+  const clubObj = findClub(player.currentClub);
+  const seasonGames = player.currentSeasonStats?.games || 0;
+  const pastGames = (player.history || []).reduce((acc, h) => acc + (h.games || 0), 0);
+  const totalCareerGames = pastGames + seasonGames;
+
+  const playedEntries = (player.matchHistory || []).filter(
+    m => !m.skippedReason && (m.minutesPlayed === undefined || m.minutesPlayed > 0)
+  );
+  const recentMatches = playedEntries.slice(-5);
+
+  let recentAvgRating = 0;
+  if (recentMatches.length > 0) {
+    recentAvgRating =
+      recentMatches.reduce((sum, m) => sum + (m.rating || 6.5), 0) / recentMatches.length;
+  } else if (seasonGames > 0 && (player.currentSeasonStats?.ratingSum || 0) > 0) {
+    recentAvgRating = (player.currentSeasonStats?.ratingSum || 0) / seasonGames;
+  } else if (totalCareerGames > 0) {
+    recentAvgRating = matchContext?.playerRating ?? 0;
+  }
+
+  const recentGoalContrib =
+    recentMatches.length > 0
+      ? recentMatches.reduce((sum, m) => sum + (m.goals || 0) + (m.assists || 0), 0)
+      : (matchContext?.playerGoals || 0) + (matchContext?.playerAssists || 0);
+
+  const canScout =
+    totalCareerGames >= 3 &&
+    (recentAvgRating >= 7.0 || recentGoalContrib >= 2 || player.ovr >= 74);
+
+  const canSponsorship =
+    totalCareerGames >= 2 &&
+    (recentAvgRating >= 6.8 ||
+      (player.currentSeasonStats?.goals || 0) + (player.currentSeasonStats?.assists || 0) >= 1 ||
+      player.ovr >= 72);
+
+  const allowedThemes: ('scout' | 'sponsorship' | 'locker_room')[] = ['locker_room'];
+  if (canSponsorship) allowedThemes.push('sponsorship');
+  if (canScout) allowedThemes.push('scout');
+
+  const isAlreadyInEurope = EUROPE_COUNTRIES.has(clubObj?.country || '');
+
+  return {
+    allowedThemes,
+    totalCareerGames,
+    seasonGames,
+    recentAvgRating,
+    recentGoalContrib,
+    isAlreadyInEurope
+  };
+}
+
 /**
  * Gera acontecimentos aleatórios e oportunidades de carreira entre as rodadas.
  * Conecta com o Google Gemini 2.5 Flash para criar dilemas e oportunidades inéditos
@@ -308,6 +391,11 @@ export async function generateRandomCareerOpportunity(
   apiKey?: string,
   matchContext?: RecentMatchContext
 ): Promise<CareerOpportunity | null> {
+  const eligibility = getEligibleOpportunityThemes(player, matchContext);
+  if (eligibility.totalCareerGames === 0) {
+    return null;
+  }
+
   const clubObj = findClub(player.currentClub);
   const coachName = clubObj.coachName || 'Comissão Técnica';
   const squad = clubObj.squad || [];
@@ -322,7 +410,19 @@ export async function generateRandomCareerOpportunity(
 - Levou Cartão Amarelo: ${matchContext.hadYellowCard ? 'Sim (em dividida ou discussão)' : 'Não'}
 - Foi Expulso (Vermelho): ${matchContext.hadRedCard ? 'Sim' : 'Não'}
 - Sofreu Alerta Médico / Lesão: ${matchContext.wasInjured ? 'Sim (sentiu desconforto no jogo)' : 'Não'}
-` : '- Sem dados da partida imediatamente anterior.';
+` : '- Sem dados detalhados da última partida.';
+
+  const allowedVertentesText = [
+    eligibility.allowedThemes.includes('scout')
+      ? `- 'scout' (Sondagens de Olheiros): Gigantes das Top 5 ligas europeias com observadores na tribuna após as últimas atuações reais (${eligibility.seasonGames} jogos, nota média ${eligibility.recentAvgRating.toFixed(1)}). ${eligibility.isAlreadyInEurope ? `ATENÇÃO: o jogador JÁ ATUA NA EUROPA (${clubObj.name} - ${clubObj.country}). NUNCA diga "abrir portas na Europa" ou "ir para a Europa"; fale de interesse de clubes das Top 5 ligas europeias (Premier League, Bundesliga, La Liga).` : ''}`
+      : null,
+    eligibility.allowedThemes.includes('sponsorship')
+      ? `- 'sponsorship' (Contratos de Patrocínio & Marcas): Propostas comerciais de marcas esportivas (Nike, Adidas, Puma, Mizuno) com chuteiras exclusivas e bônus por metas.`
+      : null,
+    `- 'locker_room' (Dilemas de Vestiário & Política do Clube): Apoiar um companheiro experiente em crise que foi vaiado vs apoiar o treinador; disputa de batedor de pênalti; bastidores do elenco no CT.`
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const prompt = `Você é o Diretor Criativo e Roteirista de Bastidores do jogo RPG de futebol 'CRAQUE: Modo Carreira'.
 Crie um ACONTECIMENTO DE BASTIDORES & OPORTUNIDADE DE CARREIRA realista, vivo e contextual entre uma rodada e outra.
@@ -330,30 +430,28 @@ Crie um ACONTECIMENTO DE BASTIDORES & OPORTUNIDADE DE CARREIRA realista, vivo e 
 PERFIL DO JOGADOR:
 - Nome: ${player.name} "${player.surname}" (#${player.number})
 - Idade: ${player.age} anos | Posição: ${player.position} | OVR: ${player.ovr}
-- Clube Atual: ${player.currentClub} (Técnico: ${coachName})
+- Clube Atual: ${player.currentClub} (${clubObj.country} - Técnico: ${coachName})
 - Companheiro Veterano do Elenco: ${veteranTeammate}
 - Companheiro Jovem: ${youngTeammate}
 - Rodada da Temporada: ${round} de 38 (Ano ${player.seasonYear})
-- Histórico da Temporada Atual: ${player.currentSeasonStats?.games || 0} jogos, ${player.currentSeasonStats?.goals || 0} gols, ${player.currentSeasonStats?.assists || 0} assistências.
+- Jogos na Carreira: ${eligibility.totalCareerGames} (${eligibility.seasonGames} na temporada atual, ${player.currentSeasonStats?.goals || 0} gols, ${player.currentSeasonStats?.assists || 0} assistências, nota média recente ${eligibility.recentAvgRating.toFixed(1)}).
 - Confiança da Torcida: ${player.relationships?.fans ?? 70}% | Confiança do Técnico: ${player.relationships?.coach ?? 65}% | Vestiário: ${player.relationships?.teammates ?? 75}%
 ${matchSummary}
 
-ESCOLHA UMA DESTAS 3 VERTENTES DO FUTEBOL REAL:
-1. 'scout' (Sondagens de Olheiros): Clubes europeus gigantes (ex: Real Madrid, Chelsea, Arsenal, PSG, Brighton, Borussia Dortmund, Benfica, Porto) com observadores na tribuna após boas atuações, notícias no ge.globo ou contatos com o empresário.
-2. 'sponsorship' (Contratos de Patrocínio & Marcas): Propostas oficiais de marcas esportivas (Nike, Adidas, Puma, Mizuno, marcas de isotônicos ou campanhas comerciais) com bônus financeiros, chuteiras exclusivas ou exigências de marketing.
-3. 'locker_room' (Dilemas de Vestiário & Política do Clube): Apoiar um companheiro experiente em crise que foi vaiado vs apoiar o treinador que quer barrá-lo; disputa de batedor de pênalti; vazamento de informações para a imprensa; companheiro chamando para festa antes de jogo decisivo.
+ESCOLHA ESTRITAMENTE UMA DESTAS VERTENTES ELEGÍVEIS AGORA:
+${allowedVertentesText}
 
-A situação deve ser CRUA, REALISTA e com vocabulário autêntico do futebol brasileiro. Não crie situações genéricas infantis.
+A situação deve ser CRUA, REALISTA e coerente com o número real de jogos e clube do atleta.
 Gere 3 OPÇÕES DE ESCOLHA com prós e contras reais (nenhuma opção deve ser 100% perfeita, todas têm consequências e trade-offs).
 
 Responda ESTRITAMENTE em formato JSON com esta estrutura:
 {
-  "type": "scout" | "sponsorship" | "locker_room",
+  "type": ${eligibility.allowedThemes.map(t => `"${t}"`).join(' | ')},
   "title": "Manchete impactante de bastidor",
   "subtitle": "Subtítulo contextual",
   "description": "Texto imersivo de 2 a 3 parágrafos curtos detalhando a situação com nomes reais e bastidores do clube.",
-  "source": "Fonte do acontecimento (ex: Fabrizio Romano / ge.globo / Mesa de Negociações / Vestiário Fechado)",
-  "badge": "TAG CURTA (ex: 🔍 OLHO EUROPEU / 👟 PATROCÍNIO NIKE / 👥 DILEMA NO VESTIÁRIO)",
+  "source": "${eligibility.isAlreadyInEurope ? 'Fabrizio Romano / Bastidores do Futebol Europeu' : 'ge.globo / Fabrizio Romano / Bastidores do Mercado'}",
+  "badge": "TAG CURTA (ex: 🔍 OLHO DO MERCADO / 👟 PATROCÍNIO NIKE / 👥 DILEMA NO VESTIÁRIO)",
   "badgeColor": "#F59E0B",
   "options": [
     {
@@ -382,10 +480,16 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
     apiKeyOverride: apiKey
   });
 
-  if (parsed && parsed.title && Array.isArray(parsed.options) && parsed.options.length >= 2) {
+  if (
+    parsed &&
+    parsed.title &&
+    Array.isArray(parsed.options) &&
+    parsed.options.length >= 2 &&
+    eligibility.allowedThemes.includes(parsed.type)
+  ) {
     return {
       id: `gemini_opp_${round}_${Date.now()}`,
-      type: parsed.type || 'scout',
+      type: parsed.type,
       title: parsed.title,
       subtitle: parsed.subtitle || 'Acontecimento de Carreira',
       description: parsed.description,
@@ -415,7 +519,7 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
   }
 
   // 2. Motor Procedural Vivo e Contextual (Fallback Imediato de Alta Fidelidade)
-  return generateProceduralCareerOpportunity(player, round, matchContext);
+  return generateProceduralCareerOpportunity(player, round, matchContext, eligibility);
 }
 
 /**
@@ -425,63 +529,91 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
 function generateProceduralCareerOpportunity(
   player: PlayerProfile,
   round: number,
-  matchContext?: RecentMatchContext
+  matchContext?: RecentMatchContext,
+  eligibilityArg?: OpportunityEligibility
 ): CareerOpportunity {
+  const eligibility = eligibilityArg || getEligibleOpportunityThemes(player, matchContext);
   const clubObj = findClub(player.currentClub);
   const coachName = clubObj.coachName || 'Comissão Técnica';
   const squad = clubObj.squad || [];
   const veteran = squad.find(s => s.age >= 28 && s.id !== player.id)?.name || 'Líder Experiente';
-  const captain = squad.find(s => s.position === 'ZAG' && s.id !== player.id)?.name || 'Capitão da Equipe';
   const playerGoals = matchContext?.playerGoals ?? 0;
   const isHighScorer = playerGoals >= 2 || (player.currentSeasonStats?.goals || 0) >= 3;
 
-  // Decide a temática com base no momento do atleta
-  const themes: ('scout' | 'sponsorship' | 'locker_room')[] = ['scout', 'sponsorship', 'locker_room'];
+  // Decide a temática ESTRITAMENTE dentre os temas elegíveis
+  const eligible = eligibility.allowedThemes;
   let chosenTheme: 'scout' | 'sponsorship' | 'locker_room' =
-    themes[Math.floor(Math.abs(round + (player.id?.length || 0))) % themes.length] || 'scout';
+    eligible[Math.floor(Math.abs(round + (player.id?.length || 0))) % eligible.length] || 'locker_room';
 
   if (isHighScorer && Math.random() < 0.6) {
-    chosenTheme = Math.random() < 0.5 ? 'scout' : 'sponsorship';
+    const perfThemes = eligible.filter(t => t === 'scout' || t === 'sponsorship');
+    if (perfThemes.length > 0) {
+      chosenTheme = perfThemes[Math.floor(Math.random() * perfThemes.length)];
+    }
   } else if (matchContext?.hadYellowCard || matchContext?.wasInjured) {
     chosenTheme = 'locker_room';
   }
 
-  // VERTENTE 1: SONDAGENS DE OLHEIROS & MERCADO EUROPEU
+  // VERTENTE 1: SONDAGENS DE OLHEIROS & MERCADO
   if (chosenTheme === 'scout') {
     const scoutClubs = [
-      { name: 'Chelsea FC', scout: 'Olheiro-chefe de América do Sul do Chelsea', league: 'Premier League', bonusEur: 2.5 },
+      {
+        name: 'Chelsea FC',
+        scout: eligibility.isAlreadyInEurope
+          ? 'Olheiro-chefe de Mercado Europeu do Chelsea'
+          : 'Olheiro-chefe de América do Sul do Chelsea',
+        league: 'Premier League',
+        bonusEur: 2.5
+      },
       { name: 'Borussia Dortmund', scout: 'Departamento de Captação do Dortmund', league: 'Bundesliga', bonusEur: 2.0 },
-      { name: 'Real Madrid', scout: 'Juni Calafat e equipe de scouts do Real Madrid', league: 'La Liga', bonusEur: 3.5 },
+      { name: 'Real Madrid CF', scout: 'Juni Calafat e equipe de scouts do Real Madrid', league: 'La Liga', bonusEur: 3.5 },
       { name: 'Brighton & Hove Albion', scout: 'Equipe de Análise de Dados do Brighton', league: 'Premier League', bonusEur: 1.8 },
       { name: 'Arsenal FC', scout: 'Observador Técnico do Arsenal', league: 'Premier League', bonusEur: 2.8 }
-    ];
+    ].filter(
+      sc =>
+        sc.name.toLowerCase() !== player.currentClub.toLowerCase() &&
+        !sc.name.toLowerCase().includes(clubObj.shortName.toLowerCase())
+    );
+
     const safeOvr = Number.isFinite(player.ovr) ? player.ovr : 65;
     const pickedScout = scoutClubs[Math.floor(Math.abs(round + safeOvr)) % scoutClubs.length] || scoutClubs[0];
+    const statsSnippet =
+      eligibility.seasonGames > 0
+        ? `nos seus últimos ${eligibility.seasonGames} jogos (nota média ${eligibility.recentAvgRating.toFixed(1)}) `
+        : '';
 
     return {
       id: `proc_scout_${round}_${Date.now()}`,
       type: 'scout',
       title: `${pickedScout.scout} Presente no Estádio!`,
-      subtitle: `Radar Europeu: Relatório Técnico da ${pickedScout.league}`,
-      description: `Após as suas atuações com a camisa do ${player.currentClub}, emissários enviados por ${pickedScout.name} foram flagrados na tribuna de honra com pranchetas e tablets de scouts. Nos bastidores do clube, corre a informação de que eles buscam jovens com personalidade técnica sob pressão e já fizeram consultas preliminares ao seu empresário.`,
-      source: 'ge.globo & Bastidores do Mercado',
+      subtitle: eligibility.isAlreadyInEurope
+        ? `Radar das Top 5 Ligas: Relatório Técnico da ${pickedScout.league}`
+        : `Radar Europeu: Relatório Técnico da ${pickedScout.league}`,
+      description: `Após as suas boas atuações ${statsSnippet}com a camisa do ${player.currentClub}, emissários enviados por ${pickedScout.name} foram flagrados na tribuna de honra com pranchetas e tablets de scouts. Nos bastidores do clube, corre a informação de que eles buscam jovens com personalidade técnica sob pressão e já fizeram consultas preliminares ao seu empresário.`,
+      source: eligibility.isAlreadyInEurope
+        ? 'Fabrizio Romano & Bastidores do Mercado'
+        : 'ge.globo & Bastidores do Mercado',
       badge: '🔍 OLHO DO MERCADO',
       badgeColor: '#F59E0B',
       options: [
         {
           id: 'scout_ambition',
-          label: 'Pedir que Seu Empresário Abra Portas na Europa',
+          label: eligibility.isAlreadyInEurope
+            ? `Pedir que Seu Empresário Escute Propostas da ${pickedScout.league}`
+            : 'Pedir que Seu Empresário Abra Portas na Europa',
           description: 'Avisar seu estafe para demonstrar interesse mútuo e agendar conversas na próxima janela.',
           risk: 'alto',
-          consequenceText: 'Seu nome vira febre nos jornais europeus e seu valor dispara, mas o técnico e a diretoria cobrarão compromisso total.',
+          consequenceText: eligibility.isAlreadyInEurope
+            ? `Seu nome ganha força na ${pickedScout.league} e seu valor dispara, mas o técnico e a diretoria cobrarão compromisso total.`
+            : 'Seu nome vira febre nos jornais europeus e seu valor dispara, mas o técnico e a diretoria cobrarão compromisso total.',
           effects: {
             marketValueDeltaEur: pickedScout.bonusEur,
             moralDelta: 8,
             fansTrustDelta: -4,
             coachTrustDelta: -3,
-            tagEarned: '#RadarEuropeu',
+            tagEarned: eligibility.isAlreadyInEurope ? '#RadarGigantes' : '#RadarEuropeu',
             memoryTitle: `Sondagem oficial de olheiros do ${pickedScout.name}`,
-            memoryDesc: `Abriu conversas com observadores europeus do ${pickedScout.name}, agitando os bastidores do mercado.`
+            memoryDesc: `Abriu conversas com observadores do ${pickedScout.name} (${pickedScout.league}), agitando os bastidores do mercado.`
           }
         },
         {
