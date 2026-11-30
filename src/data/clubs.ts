@@ -7840,13 +7840,60 @@ export function getStartingClubsForNationality(countryName: string): {
   };
 }
 
+function normalizeRivalText(value: string): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function clubMatchesRivalLabel(rivalLabel: string, target: Club): boolean {
+  const r = normalizeRivalText(rivalLabel);
+  if (r.length < 3) return false;
+  const fields = [
+    normalizeRivalText(target.name),
+    normalizeRivalText(target.shortName),
+    normalizeRivalText(target.id.replace(/_/g, ' '))
+  ].filter(Boolean);
+
+  return fields.some(field => {
+    if (field === r) return true;
+    if (r.length <= 4) {
+      return ` ${field} `.includes(` ${r} `);
+    }
+    return field.includes(r) || r.includes(field);
+  });
+}
+
+/**
+ * Verifica bidirecionalmente se dois clubes são rivais históricos/diretos.
+ */
+export function areClubsRivals(
+  clubA: Club | string | undefined,
+  clubB: Club | string | undefined
+): boolean {
+  if (!clubA || !clubB) return false;
+  const a = typeof clubA === 'string' ? (CLUBS[clubA] || findClub(clubA)) : clubA;
+  const b = typeof clubB === 'string' ? (CLUBS[clubB] || findClub(clubB)) : clubB;
+  if (!a || !b || a.id === b.id) return false;
+  if (a.country && b.country && a.country !== b.country) return false;
+
+  const aListsB = (a.rivalClubs || []).some(r => clubMatchesRivalLabel(r, b));
+  const bListsA = (b.rivalClubs || []).some(r => clubMatchesRivalLabel(r, a));
+  return aListsB || bListsA;
+}
+
 /**
  * Ofertas de transferência adaptadas para todas as 19 divisões jogáveis.
- * Clubes exclusivos de copas continentais (isContinentalOnly) NUNCA fazem propostas ao nosso atleta!
+ * Clubes exclusivos de copas continentais (isContinentalOnly) e rivais históricos NUNCA fazem propostas ao atleta!
  */
 export function getTransferOffersForPlayer(currentClubName: string, ovr: number, age: number): string[] {
   const currentClub = CLUBS[currentClubName] || findClub(currentClubName);
-  const playableClubs = Object.values(CLUBS).filter(c => !c.isContinentalOnly && Boolean(LEAGUES[c.leagueId]));
+  const playableClubs = Object.values(CLUBS).filter(
+    c => !c.isContinentalOnly && Boolean(LEAGUES[c.leagueId]) && !areClubsRivals(currentClub, c)
+  );
   const offers: string[] = [];
   const currentTier = LEAGUES[currentClub?.leagueId || '']?.tier || 1;
   const ovrInt = Math.floor(Math.abs(Number.isFinite(ovr) ? ovr : 65));
@@ -7912,17 +7959,26 @@ export function getTransferOffersForPlayer(currentClubName: string, ovr: number,
     }
   }
 
-  // Filtra garantindo que apenas clubes válidos das 19 ligas apareçam
-  const validOfferNames = offers.filter(name => {
-    const found = CLUBS[name];
-    return found && !found.isContinentalOnly && Boolean(LEAGUES[found.leagueId]);
-  });
+  // Filtra garantindo que apenas clubes válidos das 19 ligas (e nunca o próprio clube ou rivais) apareçam, sem duplicatas por ID
+  const seenClubIds = new Set<string>();
+  if (currentClub?.id) seenClubIds.add(currentClub.id);
 
-  if (!validOfferNames.includes(currentClubName)) {
-    validOfferNames.unshift(currentClubName);
+  const validOfferNames: string[] = [currentClubName];
+  for (const name of offers) {
+    const found = CLUBS[name];
+    if (
+      found &&
+      !found.isContinentalOnly &&
+      Boolean(LEAGUES[found.leagueId]) &&
+      !seenClubIds.has(found.id) &&
+      !areClubsRivals(currentClub, found)
+    ) {
+      seenClubIds.add(found.id);
+      validOfferNames.push(found.name);
+    }
   }
 
-  return Array.from(new Set(validOfferNames)).slice(0, 4);
+  return validOfferNames.slice(0, 4);
 }
 
 export const WORLD_TRANSFERS_FEED: WorldTransferEvent[] = [

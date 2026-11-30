@@ -7,7 +7,8 @@ import {
   PlayingTimeRole,
   Position,
 } from '../types';
-import { CLUBS } from '../data/clubs';
+import { CLUBS, areClubsRivals, findClub } from '../data/clubs';
+import { LEAGUES } from '../data/leagues';
 
 export interface PlayingTimeDecision {
   role: PlayingTimeRole;
@@ -343,21 +344,40 @@ export function evaluatePlayerTransferStatus(
 }
 
 export function getAvailableLoanOrSaleOffers(player: PlayerProfile): SquadMarketOffer[] {
-  const currentClub = CLUBS[player.currentClub];
+  const currentClub = CLUBS[player.currentClub] || findClub(player.currentClub);
+  const parentClub = player.loanStatus?.parentClub
+    ? CLUBS[player.loanStatus.parentClub] || findClub(player.loanStatus.parentClub)
+    : undefined;
   const currentPrestige = currentClub?.prestige || 3;
   const currentCountry = currentClub?.country || 'BRASIL';
+  const currentLeagueTier = LEAGUES[currentClub?.leagueId || '']?.tier || 1;
   const status = evaluatePlayerTransferStatus(player);
   const preferLoan = status === 'emprestavel' || (player.age <= 21 && !player.loanStatus);
   const offerType: 'loan' | 'sale' = preferLoan ? 'loan' : 'sale';
 
-  const uniqueClubs = Array.from(
+  const baseNonRivals = Array.from(
     new Map(Object.values(CLUBS).map(c => [c.id, c])).values()
   ).filter(
     c =>
+      !c.isContinentalOnly &&
+      Boolean(LEAGUES[c.leagueId]) &&
+      c.id !== currentClub?.id &&
       c.name !== player.currentClub &&
-      c.name !== player.loanStatus?.parentClub &&
+      (!parentClub || (c.id !== parentClub.id && c.name !== parentClub.name)) &&
+      !areClubsRivals(currentClub, c) &&
+      (!parentClub || !areClubsRivals(parentClub, c)) &&
       (c.squad?.length || 0) >= 11
   );
+
+  // Em empréstimos de clubes de ponta (prestígio >= 4), também não fortalece concorrentes diretos do G4/título da mesma 1ª divisão
+  const withoutTitleContenders =
+    offerType === 'loan' && currentPrestige >= 4 && currentLeagueTier === 1
+      ? baseNonRivals.filter(
+          c => !(c.leagueId === currentClub?.leagueId && (c.prestige || 3) >= 4)
+        )
+      : baseNonRivals;
+
+  const uniqueClubs = withoutTitleContenders.length > 0 ? withoutTitleContenders : baseNonRivals;
 
   const scored = uniqueClubs.map(c => {
     let score = 0;
