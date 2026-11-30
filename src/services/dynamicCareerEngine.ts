@@ -4,6 +4,7 @@ import { buildCareerPromptDossier } from './careerMemory';
 import { createContextualMoment } from './matchSimulator';
 import { callGeminiJson } from './geminiClient';
 import { getPositionDisplayLabel } from '../utils/playerDisplay';
+import { hydrateFMAttributes } from './footballManagerAttributes';
 import {
   getEligibleOpportunityThemes,
   getRecentOpportunityTitles,
@@ -66,6 +67,7 @@ export async function generateAIDecisionMoment(
   lineupContext?: DecisionLineupContext
 ): Promise<MatchDecisionMoment> {
   const dossier = buildCareerPromptDossier(player, opponent.name);
+  const fmAttrs = hydrateFMAttributes(player.attributes, player.position);
   const lineupBlock = lineupContext
     ? `
 ESCALAÇÕES EM CAMPO AGORA (USE NOMES REAIS):
@@ -93,6 +95,7 @@ PERFIL DO JOGADOR:
 - Estilo/Arquétipo: ${player.playStyleName || getPositionDisplayLabel(player.position)}
 - Idade: ${player.age} anos | OVR: ${player.ovr}
 - Atributos principais: Finalização ${player.attributes.finalization}, Passe ${player.attributes.passing}, Drible ${player.attributes.dribbling}, Visão ${player.attributes.vision}, Físico ${player.attributes.physical}, Velocidade ${player.attributes.pace}, Defesa ${player.attributes.defense}.
+- Especialidades técnicas: Bolas Paradas ${fmAttrs.freeKicks}, Pênaltis ${fmAttrs.penalties}, Cruzamentos ${fmAttrs.crossing}, Chutes de Longe ${fmAttrs.longShots}, Cabeceio ${fmAttrs.heading}, Desarme ${fmAttrs.tackling}.
 ${lineupBlock}${zoneBlock}
 
 ${dossier}
@@ -107,6 +110,8 @@ REGRA DE OURO DO CAMPO "successImpact":
 REGRAS DE COERÊNCIA DE TEMPO E BOLA PARADA:
 - O minuto atual é ${minute}'. SÓ mencione "acréscimos" ou "placa de acréscimos" se o minuto for >= 88.
 - NÃO crie opções de "bater falta rápido" ou "lateral rápido" em jogadas normais de bola rolando — use isso apenas em raríssimas faltas com defesa desatenta.
+- Em lances de COBRANÇA DE FALTA (falta direta, barreira, meia-lua ou bola parada alçada pelo jogador), use OBRIGATORIAMENTE "primaryStat": "bolas_paradas" nas opções de cobrança (com "secondaryStat" auxiliar como "finalizacao", "visao" ou "passe"). Em PÊNALTI, use "primaryStat": "penaltis" e "secondaryStat": "compostura".
+- Use "perna direita" ou "perna esquerda" (nunca "perna direito").
 
 Responda ESTRITAMENTE em formato JSON com esta estrutura:
 {
@@ -117,7 +122,8 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
       "id": "opt_1",
       "label": "Nome curto da jogada",
       "description": "Detalhe técnico e corporal da execução",
-      "primaryStat": "finalizacao" | "passe" | "drible" | "visao" | "fisico" | "velocidade" | "defesa",
+      "primaryStat": "finalizacao" | "passe" | "drible" | "visao" | "fisico" | "velocidade" | "defesa" | "bolas_paradas" | "penaltis" | "cruzamento" | "chute_longe" | "cabeceio" | "desarme",
+      "secondaryStat": "finalizacao" | "passe" | "drible" | "visao" | "fisico" | "velocidade" | "defesa" | "bolas_paradas" | "penaltis" | "cruzamento" | "chute_longe" | "cabeceio" | "desarme" | "compostura",
       "risk": "baixo" | "medio" | "alto",
       "actionType": "finalizacao" | "passe" | "cruzamento" | "drible" | "desarme" | "posicionamento" | "retencao" | "malandragem" | "briga" | "lideranca" | "catimba",
       "successImpact": "goal" | "assist" | "great_play",
@@ -134,6 +140,14 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
   });
 
   if (parsed && Array.isArray(parsed.options) && parsed.options.length >= 3) {
+    const normalizeStatKey = (val?: string) =>
+      String(val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim()
+        .replace(/[\s-]+/g, '_');
+
     const statMap: Record<string, keyof PlayerAttributes> = {
       finalizacao: 'finalization',
       finalization: 'finalization',
@@ -143,32 +157,75 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
       drible: 'dribbling',
       dribbling: 'dribbling',
       visao: 'vision',
+      visao_de_jogo: 'vision',
       vision: 'vision',
       fisico: 'physical',
       physical: 'physical',
       velocidade: 'pace',
       pace: 'pace',
       defesa: 'defense',
-      defense: 'defense'
+      defense: 'defense',
+      bolas_paradas: 'freeKicks',
+      bola_parada: 'freeKicks',
+      faltas: 'freeKicks',
+      falta: 'freeKicks',
+      cobranca_de_falta: 'freeKicks',
+      freekicks: 'freeKicks',
+      free_kicks: 'freeKicks',
+      penaltis: 'penalties',
+      penalti: 'penalties',
+      penalties: 'penalties',
+      cruzamento: 'crossing',
+      cruzamentos: 'crossing',
+      crossing: 'crossing',
+      chute_longe: 'longShots',
+      chutes_de_longe: 'longShots',
+      longshots: 'longShots',
+      long_shots: 'longShots',
+      cabeceio: 'heading',
+      heading: 'heading',
+      desarme: 'tackling',
+      tackling: 'tackling',
+      compostura: 'composure',
+      composure: 'composure'
     };
 
-    const sanitizeAddedTime = (rawText: string) => {
-      if (minute >= 88) return rawText;
-      return rawText
-        .replace(/placa de acr[ée]scimos/gi, 'reta decisiva do jogo')
-        .replace(/nos acr[ée]scimos/gi, 'na reta final')
-        .replace(/\bacr[ée]scimos\b/gi, 'reta final');
+    const sanitizeNarrativeText = (rawText: string) => {
+      let cleaned = rawText
+        .replace(/\bperna direito\b/gi, 'perna direita')
+        .replace(/\bperna esquerdo\b/gi, 'perna esquerda');
+      if (minute < 88) {
+        cleaned = cleaned
+          .replace(/placa de acr[ée]scimos/gi, 'reta decisiva do jogo')
+          .replace(/nos acr[ée]scimos/gi, 'na reta final')
+          .replace(/\bacr[ée]scimos\b/gi, 'reta final');
+      }
+      return cleaned;
     };
+
+    const sanitizedTitle = sanitizeNarrativeText(parsed.contextTitle || `Lance Decisivo aos ${minute}'`);
+    const sanitizedSituation = sanitizeNarrativeText(
+      parsed.situationText || `A bola queima nos pés de ${player.surname} no minuto ${minute}!`
+    );
+
+    const momentText = `${sanitizedTitle} ${sanitizedSituation}`;
+    const isTeammateTakingSetPiece = /(prepara a cobran[cç]a|vai bater o escanteio|vai cobrar a falta)/i.test(
+      sanitizedSituation
+    );
+    const isDirectFreeKickMoment =
+      !isTeammateTakingSetPiece &&
+      /(falta (direta|perigosa|frontal|na meia-lua|na entrada da [áa]rea|lateral)|barreira|cobran[cç]a de falta|bola parada.*(barreira|falta|meia-lua))/i.test(
+        momentText
+      );
+    const isPenaltyMoment = /(p[eê]nalti|marca da cal)/i.test(momentText);
 
     return {
       id: `ai_moment_${minute}_${Date.now()}`,
       minute,
       isAIGenerated: true,
-      contextTitle: sanitizeAddedTime(parsed.contextTitle || `Lance Decisivo aos ${minute}'`),
+      contextTitle: sanitizedTitle,
       scoreBefore: score,
-      situationText: sanitizeAddedTime(
-        parsed.situationText || `A bola queima nos pés de ${player.surname} no minuto ${minute}!`
-      ),
+      situationText: sanitizedSituation,
       zoneId: pz?.zoneId,
       zoneLabel: pz?.zoneLabel,
       ballCoords: pz ? { x: pz.x, y: pz.y } : undefined,
@@ -178,11 +235,42 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
           opt.successImpact === 'goal' || opt.successImpact === 'assist' || opt.successImpact === 'great_play'
             ? opt.successImpact
             : undefined;
+        let primaryStat: keyof PlayerAttributes = statMap[normalizeStatKey(opt.primaryStat)] || 'passing';
+        let secondaryStat: keyof PlayerAttributes | undefined = statMap[normalizeStatKey(opt.secondaryStat)];
+
+        const optText = `${opt.label || ''} ${opt.description || ''}`;
+        if (isPenaltyMoment && opt.actionType === 'finalizacao' && !/(cavar|sofrer) p[eê]nalti/i.test(optText)) {
+          primaryStat = 'penalties';
+          secondaryStat = secondaryStat && secondaryStat !== 'penalties' ? secondaryStat : 'composure';
+        } else if (isDirectFreeKickMoment) {
+          const isShortLayoff = /(toque curto|rolar de lado|passar curto|recuar|tabelar curto)/i.test(optText);
+          const isHeaderInBox = /(cabece|testar|primeiro pau|casquinha)/i.test(optText);
+          const isSetPieceExecution =
+            /(barreira|cobran[cç]a|bater|falta|gaveta|curva|efeito|cavadinha|rasteiro|levantar na [áa]rea|al[çc]ar na [áa]rea)/i.test(
+              optText
+            ) ||
+            opt.actionType === 'finalizacao' ||
+            opt.actionType === 'cruzamento';
+
+          if (!isShortLayoff && !isHeaderInBox && isSetPieceExecution) {
+            secondaryStat =
+              secondaryStat && secondaryStat !== 'freeKicks'
+                ? secondaryStat
+                : primaryStat !== 'freeKicks'
+                ? primaryStat
+                : opt.actionType === 'finalizacao'
+                ? 'finalization'
+                : 'vision';
+            primaryStat = 'freeKicks';
+          }
+        }
+
         return {
           id: opt.id || `opt_${idx}`,
           label: opt.label || 'Ação Tática',
           description: opt.description || '',
-          primaryStat: statMap[opt.primaryStat] || 'passing',
+          primaryStat,
+          ...(secondaryStat ? { secondaryStat } : {}),
           risk: opt.risk || (idx === 2 ? 'alto' : idx === 0 ? 'medio' : 'baixo'),
           actionType: opt.actionType || 'passe',
           successImpact: sanitizedImpact,

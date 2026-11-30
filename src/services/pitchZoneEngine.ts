@@ -244,6 +244,7 @@ interface ZoneScenarioBlueprint {
     keyMateName: string;
     strikerName: string;
     keeperName: string;
+    oppKeeperName: string;
     isGK: boolean;
   }) => {
     contextTitle: string;
@@ -1144,7 +1145,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
           label: `Cruzamento venenoso buscando a cabeça de ${strikerName}!`,
           description: 'Bola fechada com curva perfeita entre o zagueiro e o goleiro.',
           actionType: 'cruzamento',
-          primaryStat: 'passing',
+          primaryStat: 'crossing',
           secondaryStat: 'vision',
           risk: 'medio',
           contextFit: 'ideal',
@@ -1499,8 +1500,8 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
           label: 'Atacar o primeiro pau e testar firme para o gol!',
           description: 'Explosão e timing aéreo para antecipar a zaga adversária.',
           actionType: 'finalizacao',
-          primaryStat: 'physical',
-          secondaryStat: 'finalization',
+          primaryStat: 'heading',
+          secondaryStat: 'physical',
           risk: 'alto',
           contextFit: 'ideal',
           synergyArchetypes: ['centroavante_matador', 'zagueiro_xerife', 'zagueiro_xerife'],
@@ -1554,6 +1555,80 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
         }
       ]
     })
+  },
+  {
+    key: 'att_box_direct_free_kick',
+    zones: ['attacking_box'],
+    possessions: ['home'],
+    preferredPositions: ['MEI', 'MC', 'VOL', 'PE', 'PD', 'CA', 'LE', 'LD'],
+    build: ({ player, opponent, strikerName, keyMateName, oppKeeperName }) => {
+      const footAdj = player.preferredFoot === 'Esquerda' ? 'esquerda' : 'direita';
+      return {
+        contextTitle: 'Bola Parada Frontal · Falta na Meia-Lua',
+        situationText: `Falta perigosa cavada na meia-lua contra o ${opponent.shortName}! A barreira fica perfilada com ${oppKeeperName} gritando para ajustar o canto. O ângulo para a perna ${footAdj} está perfeito para decidir na bola parada!`,
+        options: [
+          {
+            id: 'opt1',
+            label: `Cobrança venenosa com curva por cima da barreira buscando o ângulo de ${oppKeeperName}`,
+            description: 'Bater com efeito buscando a gaveta indefensável sobre a barreira.',
+            actionType: 'finalizacao',
+            primaryStat: 'freeKicks',
+            secondaryStat: 'finalization',
+            risk: 'alto',
+            contextFit: 'ideal',
+            synergyArchetypes: ['camisa_10_maestro', 'volante_construtor', 'meia_infiltrador', 'ponta_driblador'],
+            tacticalInsight: 'Cobrança colocada por cima da barreira depende diretamente de Bolas Paradas.',
+            successImpact: 'goal',
+            successNarrative: `GOLAÇO DE FALTA! Curva perfeita por cima da barreira sem qualquer chance para ${oppKeeperName}!`,
+            failureNarrative: `${oppKeeperName} voou no ângulo e espalmou a falta no reflexo!`
+          },
+          {
+            id: 'opt2',
+            label: `Cavadinha ensaiada por cima da barreira para ${strikerName} entrar livre`,
+            description: 'Bola parada sutil nas costas da linha defensiva.',
+            actionType: 'passe',
+            primaryStat: 'freeKicks',
+            secondaryStat: 'vision',
+            risk: 'medio',
+            contextFit: 'oportuna',
+            synergyArchetypes: ['camisa_10_maestro', 'volante_construtor', 'falso_nove'],
+            tacticalInsight: 'Passe de bola parada que desmonta a linha da barreira.',
+            successImpact: 'assist',
+            successNarrative: `Jogada ensaiada genial! ${strikerName} saiu na cara de ${oppKeeperName} e mandou para a rede!`,
+            failureNarrative: 'A barreira subiu no tempo certo e cortou a cavadinha no meio do caminho!'
+          },
+          {
+            id: 'opt3',
+            label: 'Chute rasteiro por baixo da barreira no salto dos defensores!',
+            description: 'Batida fria rente à grama apostando que a barreira vai pular.',
+            actionType: 'finalizacao',
+            primaryStat: 'freeKicks',
+            secondaryStat: 'composure',
+            risk: 'alto',
+            contextFit: 'oportuna',
+            synergyArchetypes: ['camisa_10_maestro', 'ponta_driblador', 'centroavante_matador'],
+            tacticalInsight: 'Batida baixa de bola parada surpreende barreira e goleiro no contrapé.',
+            successImpact: 'goal',
+            successNarrative: `MALANDRAGEM DE CRAQUE! A barreira saltou e a bola morreu no cantinho de ${oppKeeperName}!`,
+            failureNarrative: 'O último homem da barreira não pulou e travou o chute rasteiro!'
+          },
+          {
+            id: 'opt4',
+            label: `Toque curto de lado para ${keyMateName} soltar a bomba de trás`,
+            description: 'Ação coletiva para mudar o ângulo da batida contra a barreira.',
+            actionType: 'passe',
+            primaryStat: 'passing',
+            secondaryStat: 'vision',
+            risk: 'baixo',
+            contextFit: 'cautelosa',
+            tacticalInsight: 'Rolagem segura para tirar a linha do bloqueio frontal.',
+            successImpact: 'assist',
+            successNarrative: `Rolagem milimétrica! ${keyMateName} acertou um petardo de primeira e estufou a rede!`,
+            failureNarrative: 'A defesa antecipou a rolagem curta e bloqueou a finalização!'
+          }
+        ]
+      };
+    }
   }
 ];
 
@@ -1669,6 +1744,11 @@ export function createZoneAwareMoment(
     player.surname || player.name
   );
   const keeperActor = pickBestActor(lineups?.home, ['GOL'], 'seu goleiro');
+  const activeAwayGk = (lineups?.away || []).find(p => !p.isSubstituted && p.position === 'GOL');
+  const oppKeeperName =
+    activeAwayGk?.name ||
+    opponent.squad?.find(p => p.position === 'GOL')?.name ||
+    `goleiro do ${opponent.shortName}`;
 
   const built = blueprint.build({
     player,
@@ -1680,6 +1760,7 @@ export function createZoneAwareMoment(
     keyMateName: mateActor.name,
     strikerName: strikerActor.name,
     keeperName: keeperActor.name,
+    oppKeeperName,
     isGK: player.position === 'GOL'
   });
 

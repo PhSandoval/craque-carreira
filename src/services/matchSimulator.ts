@@ -14,6 +14,7 @@ import { CLUBS } from '../data/clubs';
 import { getSquadHierarchy } from './squadHierarchyService';
 import { applySavedClubSigningsToClubs, getSavedClubSignings } from './clubTransferAIService';
 import { createZoneAwareMoment, LivePitchState } from './pitchZoneEngine';
+import { hydrateFMAttributes } from './footballManagerAttributes';
 
 export const ATTRIBUTE_LABELS: Record<keyof PlayerAttributes, string> = {
   // Principais legados
@@ -94,8 +95,9 @@ export function evaluateOptionSuitability(
   const pStatKey = option.primaryStat || option.requiredStat || 'passing';
   const sStatKey = option.secondaryStat || pStatKey;
 
-  let primaryVal = player.attributes[pStatKey] ?? 60;
-  let secondaryVal = player.attributes[sStatKey] ?? primaryVal;
+  const hydratedAttrs = hydrateFMAttributes(player.attributes, player.position);
+  let primaryVal = hydratedAttrs[pStatKey] ?? 60;
+  let secondaryVal = hydratedAttrs[sStatKey] ?? primaryVal;
 
   // Penalidade biomecânica real de lesão ativa em campo (atuando no sacrifício ou machucado na partida)
   let injuryChancePenalty = 0;
@@ -111,8 +113,10 @@ export function evaluateOptionSuitability(
     injuryChancePenalty = player.activeInjury.level === 'grave' ? -16 : player.activeInjury.level === 'moderada' ? -11 : -7;
   }
 
-  // Média ponderada técnica (70% atributo principal, 30% secundário)
-  const effectiveStat = Math.round(primaryVal * 0.7 + secondaryVal * 0.3);
+  // Média ponderada técnica (80/20 em especialistas de bola parada; 70/30 no jogo aberto)
+  const isSpecialistSetPiece = pStatKey === 'freeKicks' || pStatKey === 'penalties';
+  const primaryWeight = isSpecialistSetPiece ? 0.8 : 0.7;
+  const effectiveStat = Math.round(primaryVal * primaryWeight + secondaryVal * (1 - primaryWeight));
 
   // 1. Sinergia com o Estilo de Jogo (Arquétipo)
   const hasStyleSynergy = (option.synergyArchetypes || []).includes(player.playStyleId) ||
