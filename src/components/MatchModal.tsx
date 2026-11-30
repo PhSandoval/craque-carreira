@@ -34,7 +34,7 @@ import {
 import { evaluateInMatchInjuryRisk, createInjuryNewsArticle } from '../services/injuryAndMedicalService';
 import { generatePostMatchStory } from '../services/aiStoryEngine';
 import { generatePostMatchInterview, generateAIPostMatchInterview } from '../services/postMatchInterviewService';
-import { generateAIDecisionMoment } from '../services/dynamicCareerEngine';
+import { generateAIDecisionMoment, narratePlayOutcomeWithGemini } from '../services/dynamicCareerEngine';
 import { createMemory } from '../services/careerMemory';
 import { recordMatchTeammateChemistry, recordBrawlTeammateDefense } from '../services/teammateAffinityService';
 import { generateMatchNewsArticle, getOrInitNewsFeed } from '../services/newsService';
@@ -134,6 +134,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   const [activeBreakdown, setActiveBreakdown] = useState<ImmersivePlayBreakdown | null>(null);
   const [replayFrameIndex, setReplayFrameIndex] = useState<number>(0);
   const replayTimersRef = useRef<number[]>([]);
+  const replayTokenRef = useRef<number>(0);
 
   const clearReplayTimers = () => {
     replayTimersRef.current.forEach(id => window.clearTimeout(id));
@@ -414,13 +415,20 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     if (prefetchedAIMomentRef.current?.minute === targetMin) return;
 
     let cancelled = false;
+    const homeNames = homeLineupRef.current.filter(p => !p.isUserPlayer && p.position !== 'GOL').map(p => p.name);
+    const awayNames = awayLineupRef.current.filter(p => p.position !== 'GOL').map(p => p.name);
+    const oppGk = awayLineupRef.current.find(p => p.position === 'GOL')?.name || opponent.squad?.find(p => p.position === 'GOL')?.name;
+    const oppDef = awayLineupRef.current.find(p => p.position === 'ZAG' || p.position === 'VOL')?.name;
+    const allyName = homeLineupRef.current.find(p => !p.isUserPlayer && (p.position === 'MEI' || p.position === 'MC' || p.position === 'CA'))?.name;
+
     generateAIDecisionMoment(
       player,
       opponent,
       targetMin,
       { home: playerScoreRef.current, away: opponentScoreRef.current },
       usedScenarioKeys.current,
-      apiKey
+      apiKey,
+      { homeNames, awayNames, oppGk, oppDef, allyName }
     ).then(aiMoment => {
       if (!cancelled && aiMoment && aiMoment.id.startsWith('ai_moment_')) {
         prefetchedAIMomentRef.current = { minute: targetMin, moment: aiMoment };
@@ -874,14 +882,20 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         }
       }
 
-      // GERA O MOMENTO COM O PLACAR REAL ATUALIZADO
-      const dynamicMoment = createContextualMoment(
-        player,
-        opponent,
-        nextTargetMin,
-        { home: updatedHome, away: updatedAway },
-        usedScenarioKeys.current
-      );
+      // GERA O MOMENTO COM O PLACAR REAL ATUALIZADO (Usa lance do Gemini pré-carregado se pronto!)
+      const prefetched = prefetchedAIMomentRef.current;
+      const dynamicMoment = (prefetched && prefetched.moment.id.startsWith('ai_moment_'))
+        ? { ...prefetched.moment, minute: nextTargetMin, scoreBefore: { home: updatedHome, away: updatedAway } }
+        : createContextualMoment(
+            player,
+            opponent,
+            nextTargetMin,
+            { home: updatedHome, away: updatedAway },
+            usedScenarioKeys.current
+          );
+      if (prefetched) {
+        prefetchedAIMomentRef.current = null;
+      }
       const fieldCtx = getMomentFieldContext(
         dynamicMoment,
         player,
@@ -1243,10 +1257,52 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     }
 
     startPlayReplay(breakdown, celebrationFn);
+
+    // Em paralelo durante o replay 2D, solicita ao Gemini 2.5 Flash narração única fiel ao desfecho
+    const currentToken = ++replayTokenRef.current;
+    narratePlayOutcomeWithGemini({
+      player,
+      clubName: playerClub.shortName || player.currentClub,
+      opponentName: opponent.shortName || opponent.name,
+      stadium: playerClub.stadium || 'Estádio',
+      minute: activeMoment.minute,
+      score: { home: newPlayerScore, away: opponentScore },
+      zoneLabel: fieldCtx.zoneLabel,
+      situationText: activeMoment.situationText,
+      optionLabel: option.label,
+      impact: result.impact,
+      success: result.success,
+      assisterName: resolvedAssisterName,
+      scorerName: resolvedScorerName,
+      markerName: fieldCtx.opponentCoords.name,
+      gkName: fieldCtx.gkName,
+      coachName: hierarchy.coachName || playerClub.coachName || 'Comissão Técnica',
+      apiKey,
+    }).then(aiNarration => {
+      if (!aiNarration || replayTokenRef.current !== currentToken) return;
+      setActiveBreakdown(prev => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          isAINarrated: true,
+          cleanTitle: aiNarration.cleanTitle || prev.cleanTitle,
+          steps: [
+            { label: prev.steps[0]?.label || 'Construção', text: aiNarration.buildStep || prev.steps[0]?.text },
+            { label: prev.steps[1]?.label || 'Sua Ação', text: aiNarration.actionStep || prev.steps[1]?.text },
+            { label: prev.steps[2]?.label || 'Desfecho', text: aiNarration.outcomeStep || prev.steps[2]?.text },
+          ],
+          sidelineReaction: aiNarration.coachQuote
+            ? { ...prev.sidelineReaction, quote: `"${aiNarration.coachQuote.replace(/^"|"$/g, '')}"` }
+            : prev.sidelineReaction,
+        };
+      });
+      setLastDecisionTitle(aiNarration.cleanTitle || breakdown.cleanTitle);
+    }).catch(() => {});
   };
 
   const handleResumeSimulation = () => {
     clearReplayTimers();
+    replayTokenRef.current += 1;
     setActiveMoment(null);
     setActiveBreakdown(null);
     setActiveFieldContext(null);
@@ -2186,9 +2242,17 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               {stage === 'decision_prompt' && activeMoment && (
                 <div className="space-y-3.5 animate-fadeIn">
                   <div className="flex items-center justify-between text-xs gap-2">
-                    <span className="font-bold text-amber-400">
-                      {stripBracketTags(activeMoment.contextTitle) || `Lance Decisivo (${activeMoment.minute}')`}
-                    </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-bold text-amber-400 truncate">
+                        {stripBracketTags(activeMoment.contextTitle) || `Lance Decisivo (${activeMoment.minute}')`}
+                      </span>
+                      {activeMoment.isAIGenerated && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[9px] font-bold shrink-0">
+                          <Sparkles className="w-2.5 h-2.5" />
+                          <span>Gemini</span>
+                        </span>
+                      )}
+                    </div>
                     <span className="text-slate-400 font-mono shrink-0">
                       Placar {playerScore} × {opponentScore}
                     </span>
@@ -2362,6 +2426,12 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                       }`}>
                         {activeBreakdown?.badge || (lastDecisionSuccess ? 'JOGADA EXECUTADA' : 'LANCE INTERROMPIDO')}
                       </span>
+                      {activeBreakdown?.isAINarrated && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[10px] font-bold">
+                          <Sparkles className="w-2.5 h-2.5" />
+                          <span>Narração Gemini</span>
+                        </span>
+                      )}
                       {lastDecisionResult?.cardType === 'red' && (
                         <Square className="w-4 h-4 fill-red-500 text-red-500" />
                       )}

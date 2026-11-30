@@ -476,6 +476,7 @@ export interface MatchDecisionOption {
   boardBonus?: number; // Impacto com a diretoria
   teammatesBonus?: number; // Bônus de química e respeito com o vestiário
   tagsIfChosen?: string[];
+  successImpact?: 'goal' | 'assist' | 'great_play';
   successNarrative?: string; // Narrativa rica e específica em caso de sucesso
   failureNarrative?: string; // Narrativa rica e específica em caso de falha/bloqueio
 }
@@ -488,6 +489,7 @@ export interface MatchDecisionMoment {
   situationText: string;
   keyOpponentPlayer?: RealPlayer;
   options: MatchDecisionOption[];
+  isAIGenerated?: boolean;
 }
 
 export interface MatchGoalEvent {

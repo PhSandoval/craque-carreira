@@ -37,6 +37,7 @@ export interface ImmersivePlayBreakdown {
   steps: Array<{ label: string; text: string }>;
   sidelineReaction: { speaker: string; quote: string };
   keyframes: PitchKeyframe[];
+  isAINarrated?: boolean;
 }
 
 function lastName(fullName?: string): string {

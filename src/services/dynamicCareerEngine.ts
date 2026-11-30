@@ -26,8 +26,16 @@ export interface RecentMatchContext {
  *    convocações para Seleção de Base, cobranças e união de vestiário).
  */
 
+export interface DecisionLineupContext {
+  homeNames?: string[];
+  awayNames?: string[];
+  oppGk?: string;
+  oppDef?: string;
+  allyName?: string;
+}
+
 /**
- * Gera um momento de decisão tática dinâmico durante a partida
+ * Gera um momento de decisão tática dinâmico durante a partida via Gemini 2.5 Flash
  */
 export async function generateAIDecisionMoment(
   player: PlayerProfile,
@@ -35,9 +43,17 @@ export async function generateAIDecisionMoment(
   minute: number,
   score: { home: number; away: number },
   usedScenarioKeys: Set<string>,
-  apiKey?: string
+  apiKey?: string,
+  lineupContext?: DecisionLineupContext
 ): Promise<MatchDecisionMoment> {
   const dossier = buildCareerPromptDossier(player, opponent.name);
+  const lineupBlock = lineupContext
+    ? `
+ESCALAÇÕES EM CAMPO AGORA (USE NOMES REAIS):
+- Companheiros no ${player.currentClub}: ${(lineupContext.homeNames || []).slice(0, 6).join(', ') || lineupContext.allyName || 'Titulares'}
+- Adversários no ${opponent.shortName}: Goleiro ${lineupContext.oppGk || 'Goleiro rival'}, Marcação direta ${lineupContext.oppDef || 'Zagueiro'}, Outros: ${(lineupContext.awayNames || []).slice(0, 5).join(', ')}`
+    : '';
+
   const prompt = `Você é o gerador de lances e decisões táticas de um jogo RPG de futebol realista no Brasil (estilo Football Manager + EA Sports FC).
 Crie um lance capital de jogo no minuto ${minute}' da partida entre ${player.currentClub} (${score.home}) x (${score.away}) ${opponent.name}.
 
@@ -46,27 +62,33 @@ PERFIL DO JOGADOR:
 - Posição: ${player.position}
 - Estilo/Arquétipo: ${player.playStyleName || 'Meia Ofensivo'}
 - Idade: ${player.age} anos | OVR: ${player.ovr}
-- Atributos principais: Finalização ${player.attributes.finalization}, Passe ${player.attributes.passing}, Drible ${player.attributes.dribbling}, Visão ${player.attributes.vision}, Físico ${player.attributes.physical}, Velocidade ${player.attributes.pace}.
+- Atributos principais: Finalização ${player.attributes.finalization}, Passe ${player.attributes.passing}, Drible ${player.attributes.dribbling}, Visão ${player.attributes.vision}, Físico ${player.attributes.physical}, Velocidade ${player.attributes.pace}, Defesa ${player.attributes.defense}.
+${lineupBlock}
 
 ${dossier}
 
-O jogador acabou de receber a bola ou está no epicentro de um lance quente da partida.
-Gere 4 OPÇÕES DE ESCOLHA não-binárias, autênticas e sem rótulo de "escolha ideal", misturando técnica e temperamento real de futebol (ex: uma de finalização/passe técnico, uma de drible ousado, uma de malandragem/cobrança rápida antes do apito, ou comprar briga/liderança pelo vestiário com risco real de cartão).
+O jogador acabou de entrar em um lance importante da partida.
+Gere 4 OPÇÕES DE ESCOLHA autênticas e coerentes com a posição ${player.position}, misturando técnica, inteligência tática e intensidade real (ex: finalização, passe/enfiada decisiva, fechamento defensivo/desarme ou drible).
+REGRA DE OURO DO CAMPO "successImpact":
+- Use "goal" APENAS se a opção for um chute/finalização direta ao gol.
+- Use "assist" APENAS se a opção for um passe ou cruzamento direto que deixa o companheiro na cara do gol.
+- Use "great_play" para TODO lance defensivo (fechar linha de passe, desarme, interceptação, recuo seguro), drible no meio, retenção de bola ou liderança. NUNCA marque ação defensiva como "assist" ou "goal".
 
 Responda ESTRITAMENTE em formato JSON com esta estrutura:
 {
-  "contextTitle": "Título curto do lance (ex: Falta Perigosa na Entrada da Área / Clima Quente na Intermediária)",
-  "situationText": "Texto de 2 a 3 frases descrevendo vividamente o lance, os nomes reais dos adversários e a bola/situação com o jogador.",
+  "contextTitle": "Título curto e limpo do lance sem colchetes",
+  "situationText": "Texto de 2 a 3 frases descrevendo vividamente o lance, os nomes reais de companheiros/adversários e onde a bola está no gramado.",
   "options": [
     {
       "id": "opt_1",
-      "label": "Nome curto da jogada 1",
-      "description": "Detalhe da execução tática e corporal",
-      "primaryStat": "finalizacao" | "passe" | "drible" | "visao" | "fisico" | "velocidade",
+      "label": "Nome curto da jogada",
+      "description": "Detalhe técnico e corporal da execução",
+      "primaryStat": "finalizacao" | "passe" | "drible" | "visao" | "fisico" | "velocidade" | "defesa",
       "risk": "baixo" | "medio" | "alto",
-      "actionType": "finalizacao" | "passe" | "drible" | "malandragem" | "briga" | "lideranca" | "catimba" | "dividida_firme",
-      "successNarrative": "Texto descrevendo o desfecho positivo da jogada",
-      "failureNarrative": "Texto descrevendo o corte, cartão ou reação da arbitragem"
+      "actionType": "finalizacao" | "passe" | "cruzamento" | "drible" | "desarme" | "posicionamento" | "retencao" | "malandragem" | "briga" | "lideranca" | "catimba",
+      "successImpact": "goal" | "assist" | "great_play",
+      "successNarrative": "Explicação passo a passo de como a jogada deu certo sem tags entre colchetes",
+      "failureNarrative": "Explicação passo a passo do corte, defesa do goleiro ou erro sem tags entre colchetes"
     }
   ]
 }`;
@@ -74,13 +96,14 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
   const parsed = await callGeminiJson<any>(prompt, {
     temperature: 0.82,
     apiKeyOverride: apiKey,
-    timeoutMs: 3200
+    timeoutMs: 6000
   });
 
   if (parsed && Array.isArray(parsed.options) && parsed.options.length >= 3) {
     const statMap: Record<string, keyof PlayerAttributes> = {
       finalizacao: 'finalization',
       finalization: 'finalization',
+      finishing: 'finishing',
       passe: 'passing',
       passing: 'passing',
       drible: 'dribbling',
@@ -98,28 +121,142 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
     return {
       id: `ai_moment_${minute}_${Date.now()}`,
       minute,
+      isAIGenerated: true,
       contextTitle: parsed.contextTitle || `Lance Decisivo aos ${minute}'`,
       scoreBefore: score,
       situationText: parsed.situationText || `A bola queima nos pés de ${player.surname} no minuto ${minute}!`,
-      options: parsed.options.slice(0, 4).map((opt: any, idx: number) => ({
-        id: opt.id || `opt_${idx}`,
-        label: opt.label || 'Ação Tática',
-        description: opt.description || '',
-        primaryStat: statMap[opt.primaryStat] || 'passing',
-        risk: opt.risk || (idx === 2 ? 'alto' : idx === 0 ? 'medio' : 'baixo'),
-        actionType: opt.actionType || 'passe',
-        successNarrative: opt.successNarrative,
-        failureNarrative: opt.failureNarrative,
-        statBonus: opt.risk === 'alto' ? 1.4 : opt.risk === 'medio' ? 1.0 : 0.7,
-        coachBonus: opt.actionType === 'lideranca' ? 6 : 3,
-        fansBonus: opt.risk === 'alto' || opt.actionType === 'briga' ? 8 : 3,
-        teammatesBonus: opt.actionType === 'briga' || opt.actionType === 'lideranca' ? 10 : 2
-      }))
+      options: parsed.options.slice(0, 4).map((opt: any, idx: number) => {
+        const sanitizedImpact =
+          opt.successImpact === 'goal' || opt.successImpact === 'assist' || opt.successImpact === 'great_play'
+            ? opt.successImpact
+            : undefined;
+        return {
+          id: opt.id || `opt_${idx}`,
+          label: opt.label || 'Ação Tática',
+          description: opt.description || '',
+          primaryStat: statMap[opt.primaryStat] || 'passing',
+          risk: opt.risk || (idx === 2 ? 'alto' : idx === 0 ? 'medio' : 'baixo'),
+          actionType: opt.actionType || 'passe',
+          successImpact: sanitizedImpact,
+          successNarrative: opt.successNarrative,
+          failureNarrative: opt.failureNarrative,
+          statBonus: opt.risk === 'alto' ? 12 : opt.risk === 'medio' ? 8 : 5,
+          coachBonus: opt.actionType === 'lideranca' ? 6 : 3,
+          fansBonus: opt.risk === 'alto' || opt.actionType === 'briga' ? 8 : 3,
+          teammatesBonus: opt.actionType === 'briga' || opt.actionType === 'lideranca' ? 10 : 2
+        };
+      })
     };
   }
 
   // Fallback Inteligente Procedural Instantâneo
   return createContextualMoment(player, opponent, minute, score, usedScenarioKeys);
+}
+
+export interface AIOutcomeNarration {
+  cleanTitle: string;
+  buildStep: string;
+  actionStep: string;
+  outcomeStep: string;
+  coachQuote: string;
+}
+
+/**
+ * Gera narração imersiva em 3 passos (Construção / Sua Ação / Desfecho) para o replay em tempo real via Gemini.
+ */
+export async function narratePlayOutcomeWithGemini(params: {
+  player: PlayerProfile;
+  clubName: string;
+  opponentName: string;
+  stadium: string;
+  minute: number;
+  score: { home: number; away: number };
+  zoneLabel: string;
+  situationText: string;
+  optionLabel: string;
+  impact: string;
+  success: boolean;
+  assisterName?: string;
+  scorerName?: string;
+  markerName: string;
+  gkName: string;
+  coachName: string;
+  apiKey?: string;
+}): Promise<AIOutcomeNarration | null> {
+  const {
+    player,
+    clubName,
+    opponentName,
+    stadium,
+    minute,
+    score,
+    zoneLabel,
+    situationText,
+    optionLabel,
+    impact,
+    success,
+    assisterName,
+    scorerName,
+    markerName,
+    gkName,
+    coachName,
+    apiKey,
+  } = params;
+
+  const outcomeRule =
+    impact === 'goal'
+      ? `DESFECHO OFICIAL CONFIRMADO: GOL DE ${player.name} "${player.surname}"! ${assisterName ? `Assistência de ${assisterName}.` : 'Jogada individual.'} Goleiro batido: ${gkName}. NÃO invente outro autor do gol.`
+      : impact === 'assist'
+      ? `DESFECHO OFICIAL CONFIRMADO: ASSISTÊNCIA DE ${player.surname} PARA O GOL DE ${scorerName || 'companheiro'}! Goleiro batido: ${gkName}.`
+      : impact === 'yellow_card' || impact === 'red_card'
+      ? `DESFECHO OFICIAL CONFIRMADO: ${impact === 'red_card' ? 'CARTÃO VERMELHO / EXPULSÃO' : 'CARTÃO AMARELO'} no lance envolvendo ${markerName}. NÃO foi gol nem assistência.`
+      : success
+      ? `DESFECHO OFICIAL CONFIRMADO: ÓTIMA JOGADA TÁTICA / DEFENSIVA (${impact}) sem gol nem assistência. Explique claramente como ${player.surname} executou a ação diante de ${markerName}.`
+      : `DESFECHO OFICIAL CONFIRMADO: LANCE NÃO CONCLUÍDO EM GOL (${impact}). ${gkName} ou ${markerName} interromperam a jogada. NÃO diga que foi gol.`;
+
+  const prompt = `Você é o narrador de campo oficial de uma partida de futebol em português do Brasil (estilo transmissão emocionante de TV/rádio, sem usar tags entre colchetes).
+Narre em detalhes como a jogada aconteceu dentro do gramado aos ${minute}' de ${clubName} ${score.home} x ${score.away} ${opponentName} no estádio ${stadium}.
+
+CONTEXTO DO LANCE:
+- Jogador controlado: ${player.name} "${player.surname}" (#${player.number}, ${player.position}, pé ${player.preferredFoot})
+- Setor do campo: ${zoneLabel}
+- Situação original: ${situationText}
+- Decisão escolhida pelo jogador: ${optionLabel}
+- Marcador envolvido: ${markerName} | Goleiro rival: ${gkName} | Técnico: ${coachName}
+- ${outcomeRule}
+
+Responda ESTRITAMENTE em JSON com 4 campos curtos e vívidos (máx 2 frases cada, ZERO colchetes como [GOL]):
+{
+  "cleanTitle": "Manchete curta do lance (ex: Pintura de canhota no ângulo! ou Cortou a linha de passe de Tsygankov!)",
+  "buildStep": "Como a bola chegou ao lance e a movimentação antes do toque.",
+  "actionStep": "Como o jogador posicionou o corpo e executou '${optionLabel}' contra ${markerName}.",
+  "outcomeStep": "Consequência exata no gramado fiel ao desfecho oficial confirmado acima.",
+  "coachQuote": "Fala curta do técnico ${coachName} (ou companheiro) reagindo da beira do campo sem aspas duplicadas."
+}`;
+
+  const parsed = await callGeminiJson<any>(prompt, {
+    temperature: 0.72,
+    apiKeyOverride: apiKey,
+    timeoutMs: 1650
+  });
+
+  if (
+    parsed &&
+    typeof parsed.cleanTitle === 'string' &&
+    typeof parsed.buildStep === 'string' &&
+    typeof parsed.actionStep === 'string' &&
+    typeof parsed.outcomeStep === 'string'
+  ) {
+    return {
+      cleanTitle: parsed.cleanTitle.replace(/\[[^\]]+\]\s*/g, '').trim(),
+      buildStep: parsed.buildStep.replace(/\[[^\]]+\]\s*/g, '').trim(),
+      actionStep: parsed.actionStep.replace(/\[[^\]]+\]\s*/g, '').trim(),
+      outcomeStep: parsed.outcomeStep.replace(/\[[^\]]+\]\s*/g, '').trim(),
+      coachQuote: String(parsed.coachQuote || '').replace(/\[[^\]]+\]\s*/g, '').trim(),
+    };
+  }
+
+  return null;
 }
 
 /**

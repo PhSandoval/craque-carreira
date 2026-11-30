@@ -2519,23 +2519,28 @@ export function resolveDecision(
     const narrativeLower = (option.successNarrative || '').toLowerCase();
 
     const isGoalOutcome =
-      option.actionType === 'finalizacao' ||
-      narrativeLower.includes('[gol!]') ||
-      option.id.includes('shoot') ||
-      option.id.includes('volley') ||
-      option.id.includes('first_time') ||
-      option.id.includes('curl');
+      option.successImpact === 'goal' ||
+      (option.successImpact === undefined &&
+        (option.actionType === 'finalizacao' ||
+          narrativeLower.includes('[gol!]') ||
+          option.id.includes('shoot') ||
+          option.id.includes('volley') ||
+          option.id.includes('first_time') ||
+          option.id.includes('curl')));
 
     const isAssistOutcome =
-      !isGoalOutcome &&
-      (narrativeLower.includes('[assistência]') ||
-        ((option.actionType === 'passe' || option.actionType === 'cruzamento') &&
-          !narrativeLower.includes('[desarme]') &&
-          !narrativeLower.includes('[passe]') &&
-          !option.id.includes('safe') &&
-          !option.id.includes('clear') &&
-          !option.id.includes('back') &&
-          !option.id.includes('throw')));
+      option.successImpact === 'assist' ||
+      (option.successImpact === undefined &&
+        !isGoalOutcome &&
+        (narrativeLower.includes('[assistência]') ||
+          ((option.actionType === 'passe' || option.actionType === 'cruzamento') &&
+            !narrativeLower.includes('[desarme]') &&
+            !narrativeLower.includes('[passe]') &&
+            !option.id.includes('safe') &&
+            !option.id.includes('clear') &&
+            !option.id.includes('back') &&
+            !option.id.includes('throw') &&
+            !labelLower.includes('linha de passe'))));
 
     if (isGoalOutcome) {
       impact = 'goal';

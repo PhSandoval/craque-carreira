@@ -15,6 +15,7 @@ const OUTPUT_USD_PER_MILLION = 2.50;  // Gemini 2.5 Flash Output
 const MAX_CALLS_PER_MINUTE_PER_IP = 18;
 const ALLOWED_PROMPT_PREFIXES = [
   'Você é o gerador de lances',
+  'Você é o narrador de campo',
   'Você é o Diretor Criativo',
   'Você é o gerador de notícias',
   'Você é um repórter de campo'
@@ -166,7 +167,8 @@ export default async function handler(req: any, res: any) {
           generationConfig: {
             responseMimeType: 'application/json',
             temperature,
-            maxOutputTokens: 900
+            maxOutputTokens: 1400,
+            thinkingConfig: { thinkingBudget: 0 }
           }
         })
       }
@@ -190,8 +192,22 @@ export default async function handler(req: any, res: any) {
     ledger.callsCount += 1;
     ledger.spentUsd += callCostUsd;
 
-    const jsonText = raw?.candidates?.[0]?.content?.parts?.[0]?.text;
-    const parsed = jsonText ? JSON.parse(jsonText) : null;
+    const parts: any[] = raw?.candidates?.[0]?.content?.parts || [];
+    const rawJsonText = parts
+      .filter(p => !p?.thought && typeof p?.text === 'string')
+      .map(p => p.text)
+      .join('')
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '');
+    let parsed: any = null;
+    if (rawJsonText) {
+      try {
+        parsed = JSON.parse(rawJsonText);
+      } catch {
+        parsed = null;
+      }
+    }
 
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/json');
