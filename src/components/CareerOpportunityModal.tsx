@@ -25,6 +25,11 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
     triggerHaptic('opportunity');
   }, [opportunity.id]);
 
+  const handleDismiss = () => {
+    onUpdatePlayer({ ...player, activeOpportunity: null });
+    onClose();
+  };
+
   const handleConfirmChoice = () => {
     const opt = opportunity.options.find(o => o.id === selectedOptionId);
     if (!opt) return;
@@ -35,6 +40,9 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
     // Aplica efeitos
     if (opt.effects.moralDelta) {
       newPlayer.moral = Math.max(0, Math.min(100, (newPlayer.moral || 80) + opt.effects.moralDelta));
+    }
+    if (opt.effects.energyDelta) {
+      newPlayer.energy = Math.max(5, Math.min(100, (newPlayer.energy ?? 85) + opt.effects.energyDelta));
     }
     if (opt.effects.marketValueDeltaEur) {
       newPlayer.marketValueEur = Math.max(0.5, Number(((newPlayer.marketValueEur || 2.0) + opt.effects.marketValueDeltaEur).toFixed(1)));
@@ -105,7 +113,7 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleDismiss}
             className="text-slate-400 hover:text-white text-xl font-bold p-1 rounded-lg hover:bg-slate-800"
           >
             ✕
@@ -243,10 +251,10 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
           <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center justify-end gap-3">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleDismiss}
               className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition-colors"
             >
-              Pensar Depois
+              Dispensar
             </button>
             <button
               type="button"

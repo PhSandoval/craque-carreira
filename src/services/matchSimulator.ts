@@ -1280,16 +1280,22 @@ export function resolveDecision(
   player: PlayerProfile,
   option: MatchDecisionOption,
   moment?: MatchDecisionMoment | null,
-  opponent?: Club | null
+  opponent?: Club | null,
+  activeLineups?: { home?: MatchLineupPlayer[]; away?: MatchLineupPlayer[] }
 ): DecisionResolutionResult {
   const evaluation = evaluateOptionSuitability(player, option);
   const roll = Math.random() * 100;
   const isSuccess = roll < evaluation.totalChance;
 
-  const oppDefObj = opponent?.squad?.find(p => p.position === 'ZAG' || p.position === 'VOL' || p.position === 'LE' || p.position === 'LD');
+  const activeAway = activeLineups?.away?.filter(p => !p.isSubstituted) || [];
+  const oppDefObj =
+    activeAway.find(p => p.position === 'ZAG' || p.position === 'VOL' || p.position === 'LE' || p.position === 'LD') ||
+    opponent?.squad?.find(p => p.position === 'ZAG' || p.position === 'VOL' || p.position === 'LE' || p.position === 'LD');
   const oppDef = oppDefObj?.name || 'marcador adversário';
 
-  const oppGkObj = opponent?.squad?.find(p => p.position === 'GOL');
+  const oppGkObj =
+    activeAway.find(p => p.position === 'GOL') ||
+    opponent?.squad?.find(p => p.position === 'GOL');
   const oppGk = oppGkObj?.name || 'goleiro rival';
 
   const footStr = player.preferredFoot === 'Esquerda' ? 'esquerdo' : 'direito';
@@ -1585,11 +1591,23 @@ export function resolveDecision(
         text = `[GOL!] Execução perfeita de ${option.label}! Você bateu com extrema categoria no pé ${footStr}, tirando completamente do alcance de ${oppGk} e estufando as redes! (${statText}: ${evaluation.effectiveStat})`;
       }
     } else if (isAssistOutcome) {
-      impact = 'assist';
-      title = '[ASSISTÊNCIA] ASSISTÊNCIA DE CRAQUE!';
-      ratingDelta = 0.8;
-      if (!text) {
-        text = `[ASSISTÊNCIA] Visão periférica de alto nível! Ao optar por ${option.label}, você achou a brecha perfeita nas costas da zaga do ${oppName} e serviu o gol limpo para o companheiro! (${statText}: ${evaluation.effectiveStat})`;
+      const isQuickRestart = /r[áa]pid[ao]|cobran[cç]a r[áa]pida|bater .* r[áa]pido/i.test(labelLower);
+      const goalConversionProb = isQuickRestart ? 0.35 : 0.68;
+
+      if (Math.random() < goalConversionProb) {
+        impact = 'assist';
+        title = '[ASSISTÊNCIA] ASSISTÊNCIA DE CRAQUE!';
+        ratingDelta = 0.8;
+        if (!text) {
+          text = `[ASSISTÊNCIA] Visão periférica de alto nível! Ao optar por ${option.label}, você achou a brecha perfeita nas costas da zaga do ${oppName} e serviu o gol limpo para o companheiro! (${statText}: ${evaluation.effectiveStat})`;
+        }
+      } else {
+        impact = 'great_play';
+        title = isQuickRestart ? 'JOGADA SURPRESA PERIGOSA!' : 'PASSE DECISIVO! QUASE GOL!';
+        ratingDelta = isQuickRestart ? 0.45 : 0.5;
+        text = isQuickRestart
+          ? `A cobrança rápida pegou a defesa do ${oppName} desprevenida e gerou finalização perigosa na área, mas ${oppGk} salvou no reflexo!`
+          : `Passe milimétrico para dentro da área! Seu companheiro concluiu bem, mas ${oppGk} espalmou ou a zaga desviou pela linha de fundo!`;
       }
     } else if (
       option.actionType === 'drible' ||

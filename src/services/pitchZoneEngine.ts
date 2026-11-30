@@ -233,6 +233,7 @@ interface ZoneScenarioBlueprint {
   zones: PitchZoneId[];
   possessions: ('home' | 'away')[];
   preferredPositions?: Position[];
+  canTrigger?: (ctx: { minute: number; player: PlayerProfile; scoreBefore: { home: number; away: number } }) => boolean;
   build: (ctx: {
     player: PlayerProfile;
     opponent: Club;
@@ -262,11 +263,12 @@ function pickBestActor(
   excludeName?: string
 ): { name: string; position: string } {
   if (pool && pool.length > 0) {
+    const activePool = pool.filter(p => !p.isSubstituted && p.name !== excludeName && !p.isUserPlayer);
     for (const pos of preferredPositions) {
-      const found = pool.find(p => p.position === pos && p.name !== excludeName && !p.isUserPlayer);
+      const found = activePool.find(p => p.position === pos);
       if (found) return { name: found.name, position: found.position };
     }
-    const nonGk = pool.find(p => p.position !== 'GOL' && p.name !== excludeName && !p.isUserPlayer);
+    const nonGk = activePool.find(p => p.position !== 'GOL');
     if (nonGk) return { name: nonGk.name, position: nonGk.position };
   }
   return { name: fallbackName, position: preferredPositions[0] || 'CA' };
@@ -1204,23 +1206,25 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
     key: 'att_flank_quick_offensive_throw',
     zones: ['attacking_flank'],
     possessions: ['home'],
+    // Cobrança rápida só acontece em casos específicos e raros (reta do 2º tempo com defesa desatenta)
+    canTrigger: ({ minute }) => minute >= 55 && Math.random() < 0.22,
     build: ({ opponent, strikerName, keyMateName }) => ({
       contextTitle: `Pressão na Bandeirinha · Lateral Rápido no Ataque`,
-      situationText: `A bola sai no terço final bem perto da bandeirinha de escanteio! A defesa do ${opponent.shortName} ainda bate cabeça reclamando do lance — aqui sim uma reposição elétrica pega a zaga desarrumada!`,
+      situationText: `A bola sai no terço final bem perto da bandeirinha de escanteio! A defesa do ${opponent.shortName} ainda bate cabeça reclamando do lance — uma reposição rápida pode surpreender!`,
       options: [
         {
           id: 'opt1',
           label: `Cobrança rápida nas costas do zagueiro para ${strikerName}!`,
-          description: 'Aproveitar que não há impedimento no lateral e deixar o atacante na cara do gol.',
+          description: 'Aproveitar que não há impedimento no lateral para gerar chance rápida na área.',
           actionType: 'passe',
           primaryStat: 'vision',
           secondaryStat: 'passing',
           risk: 'medio',
           contextFit: 'ideal',
-          synergyArchetypes: ['lateral_ofensivo', 'lateral_ofensivo', 'volante_construtor', 'ponta_velocista'],
-          tacticalInsight: 'Lateral rápido no último terço funciona porque pega a zaga perto da própria área.',
+          synergyArchetypes: ['lateral_ofensivo', 'volante_construtor', 'ponta_velocista'],
+          tacticalInsight: 'Lateral rápido no último terço funciona quando pega a zaga desorganizada.',
           successImpact: 'assist',
-          successNarrative: 'GENIAL! Cobrança rápida letal — a defesa olhou e a bola morreu no gol!',
+          successNarrative: 'Cobrança rápida inteligente — pegou a defesa olhando e gerou chance claríssima na área!',
           failureNarrative: 'O bandeirinha mandou voltar ou a zaga acordou a tempo!'
         },
         {
@@ -1233,9 +1237,9 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
           risk: 'alto',
           contextFit: 'oportuna',
           synergyArchetypes: ['ponta_velocista', 'ponta_driblador', 'lateral_ofensivo'],
-          tacticalInsight: 'Explosão imediata para dentro da área antes do encaixe defensivo.',
-          successImpact: 'goal',
-          successNarrative: 'Que jogadaça! Você passou pela quina da área e fuzilou pro gol!',
+          tacticalInsight: 'Explosão imediata na quina da área antes do encaixe defensivo.',
+          successImpact: 'great_play',
+          successNarrative: 'Arrancada forte pela quina da área deixando o marcador para trás e criando perigo!',
           failureNarrative: 'O lateral recuperou o posicionamento e fechou a linha!'
         },
         {
@@ -1265,6 +1269,76 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
           successImpact: 'great_play',
           successNarrative: 'Você ganhou o escanteio no limite da raça mantendo o sufoco!',
           failureNarrative: 'Bola bateu em você antes de sair — tiro de meta!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'att_flank_cutback_duel',
+    zones: ['attacking_flank'],
+    possessions: ['home'],
+    build: ({ player, opponent, strikerName, keyMateName, keyOppName }) => ({
+      contextTitle: `Quina da Área · Tabela Curta & Infiltração (${player.position})`,
+      situationText: `Você recebe em velocidade na quina da grande área do ${opponent.shortName} com ${keyOppName} fechando a linha de fundo e ${keyMateName} se aproximando por dentro para a tabela.`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Tabelar curto com ${keyMateName} e invadir a área livre`,
+          description: 'Um-dois vertical quebrando a dobra defensiva pela lateral da área.',
+          actionType: 'passe',
+          primaryStat: 'passing',
+          secondaryStat: 'pace',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['lateral_ofensivo', 'camisa_10_maestro', 'ponta_velocista'],
+          tacticalInsight: 'Tabela rápida na quina da área desmonta o bloqueio de dois marcadores.',
+          successImpact: 'great_play',
+          successNarrative: 'Um-dois cirúrgico! Você rompeu a linha defensiva e ganhou o fundo com espaço!',
+          failureNarrative: 'O zagueiro fechou a linha de devolução no meio do caminho!'
+        },
+        {
+          id: 'opt2',
+          label: `Cruzamento rasteiro forte na pequena área para ${strikerName}`,
+          description: 'Bola tensa entre a zaga e o goleiro buscando o desvio de primeira.',
+          actionType: 'cruzamento',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_ofensivo', 'ponta_velocista', 'ponta_driblador'],
+          tacticalInsight: 'Bola rasteira forte dificulta o corte do zagueiro e do goleiro.',
+          successImpact: 'assist',
+          successNarrative: `Bola perfeita na pequena área para ${strikerName} empurrar para as redes!`,
+          failureNarrative: 'O zagueiro esticou o pé no limite e cortou para escanteio!'
+        },
+        {
+          id: 'opt3',
+          label: 'Proteger a bola na quina da área e ganhar escanteio ou falta',
+          description: 'Manter a posse viva no terço ofensivo sem forçar o passe errado.',
+          actionType: 'retencao',
+          primaryStat: 'dribbling',
+          secondaryStat: 'physical',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Posse segura na quina da área mantém o time instalado no ataque.',
+          successImpact: 'great_play',
+          successNarrative: 'Você protegeu com inteligência e garantiu bola parada perigosa na ponta!',
+          failureNarrative: 'A marcação dobrou rápido e retomou a posse!'
+        },
+        {
+          id: 'opt4',
+          label: 'Soltar a bomba cruzada com pouco ângulo mesmo assim!',
+          description: 'Chute surpresa no contrapé do goleiro buscando a segunda trave.',
+          actionType: 'finalizacao',
+          primaryStat: 'finalization',
+          secondaryStat: 'pace',
+          risk: 'alto',
+          contextFit: 'cautelosa',
+          synergyArchetypes: ['meia_infiltrador', 'ponta_driblador'],
+          tacticalInsight: 'Finalização agressiva de quina de área pode surpreender o goleiro.',
+          successImpact: 'goal',
+          successNarrative: 'CHUTE VENENOSO NO ÂNGULO CONTRÁRIO! Golaço improvável da quina da área!',
+          failureNarrative: 'O goleiro fechou bem o canto e defendeu em dois tempos!'
         }
       ]
     })
@@ -1488,10 +1562,13 @@ function selectScenario(
   possession: 'home' | 'away',
   playerPos: Position,
   usedScenarioKeys: Set<string>,
-  recentGlobal: Set<string>
+  recentGlobal: Set<string>,
+  triggerCtx: { minute: number; player: PlayerProfile; scoreBefore: { home: number; away: number } }
 ): ZoneScenarioBlueprint {
+  const passesTrigger = (s: ZoneScenarioBlueprint) => !s.canTrigger || s.canTrigger(triggerCtx);
+
   const exactZonePoss = ZONE_SCENARIOS.filter(
-    s => s.zones.includes(zoneId) && s.possessions.includes(possession)
+    s => s.zones.includes(zoneId) && s.possessions.includes(possession) && passesTrigger(s)
   );
 
   const pickWithPreference = (list: ZoneScenarioBlueprint[]): ZoneScenarioBlueprint => {
@@ -1519,13 +1596,13 @@ function selectScenario(
 
   const allowedAdjacent = sameThirdAdjacent[zoneId] || [zoneId];
   const adjacentSamePoss = ZONE_SCENARIOS.filter(
-    s => s.zones.some(z => allowedAdjacent.includes(z)) && s.possessions.includes(possession)
+    s => s.zones.some(z => allowedAdjacent.includes(z)) && s.possessions.includes(possession) && passesTrigger(s)
   );
   const t3 = adjacentSamePoss.filter(s => !usedScenarioKeys.has(s.key));
   if (t3.length > 0) return pickWithPreference(t3);
 
-  const adjacentAnyPoss = ZONE_SCENARIOS.filter(s =>
-    s.zones.some(z => allowedAdjacent.includes(z))
+  const adjacentAnyPoss = ZONE_SCENARIOS.filter(
+    s => s.zones.some(z => allowedAdjacent.includes(z)) && passesTrigger(s)
   );
   const t4 = adjacentAnyPoss.filter(s => !usedScenarioKeys.has(s.key));
   if (t4.length > 0) return pickWithPreference(t4);
@@ -1557,7 +1634,8 @@ export function createZoneAwareMoment(
     effectivePitch.possession,
     player.position,
     usedScenarioKeys,
-    recentGlobal
+    recentGlobal,
+    { minute, player, scoreBefore: currentScore }
   );
 
   usedScenarioKeys.add(blueprint.key);

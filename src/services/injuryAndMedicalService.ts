@@ -330,20 +330,39 @@ export function applyInjuryTreatment(
   }
 
   const currentInj = { ...player.activeInjury };
+
+  if (currentInj.treatmentChosen) {
+    return {
+      updatedPlayer: player,
+      message: 'A conduta médica para esta lesão já foi definida com o Departamento Médico.',
+      success: false
+    };
+  }
+
   let newPlayer = { ...player };
   let message = '';
 
   if (treatmentChoice === 'conservative') {
     // Protocolo Seguro: Cumpre a fisioterapia normal sem forçar
     currentInj.isPlayingOnSacrifice = false;
+    currentInj.treatmentChosen = 'conservative';
+    currentInj.treatmentChosenAtRound = player.currentMatchDay || 1;
     newPlayer.moral = Math.min(100, (newPlayer.moral || 80) + 2);
     message = 'Você optou pelo protocolo conservador de recuperação. Fisioterapia diária, hidratação e zero risco de agravamento.';
   } else if (treatmentChoice === 'accelerate') {
-    // Tratamento Intensivo (3 períodos): Reduz 1 rodada no DM, gasta energia/moral
-    if (currentInj.roundsRemaining > 1) {
-      currentInj.roundsRemaining -= 1;
+    // Tratamento Intensivo (3 períodos): Reduz 1 rodada no DM apenas 1 vez por lesão e se restarem >= 2 rodadas
+    if (currentInj.accelerateUsed || currentInj.roundsRemaining <= 1) {
+      return {
+        updatedPlayer: player,
+        message: 'A câmara hiperbárica (-1 rodada) só pode ser aplicada uma vez por lesão quando restam 2 ou mais rodadas.',
+        success: false
+      };
     }
+    currentInj.roundsRemaining -= 1;
+    currentInj.accelerateUsed = true;
     currentInj.isPlayingOnSacrifice = false;
+    currentInj.treatmentChosen = 'accelerate';
+    currentInj.treatmentChosenAtRound = player.currentMatchDay || 1;
     newPlayer.energy = Math.max(40, (newPlayer.energy || 80) - 10);
     newPlayer.moral = Math.max(30, (newPlayer.moral || 80) - 5);
     message = 'Tratamento intensivo em 3 períodos com câmara hiperbárica e crioterapia! Você reduziu 1 rodada do seu tempo de recuperação no DM.';
@@ -358,6 +377,8 @@ export function applyInjuryTreatment(
     }
 
     currentInj.isPlayingOnSacrifice = true;
+    currentInj.treatmentChosen = 'sacrifice';
+    currentInj.treatmentChosenAtRound = player.currentMatchDay || 1;
     newPlayer.relationships = {
       ...newPlayer.relationships,
       fans: Math.min(100, (newPlayer.relationships?.fans || 70) + 8),
@@ -404,11 +425,14 @@ export function advanceInjuryRound(player: PlayerProfile): {
 
     return { updatedPlayer: newPlayer, healed: true, recoveryMemory: recMemory };
   } else {
-    // Ainda em tratamento
+    // Ainda em tratamento (mantém treatmentChosen e accelerateUsed para não reabrir escolha a cada rodada)
     newPlayer.activeInjury = {
       ...player.activeInjury,
       roundsRemaining: remaining,
-      isPlayingOnSacrifice: false // Reseta sacrifício a cada rodada
+      isPlayingOnSacrifice: false, // Reseta sacrifício a cada rodada
+      treatmentChosen: player.activeInjury.treatmentChosen,
+      treatmentChosenAtRound: player.activeInjury.treatmentChosenAtRound,
+      accelerateUsed: player.activeInjury.accelerateUsed
     };
     return { updatedPlayer: newPlayer, healed: false };
   }

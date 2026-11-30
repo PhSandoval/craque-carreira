@@ -124,16 +124,17 @@ export function getMomentFieldContext(
     oppCoordsBase = { x: 66, y: 74 };
   }
 
-  const allies = homeLineup.filter(p => !p.isUserPlayer && p.position !== 'GOL');
+  const allies = homeLineup.filter(p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL');
   const preferredAlly =
     allies.find(p => ['MEI', 'MC', 'CA', 'PD', 'PE'].includes(p.position)) ||
     allies[0];
 
-  const rivals = awayLineup.filter(p => p.position !== 'GOL');
+  const rivals = awayLineup.filter(p => !p.isSubstituted && p.position !== 'GOL');
   const marker =
     rivals.find(p => ['ZAG', 'VOL', 'LD', 'LE'].includes(p.position)) ||
     rivals[0];
   const oppGk =
+    awayLineup.find(p => !p.isSubstituted && p.position === 'GOL') ||
     awayLineup.find(p => p.position === 'GOL') ||
     opponent.squad?.find(p => p.position === 'GOL');
 

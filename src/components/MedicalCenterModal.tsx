@@ -8,26 +8,42 @@ interface MedicalCenterModalProps {
   injury: PlayerInjury;
   onClose: () => void;
   onUpdatePlayer: (updated: PlayerProfile) => void;
+  onAdvanceInjuryRound?: () => void;
 }
 
 export const MedicalCenterModal: React.FC<MedicalCenterModalProps> = ({
   player,
   injury,
   onClose,
-  onUpdatePlayer
+  onUpdatePlayer,
+  onAdvanceInjuryRound
 }) => {
+  const isTreatmentLocked = Boolean(injury.treatmentChosen);
+  const canAccelerate = !injury.accelerateUsed && injury.roundsRemaining >= 2;
+
   const [selectedTreatment, setSelectedTreatment] = useState<'conservative' | 'accelerate' | 'sacrifice'>(
-    injury.isPlayingOnSacrifice ? 'sacrifice' : 'conservative'
+    injury.treatmentChosen || (injury.isPlayingOnSacrifice ? 'sacrifice' : 'conservative')
   );
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleConfirmTreatment = () => {
-    const { updatedPlayer, message } = applyInjuryTreatment(player, selectedTreatment);
-    onUpdatePlayer(updatedPlayer);
+    if (isTreatmentLocked || isSubmitting || feedbackMessage) return;
+    setIsSubmitting(true);
+    const { updatedPlayer, message, success } = applyInjuryTreatment(player, selectedTreatment);
+    if (success) {
+      onUpdatePlayer(updatedPlayer);
+    }
     setFeedbackMessage(message);
     setTimeout(() => {
       onClose();
-    }, 1800);
+    }, 1600);
+  };
+
+  const treatmentLabels: Record<'conservative' | 'accelerate' | 'sacrifice', string> = {
+    conservative: 'Protocolo Fisioterápico Conservador (100% Seguro)',
+    accelerate: 'Fisioterapia Intensiva em 3 Períodos (Câmara Hiperbárica)',
+    sacrifice: 'Atuar no Sacrifício sob Infiltração'
   };
 
   const getLevelBadge = (level: PlayerInjury['level']) => {
@@ -123,11 +139,30 @@ export const MedicalCenterModal: React.FC<MedicalCenterModalProps> = ({
                 </div>
               </div>
 
-              {/* Escolha da Conduta Médica */}
+              {/* Escolha da Conduta Médica (travada após primeira confirmação) */}
+              {isTreatmentLocked && injury.treatmentChosen ? (
+                <div className="p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/35 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4" />
+                      Conduta Já Definida com o DM
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold">
+                      Em Andamento
+                    </span>
+                  </div>
+                  <p className="text-sm font-bold text-white">
+                    {treatmentLabels[injury.treatmentChosen]}
+                  </p>
+                  <p className="text-xs text-slate-300">
+                    Seu protocolo médico desta lesão já está em execução. Acompanhe a partida da tribuna para cumprir o restante da recuperação.
+                  </p>
+                </div>
+              ) : (
               <div className="space-y-3">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                   <Activity className="w-3.5 h-3.5 text-blue-400" />
-                  Escolha Sua Conduta de Recuperação
+                  Escolha Sua Conduta de Recuperação (Decisão Única)
                 </span>
 
                 <div className="space-y-2.5">
@@ -161,24 +196,28 @@ export const MedicalCenterModal: React.FC<MedicalCenterModalProps> = ({
 
                   {/* Opção 2: Tratamento Intensivo (3 períodos) */}
                   <label
-                    onClick={() => setSelectedTreatment('accelerate')}
-                    className={`block p-3.5 rounded-xl border cursor-pointer transition-all ${
-                      selectedTreatment === 'accelerate'
-                        ? 'bg-purple-950/40 border-purple-500/80 ring-1 ring-purple-500/50'
-                        : 'bg-slate-800/40 border-slate-700/60 hover:bg-slate-800'
+                    onClick={() => canAccelerate && setSelectedTreatment('accelerate')}
+                    className={`block p-3.5 rounded-xl border transition-all ${
+                      !canAccelerate
+                        ? 'opacity-50 cursor-not-allowed bg-slate-900/50 border-slate-800'
+                        : selectedTreatment === 'accelerate'
+                        ? 'cursor-pointer bg-purple-950/40 border-purple-500/80 ring-1 ring-purple-500/50'
+                        : 'cursor-pointer bg-slate-800/40 border-slate-700/60 hover:bg-slate-800'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                          selectedTreatment === 'accelerate' ? 'border-purple-400 bg-purple-500' : 'border-slate-600'
+                          selectedTreatment === 'accelerate' && canAccelerate ? 'border-purple-400 bg-purple-500' : 'border-slate-600'
                         }`}>
-                          {selectedTreatment === 'accelerate' && <div className="w-1.5 h-1.5 bg-white rounded-full" />}
+                          {selectedTreatment === 'accelerate' && canAccelerate && <div className="w-1.5 h-1.5 bg-white rounded-full" />}
                         </div>
                         <span className="font-bold text-slate-200 text-sm">Fisioterapia Intensiva em 3 Períodos (Câmara Hiperbárica)</span>
                       </div>
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-purple-500/20 text-purple-300">
-                        -1 Rodada
+                      <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded shrink-0 ${
+                        canAccelerate ? 'bg-purple-500/20 text-purple-300' : 'bg-slate-800 text-slate-400'
+                      }`}>
+                        {canAccelerate ? '-1 Rodada' : 'Indisponível (mín. 2 rodadas)'}
                       </span>
                     </div>
                     <p className="text-xs text-slate-400 mt-1 pl-6">
@@ -218,6 +257,7 @@ export const MedicalCenterModal: React.FC<MedicalCenterModalProps> = ({
 
                 </div>
               </div>
+              )}
             </>
           )}
 
@@ -226,21 +266,49 @@ export const MedicalCenterModal: React.FC<MedicalCenterModalProps> = ({
         {/* Rodapé com Botão de Ação */}
         {!feedbackMessage && (
           <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition-colors"
-            >
-              Manter Decisão Atual
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirmTreatment}
-              className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition-all"
-            >
-              <Zap className="w-4 h-4" />
-              <span>Confirmar Conduta com o DM</span>
-            </button>
+            {isTreatmentLocked ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition-colors"
+                >
+                  Fechar
+                </button>
+                {!injury.isPlayingOnSacrifice && onAdvanceInjuryRound && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onAdvanceInjuryRound();
+                    }}
+                    className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition-all"
+                  >
+                    <span>Acompanhar da Tribuna & Avançar Rodada</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition-colors"
+                >
+                  Decidir Depois
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmitting || (selectedTreatment === 'accelerate' && !canAccelerate)}
+                  onClick={handleConfirmTreatment}
+                  className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-black font-black text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition-all"
+                >
+                  <Zap className="w-4 h-4" />
+                  <span>Confirmar Conduta com o DM</span>
+                </button>
+              </>
+            )}
           </div>
         )}
 

@@ -429,11 +429,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     if (prefetchedAIMomentRef.current?.minute === targetMin) return;
 
     let cancelled = false;
-    const homeNames = homeLineupRef.current.filter(p => !p.isUserPlayer && p.position !== 'GOL').map(p => p.name);
-    const awayNames = awayLineupRef.current.filter(p => p.position !== 'GOL').map(p => p.name);
-    const oppGk = awayLineupRef.current.find(p => p.position === 'GOL')?.name || opponent.squad?.find(p => p.position === 'GOL')?.name;
-    const oppDef = awayLineupRef.current.find(p => p.position === 'ZAG' || p.position === 'VOL')?.name;
-    const allyName = homeLineupRef.current.find(p => !p.isUserPlayer && (p.position === 'MEI' || p.position === 'MC' || p.position === 'CA'))?.name;
+    const activeHome = homeLineupRef.current.filter(p => !p.isSubstituted && !p.isUserPlayer);
+    const activeAway = awayLineupRef.current.filter(p => !p.isSubstituted);
+    const homeNames = activeHome.filter(p => p.position !== 'GOL').map(p => p.name);
+    const awayNames = activeAway.filter(p => p.position !== 'GOL').map(p => p.name);
+    const oppGk = activeAway.find(p => p.position === 'GOL')?.name || opponent.squad?.find(p => p.position === 'GOL')?.name;
+    const oppDef = activeAway.find(p => p.position === 'ZAG' || p.position === 'VOL')?.name;
+    const allyName = activeHome.find(p => p.position === 'MEI' || p.position === 'MC' || p.position === 'CA')?.name;
 
     generateAIDecisionMoment(
       player,
@@ -1018,7 +1020,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             ]);
           } else {
             setPlayerScore(sc => sc + 1);
-            const outfieldHome = homeLineupRef.current.filter(p => !p.isUserPlayer && p.position !== 'GOL');
+            const outfieldHome = homeLineupRef.current.filter(p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL');
             const tmScorer = outfieldHome[Math.floor(Math.random() * Math.min(outfieldHome.length, 5))] || outfieldHome[0];
             const remainingHome = outfieldHome.filter(p => p.id !== tmScorer?.id);
             const tmAssist = Math.random() > 0.35 && remainingHome.length > 0 ? remainingHome[Math.floor(Math.random() * remainingHome.length)] : undefined;
@@ -1045,7 +1047,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   const handleChooseOption = (option: MatchDecisionMoment['options'][0]) => {
     if (!activeMoment) return;
     const effectiveMatchPlayer = matchInjury ? { ...player, activeInjury: matchInjury } : player;
-    const result = resolveDecision(effectiveMatchPlayer, option, activeMoment, opponent);
+    const result = resolveDecision(
+      effectiveMatchPlayer,
+      option,
+      activeMoment,
+      opponent,
+      { home: homeLineupRef.current, away: awayLineupRef.current }
+    );
 
     setLastDecisionResult(result);
     setLastDecisionSuccess(result.success);
@@ -2071,7 +2079,28 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                     homeTeamName={player.currentClub}
                     awayTeamName={opponent.shortName}
                     isUserOnBench={userRestMode !== 'start' && !hasSubbedIn}
-                    starterNameInPosition={hierarchy.topCompetitor?.name}
+                    starterNameInPosition={(() => {
+                      const active = homeLineup.filter(p => !p.isSubstituted && !p.isUserPlayer);
+                      const exact = active.find(p => p.position === player.position);
+                      if (exact) return exact.name;
+                      const compatMap: Record<string, string[]> = {
+                        GOL: ['GOL'],
+                        ZAG: ['ZAG', 'VOL'],
+                        LE: ['LE', 'LD', 'ZAG'],
+                        LD: ['LD', 'LE', 'ZAG'],
+                        VOL: ['VOL', 'MC', 'MEI'],
+                        MC: ['MC', 'VOL', 'MEI'],
+                        MEI: ['MEI', 'MC', 'PE', 'PD'],
+                        PE: ['PE', 'PD', 'MEI', 'CA'],
+                        PD: ['PD', 'PE', 'MEI', 'CA'],
+                        CA: ['CA', 'PE', 'PD', 'MEI']
+                      };
+                      for (const pos of compatMap[player.position] || [player.position]) {
+                        const hit = active.find(p => p.position === pos);
+                        if (hit) return hit.name;
+                      }
+                      return active.find(p => p.position !== 'GOL')?.name || active[0]?.name;
+                    })()}
                     benchStatusText={
                       userRestMode === 'rest_full'
                         ? `Poupado: #${player.number} ${player.surname}`

@@ -104,6 +104,10 @@ REGRA DE OURO DO CAMPO "successImpact":
 - Use "assist" APENAS se a opção for um passe ou cruzamento direto que deixa o companheiro na cara do gol.
 - Use "great_play" para TODO lance defensivo (fechar linha de passe, desarme, interceptação, recuo seguro), drible no meio, retenção de bola ou liderança. NUNCA marque ação defensiva como "assist" ou "goal".
 
+REGRAS DE COERÊNCIA DE TEMPO E BOLA PARADA:
+- O minuto atual é ${minute}'. SÓ mencione "acréscimos" ou "placa de acréscimos" se o minuto for >= 88.
+- NÃO crie opções de "bater falta rápido" ou "lateral rápido" em jogadas normais de bola rolando — use isso apenas em raríssimas faltas com defesa desatenta.
+
 Responda ESTRITAMENTE em formato JSON com esta estrutura:
 {
   "contextTitle": "Título curto e limpo do lance sem colchetes",
@@ -148,13 +152,23 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
       defense: 'defense'
     };
 
+    const sanitizeAddedTime = (rawText: string) => {
+      if (minute >= 88) return rawText;
+      return rawText
+        .replace(/placa de acr[ée]scimos/gi, 'reta decisiva do jogo')
+        .replace(/nos acr[ée]scimos/gi, 'na reta final')
+        .replace(/\bacr[ée]scimos\b/gi, 'reta final');
+    };
+
     return {
       id: `ai_moment_${minute}_${Date.now()}`,
       minute,
       isAIGenerated: true,
-      contextTitle: parsed.contextTitle || `Lance Decisivo aos ${minute}'`,
+      contextTitle: sanitizeAddedTime(parsed.contextTitle || `Lance Decisivo aos ${minute}'`),
       scoreBefore: score,
-      situationText: parsed.situationText || `A bola queima nos pés de ${player.surname} no minuto ${minute}!`,
+      situationText: sanitizeAddedTime(
+        parsed.situationText || `A bola queima nos pés de ${player.surname} no minuto ${minute}!`
+      ),
       zoneId: pz?.zoneId,
       zoneLabel: pz?.zoneLabel,
       ballCoords: pz ? { x: pz.x, y: pz.y } : undefined,

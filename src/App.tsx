@@ -105,6 +105,19 @@ export const App: React.FC = () => {
         parsed.currentWeekDay = 1;
       }
 
+      // Descarta oportunidades legadas salvas no localStorage antes do catálogo anti-repetição
+      if (parsed.activeOpportunity) {
+        const oppId = String(parsed.activeOpportunity.id || '');
+        const oppText = `${parsed.activeOpportunity.title || ''} ${parsed.activeOpportunity.description || ''}`;
+        if (
+          /^proc_(locker|scout|sponsorship)_\d+_/.test(oppId) ||
+          oppText.includes('Abel/treinador') ||
+          oppText.includes('em defesa do camisa 10')
+        ) {
+          parsed.activeOpportunity = null;
+        }
+      }
+
       return ensurePlayerEconomy(parsed);
     } catch {
       return null;
@@ -446,7 +459,21 @@ export const App: React.FC = () => {
       }
 
       if (nextPlayer.activeInjury && !nextPlayer.activeInjury.isPlayingOnSacrifice) {
-        setShowMedicalCenterModal(true);
+        if (!nextPlayer.activeInjury.treatmentChosen) {
+          setShowMedicalCenterModal(true);
+        } else {
+          enqueuePopup({
+            id: `popup_inj_recover_${Date.now()}`,
+            category: 'injury',
+            badge: 'Em Recuperação no DM',
+            title: `${nextPlayer.activeInjury.name}`,
+            subtitle: `Faltam ${nextPlayer.activeInjury.roundsRemaining} ${nextPlayer.activeInjury.roundsRemaining === 1 ? 'rodada' : 'rodadas'}`,
+            description: `Sua conduta médica já foi definida com o DM. Acompanhe a partida da tribuna para avançar sua recuperação física.`,
+            primaryActionLabel: 'Acompanhar da Tribuna & Avançar Rodada',
+            onPrimaryAction: () => handleSimulateInjuryRound(),
+            secondaryActionLabel: 'Ficar no Resumo'
+          });
+        }
         return;
       }
 
@@ -525,7 +552,21 @@ export const App: React.FC = () => {
     setPlayer(updated);
 
     if (updated.activeInjury && !updated.activeInjury.isPlayingOnSacrifice) {
-      setShowMedicalCenterModal(true);
+      if (!updated.activeInjury.treatmentChosen) {
+        setShowMedicalCenterModal(true);
+      } else {
+        enqueuePopup({
+          id: `popup_ff_inj_recover_${Date.now()}`,
+          category: 'injury',
+          badge: 'Em Recuperação no DM',
+          title: `${updated.activeInjury.name}`,
+          subtitle: `Faltam ${updated.activeInjury.roundsRemaining} ${updated.activeInjury.roundsRemaining === 1 ? 'rodada' : 'rodadas'}`,
+          description: `Sua conduta médica já foi definida com o DM. Acompanhe a partida da tribuna para avançar sua recuperação física.`,
+          primaryActionLabel: 'Acompanhar da Tribuna & Avançar Rodada',
+          onPrimaryAction: () => handleSimulateInjuryRound(),
+          secondaryActionLabel: 'Ficar no Resumo'
+        });
+      }
       return;
     }
     if ((updated.suspensionRoundsRemaining || 0) > 0) {
@@ -549,6 +590,36 @@ export const App: React.FC = () => {
 
   const handleStartMatch = () => {
     if (!player) return;
+    if ((player.suspensionRoundsRemaining || 0) > 0) {
+      enqueuePopup({
+        id: `popup_start_susp_${Date.now()}`,
+        category: 'suspension',
+        badge: 'Suspensão Automática',
+        title: 'Você está suspenso nesta rodada',
+        description: 'Cumpra a suspensão nas arquibancadas para avançar à próxima rodada.',
+        primaryActionLabel: 'Cumprir Suspensão',
+        onPrimaryAction: () => handleSimulateInjuryRound()
+      });
+      return;
+    }
+    if (player.activeInjury && !player.activeInjury.isPlayingOnSacrifice) {
+      if (!player.activeInjury.treatmentChosen) {
+        setShowMedicalCenterModal(true);
+      } else {
+        enqueuePopup({
+          id: `popup_start_inj_${Date.now()}`,
+          category: 'injury',
+          badge: 'Em Recuperação no DM',
+          title: player.activeInjury.name,
+          subtitle: `Faltam ${player.activeInjury.roundsRemaining} ${player.activeInjury.roundsRemaining === 1 ? 'rodada' : 'rodadas'}`,
+          description: 'Sua conduta médica já foi definida com o DM. Acompanhe a partida da tribuna para avançar sua recuperação física.',
+          primaryActionLabel: 'Acompanhar da Tribuna & Avançar Rodada',
+          onPrimaryAction: () => handleSimulateInjuryRound(),
+          secondaryActionLabel: 'Ficar no Resumo'
+        });
+      }
+      return;
+    }
     if (!player.weeklyTrainingDone) {
       enqueuePopup({
         id: `popup_block_train_${Date.now()}`,
@@ -851,6 +922,7 @@ export const App: React.FC = () => {
 
       const nextDraft: PlayerProfile = {
         ...restedPlayer,
+        activeOpportunity: null,
         currentMatchDay: safeMatchDay,
         currentWeekDay: 1,
         weeklyTrainingDone: false,
@@ -927,7 +999,7 @@ export const App: React.FC = () => {
       const hadCard = pStats.yellowCard || pStats.redCard;
       const isInjuredNow = !!restedPlayer.activeInjury;
 
-      if (!restedPlayer.activeOpportunity && (Math.random() < 0.42 || pStats.goals >= 2 || pStats.redCard || isInjuredNow)) {
+      if (!nextDraft.activeOpportunity && (Math.random() < 0.42 || pStats.goals >= 2 || pStats.redCard || isInjuredNow)) {
         const recentContext = {
           opponentName: activeOpponent?.name,
           playerGoals: pStats.goals || 0,
@@ -1365,6 +1437,7 @@ export const App: React.FC = () => {
           injury={player.activeInjury}
           onClose={() => setShowMedicalCenterModal(false)}
           onUpdatePlayer={(upd) => setPlayer(upd)}
+          onAdvanceInjuryRound={handleSimulateInjuryRound}
         />
       )}
 

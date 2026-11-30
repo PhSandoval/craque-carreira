@@ -278,6 +278,9 @@ export interface PlayerInjury {
   doctorReport: string; // Laudo oficial do DM
   occurredAtRound: number;
   occurredAtMinute?: number;
+  treatmentChosen?: 'conservative' | 'accelerate' | 'sacrifice';
+  treatmentChosenAtRound?: number;
+  accelerateUsed?: boolean;
   bodyPart: 'coxa' | 'tornozelo' | 'joelho' | 'panturrilha' | 'adutor' | 'costela';
   statDebuff?: {
     stat: keyof PlayerAttributes;
