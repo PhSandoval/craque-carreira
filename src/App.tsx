@@ -27,7 +27,8 @@ import {
   recordStateCupPlayerMatch,
   resetLeagueSimulationState,
   getSynchronizedLeagueStandings,
-  ensureSupplementalClubsHydrated
+  ensureSupplementalClubsHydrated,
+  getCompletedLeagueRoundsForPlayer
 } from './services/syncLeagueSimulationService';
 import { generateRandomCareerOpportunity } from './services/dynamicCareerEngine';
 import { calculatePlayerYearlyProgression, checkPositionTransitionOpportunity, PositionTransitionRecommendation } from './services/playerAgingService';
@@ -784,14 +785,13 @@ export const App: React.FC = () => {
         }
       }
 
-      // Sincroniza todas as ligas ativas (FM Style) e o Estadual até a rodada recém-concluída, preservando os autores reais dos gols!
+      // Sincroniza todas as ligas ativas (FM Style) e o Estadual até a rodada recém-concluída, preservando mandante/visitante e artilheiros reais!
       const currentClubObj = findClub(restedPlayer.currentClub);
-      const isBrClub = (currentClubObj.country || 'Brasil') === 'Brasil';
 
-      const homeScorers = outcome.goalEvents
+      const playerTeamScorers = outcome.goalEvents
         ? outcome.goalEvents.filter(g => g.team === 'home').map(g => ({ name: g.scorerName, minute: g.minute }))
         : [];
-      const awayScorers = outcome.goalEvents
+      const opponentTeamScorers = outcome.goalEvents
         ? outcome.goalEvents.filter(g => g.team === 'away').map(g => ({ name: g.scorerName, minute: g.minute }))
         : [];
 
@@ -807,20 +807,26 @@ export const App: React.FC = () => {
       }
 
       const isLeagueFixture = activeFixture?.competitionType === 'league';
-      const leagueRoundPlayed = isBrClub ? Math.max(1, completedMatchDay - 8) : completedMatchDay;
+      const isUserHomeInLeague = activeFixture?.isHome ?? true;
+      const leagueRoundPlayed =
+        isLeagueFixture
+          ? activeFixture?.leagueRoundNumber || getCompletedLeagueRoundsForPlayer(restedPlayer)
+          : getCompletedLeagueRoundsForPlayer(restedPlayer);
 
       syncActiveLeaguesUpToRound(
-        completedMatchDay,
+        leagueRoundPlayed,
         restedPlayer,
-        isLeagueFixture && activeOpponent ? {
-          round: leagueRoundPlayed,
-          homeClubId: currentClubObj.id,
-          awayClubId: activeOpponent.id,
-          homeScore: outcome.score.playerTeam,
-          awayScore: outcome.score.opponentTeam,
-          homeScorers,
-          awayScorers
-        } : undefined
+        isLeagueFixture && activeOpponent
+          ? {
+              round: leagueRoundPlayed,
+              homeClubId: isUserHomeInLeague ? currentClubObj.id : activeOpponent.id,
+              awayClubId: isUserHomeInLeague ? activeOpponent.id : currentClubObj.id,
+              homeScore: isUserHomeInLeague ? outcome.score.playerTeam : outcome.score.opponentTeam,
+              awayScore: isUserHomeInLeague ? outcome.score.opponentTeam : outcome.score.playerTeam,
+              homeScorers: isUserHomeInLeague ? playerTeamScorers : opponentTeamScorers,
+              awayScorers: isUserHomeInLeague ? opponentTeamScorers : playerTeamScorers
+            }
+          : undefined
       );
 
       const nextDraft: PlayerProfile = {
@@ -1124,6 +1130,9 @@ export const App: React.FC = () => {
       stageName: fixture.stageName,
       opponentName: fixture.opponent.name,
       opponentShortName: fixture.opponent.shortName,
+      opponentClubId: fixture.opponent.id,
+      leagueRoundNumber: fixture.leagueRoundNumber,
+      isHome: fixture.isHome,
       playerTeamScore: 0,
       opponentTeamScore: 0,
       goals: 0,
@@ -1153,12 +1162,8 @@ export const App: React.FC = () => {
         snippet: `Fora da relação por ${player.suspensionReason || 'cartões'}, o camisa #${player.number} acompanhou a partida dos camarotes e está liberado para retornar na próxima rodada.`
       };
 
-      try {
-        syncActiveLeaguesUpToRound(player.currentMatchDay, player);
-      } catch {}
-
       const skippedEntry = buildSkippedEntry('suspension');
-      setPlayer({
+      const nextPlayerWithHistory: PlayerProfile = {
         ...player,
         currentMatchDay: player.currentMatchDay + 1,
         currentWeekDay: 1,
@@ -1169,7 +1174,14 @@ export const App: React.FC = () => {
         newsFeed: [suspArticle, ...(player.newsFeed || [])].slice(0, 25),
         weeklyTrainingDone: false,
         trainingVerdict: undefined
-      });
+      };
+
+      try {
+        const completedRounds = getCompletedLeagueRoundsForPlayer(nextPlayerWithHistory);
+        syncActiveLeaguesUpToRound(completedRounds, nextPlayerWithHistory);
+      } catch {}
+
+      setPlayer(nextPlayerWithHistory);
       setActiveTab('resumo');
       enqueuePopup({
         id: `popup_susp_done_${Date.now()}`,
@@ -1228,14 +1240,9 @@ export const App: React.FC = () => {
       }));
     }
 
-    // Sincroniza simulação das outras ligas e partidas
-    try {
-      syncActiveLeaguesUpToRound(player.currentMatchDay, player);
-    } catch {}
-
     const skippedInj = buildSkippedEntry('injury');
     const safeMatchDay = player.currentMatchDay + 1;
-    setPlayer({
+    const nextInjPlayer: PlayerProfile = {
       ...updated,
       currentMatchDay: safeMatchDay,
       currentWeekDay: 1,
@@ -1245,7 +1252,15 @@ export const App: React.FC = () => {
       memories: newMemories,
       weeklyTrainingDone: false,
       trainingVerdict: undefined
-    });
+    };
+
+    // Sincroniza simulação das ligas apenas se a rodada pulada for de liga
+    try {
+      const completedRounds = getCompletedLeagueRoundsForPlayer(nextInjPlayer);
+      syncActiveLeaguesUpToRound(completedRounds, nextInjPlayer);
+    } catch {}
+
+    setPlayer(nextInjPlayer);
     setActiveTab('resumo');
     enqueuePopup({
       id: `popup_dm_done_${Date.now()}`,

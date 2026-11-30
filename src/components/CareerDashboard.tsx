@@ -107,7 +107,7 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
 
   const nextFixture = React.useMemo(
     () => getNextMatchFixture(effectivePlayer),
-    [effectivePlayer.currentClub, effectivePlayer.currentMatchDay, effectivePlayer.seasonYear, effectivePlayer.id]
+    [effectivePlayer.currentClub, effectivePlayer.currentMatchDay, effectivePlayer.seasonYear, effectivePlayer.id, effectivePlayer.matchHistory?.length]
   );
 
   const isStateCupPhase = currentClubObj.country === 'Brasil' && effectiveMatchDay <= 8;
@@ -118,7 +118,7 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
 
   const rawLeagueStandings = React.useMemo(
     () => getLeagueStandings(currentClubObj.leagueId || 'serie_b', effectivePlayer),
-    [currentClubObj.leagueId, effectivePlayer.currentMatchDay, effectivePlayer.currentSeasonStats?.games, effectivePlayer.currentSeasonStats?.goals]
+    [currentClubObj.leagueId, effectivePlayer.currentMatchDay, effectivePlayer.currentSeasonStats?.games, effectivePlayer.currentSeasonStats?.goals, effectivePlayer.matchHistory?.length]
   );
   const leagueStandings = isStateCupPhase && stateCupInfo ? stateCupInfo.standings : rawLeagueStandings;
 

@@ -2,7 +2,11 @@ import { Club, PlayerProfile, MatchFixture, LeagueStanding } from '../types';
 import { CLUBS } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
 import { NATIONAL_TEAMS, getNationalTeamForPlayer, NationalTeam } from '../data/nationalTeams';
-import { getSynchronizedLeagueStandings, ensureSupplementalClubsHydrated } from './syncLeagueSimulationService';
+import {
+  getSynchronizedLeagueStandings,
+  ensureSupplementalClubsHydrated,
+  getScheduledLeagueFixtureForClub
+} from './syncLeagueSimulationService';
 
 /**
  * Mapeamento e inteligência de competições (Estaduais, Copas Nacionais e Continentais)
@@ -640,35 +644,45 @@ export function getNextMatchFixture(player: PlayerProfile): MatchFixture {
   const leagueClubs = allClubs.filter(c => c.leagueId === leagueId && c.name !== player.currentClub);
   const candidates = leagueClubs.length > 0 ? leagueClubs : allClubs.filter(c => c.country === currentClubObj.country && c.name !== player.currentClub);
 
-  // Clássico regional da liga em rodadas específicas
-  const isRivalRound = [15, 24, 32].includes(matchDay);
-  if (isRivalRound && currentClubObj.rivalClubs && currentClubObj.rivalClubs.length > 0) {
-    const rivalName = currentClubObj.rivalClubs[fixtureSeed % currentClubObj.rivalClubs.length];
-    const rivalClub = CLUBS[rivalName];
-    if (rivalClub && rivalClub.leagueId === leagueId) {
-      return {
-        competitionType: 'league',
-        competitionName: currentClubObj.league,
-        competitionShort: currentClubObj.league.split(' ')[0],
-        stageName: 'Clássico Regional de Alta Tensão',
-        badgeIcon: 'shield',
-        opponent: rivalClub,
-        roundNumber: matchDay,
-        isCupKnockout: false
-      };
-    }
-  }
+  // Calcula exatamente qual é a próxima rodada da LIGA NACIONAL com base no histórico real da temporada
+  const seasonYear = player.seasonYear || 2026;
+  const seasonHistory = (player.matchHistory || []).filter(m => m.seasonYear === seasonYear && m.round < matchDay);
+  const playedLeagueRounds = seasonHistory.filter(m => m.competitionType === 'league').length;
+  const maxLeagueRoundInHist = seasonHistory
+    .filter(m => m.competitionType === 'league')
+    .reduce((max, m) => Math.max(max, m.leagueRoundNumber || 0), 0);
+  const nextLeagueRound =
+    seasonHistory.length > 0
+      ? Math.max(playedLeagueRounds, maxLeagueRoundInHist) + 1
+      : isBrazil
+      ? Math.max(1, matchDay - 8)
+      : Math.max(1, matchDay);
 
-  const opponent = pickDeterministicOpponent(candidates.length > 0 ? candidates : allClubs, fixtureSeed);
+  const scheduled = getScheduledLeagueFixtureForClub(leagueId, nextLeagueRound, currentClubObj.id);
+  const scheduledOpp = scheduled
+    ? CLUBS[scheduled.opponentId] ||
+      candidates.find(c => c.id === scheduled.opponentId) ||
+      allClubs.find(c => c.id === scheduled.opponentId)
+    : undefined;
+
+  const opponent = scheduledOpp || pickDeterministicOpponent(candidates.length > 0 ? candidates : allClubs, fixtureSeed);
+  const isHomeMatch = scheduled ? scheduled.isHome : true;
+  const isClassicDerby = Boolean(currentClubObj.rivalClubs && currentClubObj.rivalClubs.includes(opponent.name));
 
   return {
     competitionType: 'league',
     competitionName: currentClubObj.league,
     competitionShort: currentClubObj.league.split(' ')[0],
-    stageName: isBrazil ? `Brasileirão • Rodada ${matchDay - 8} de 38` : `Rodada ${matchDay} de 38`,
+    stageName: isClassicDerby
+      ? `Clássico Regional • Rodada ${nextLeagueRound} de 38`
+      : isBrazil
+      ? `Brasileirão • Rodada ${nextLeagueRound} de 38`
+      : `Rodada ${nextLeagueRound} de 38`,
     badgeIcon: 'shield',
     opponent,
     roundNumber: matchDay,
+    leagueRoundNumber: nextLeagueRound,
+    isHome: isHomeMatch,
     isCupKnockout: false
   };
 }

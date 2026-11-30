@@ -3,7 +3,18 @@ import { Club, League, RealPlayer, PlayerProfile } from '../types';
 import { CLUBS, findClub } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
 import { getLeagueStandings, getActiveSeasonCompetitions } from '../services/tournamentService';
-import { getActiveLeagueIds, setActiveLeagueIds, getRoundMatchResults, normalizeLeagueId, MatchScoreResult, getClubsForLeague, getStateCupStandings, getLeagueTopScorersAndAssists } from '../services/syncLeagueSimulationService';
+import {
+  getActiveLeagueIds,
+  setActiveLeagueIds,
+  getRoundMatchResults,
+  normalizeLeagueId,
+  MatchScoreResult,
+  getClubsForLeague,
+  getStateCupStandings,
+  getLeagueTopScorersAndAssists,
+  getLeagueSimulatedRoundCount,
+  getCompletedLeagueRoundsForPlayer
+} from '../services/syncLeagueSimulationService';
 import { ClubBadge } from './ClubBadge';
 import { TrophyVisual } from './TrophyVisual';
 import { Shield, Users, Trophy, Star, X, MapPin, DollarSign, Filter, ChevronRight, ChevronLeft, Calendar, Activity, Check, Crown, Flame, Settings, AlertCircle } from 'lucide-react';
@@ -36,7 +47,8 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
     ? { ...player, currentMatchDay: effectiveMatchDay }
     : player;
 
-  const [selectedRound, setSelectedRound] = useState<number>(Math.max(1, effectiveMatchDay - 1));
+  const initialLeagueRounds = Math.max(1, getCompletedLeagueRoundsForPlayer(effectivePlayer));
+  const [selectedRound, setSelectedRound] = useState<number>(initialLeagueRounds);
 
   const [activeLeagueIds, setActiveLeagueIdsState] = useState<string[]>(() => getActiveLeagueIds(currentLeagueId));
   const [selectedFmLeagues, setSelectedFmLeagues] = useState<string[]>(() => getActiveLeagueIds(currentLeagueId));
@@ -52,7 +64,9 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
 
   // Gera a classificação oficial ao vivo e estatísticas de artilharia/assistências
   const standings = getLeagueStandings(selectedLeagueId, effectivePlayer);
-  const roundMatches = getRoundMatchResults(selectedLeagueId, selectedRound);
+  const maxSimulatedRound = Math.max(1, getLeagueSimulatedRoundCount(selectedLeagueId));
+  const effectiveSelectedRound = Math.min(selectedRound, maxSimulatedRound);
+  const roundMatches = getRoundMatchResults(selectedLeagueId, effectiveSelectedRound);
   const { topScorers, topAssisters } = getLeagueTopScorersAndAssists(selectedLeagueId, effectivePlayer);
 
   const cardContent = (
@@ -411,19 +425,19 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
                 <div className="flex items-center gap-2 bg-[#12151c] p-1.5 rounded-xl border border-slate-700/80 self-start sm:self-auto">
                   <button
                     type="button"
-                    disabled={selectedRound <= 1}
-                    onClick={() => setSelectedRound(r => Math.max(1, r - 1))}
+                    disabled={effectiveSelectedRound <= 1}
+                    onClick={() => setSelectedRound(Math.max(1, effectiveSelectedRound - 1))}
                     className="p-1 rounded-lg text-slate-400 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
                   <span className="text-xs font-black text-amber-400 font-mono px-2">
-                    Rodada {selectedRound} de 38
+                    Rodada {effectiveSelectedRound} de 38
                   </span>
                   <button
                     type="button"
-                    disabled={selectedRound >= Math.max(1, effectiveMatchDay - 1)}
-                    onClick={() => setSelectedRound(r => r + 1)}
+                    disabled={effectiveSelectedRound >= maxSimulatedRound}
+                    onClick={() => setSelectedRound(Math.min(maxSimulatedRound, effectiveSelectedRound + 1))}
                     className="p-1 rounded-lg text-slate-400 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                   >
                     <ChevronRight className="w-4 h-4" />
@@ -436,7 +450,7 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
                 <div className="text-center py-10 space-y-2">
                   <Calendar className="w-8 h-8 text-slate-600 mx-auto" />
                   <p className="text-xs text-slate-400 font-medium">
-                    A Rodada {selectedRound} ainda não foi disputada. Dispute a próxima partida da sua carreira para avançar o calendário!
+                    A Rodada {effectiveSelectedRound} ainda não foi disputada. Dispute a próxima partida da sua carreira para avançar o calendário!
                   </p>
                 </div>
               ) : (

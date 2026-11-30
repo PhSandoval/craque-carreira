@@ -1539,7 +1539,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
     const outcome: MatchOutcome = {
       opponent,
-      isHome: true,
+      isHome: fixture?.isHome ?? true,
       score: { playerTeam: finalHomeScore, opponentTeam: finalAwayScore },
       goalEvents: matchGoalEvents,
       playerStats: {
@@ -1715,7 +1715,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
     const finalOutcome: MatchOutcome = {
       opponent,
-      isHome: true,
+      isHome: fixture?.isHome ?? true,
       score: { playerTeam: playerScore, opponentTeam: opponentScore },
       goalEvents: matchGoalEvents,
       playerStats: {
@@ -1848,6 +1848,14 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       redCard: playerIsSentOff,
       minutesPlayed,
       matchRole: userRestMode,
+      leagueRoundNumber: fixture?.leagueRoundNumber,
+      opponentClubId: opponent.id,
+      isHome: fixture?.isHome ?? true,
+      goalScorers: matchGoalEvents.map(g => ({
+        team: g.team,
+        name: g.scorerName,
+        minute: g.minute
+      })),
     };
     const updatedMatchHistory = [
       ...(player.matchHistory || []).filter(m => !(m.seasonYear === player.seasonYear && m.round === playedRoundNum)),
@@ -2130,7 +2138,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                         <span className="text-sm sm:text-base font-bold text-white block truncate">
                           {player.currentClub}
                         </span>
-                        <span className="text-[11px] text-slate-400">Mandante</span>
+                        <span className="text-[11px] text-slate-400">
+                          {fixture?.isHome === false ? 'Visitante' : 'Mandante'}
+                        </span>
                       </div>
                     </div>
 
@@ -2151,7 +2161,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                   </div>
 
                   <p className="text-center text-xs text-slate-400">
-                    {fixture?.competitionName || opponent.league} • {fixture?.stageName || `Rodada ${player.currentMatchDay}`} • Estádio {playerClub.stadium}
+                    {fixture?.competitionName || opponent.league} • {fixture?.stageName || `Rodada ${player.currentMatchDay}`} • Estádio {fixture?.isHome === false ? opponent.stadium : playerClub.stadium}
                   </p>
 
                   {fixture?.trophyName && (

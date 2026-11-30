@@ -200,6 +200,10 @@ export interface MatchHistoryEntry {
   skippedReason?: 'injury' | 'suspension';
   minutesPlayed?: number;
   matchRole?: PlayingTimeRole;
+  leagueRoundNumber?: number;
+  opponentClubId?: string;
+  isHome?: boolean;
+  goalScorers?: { team: 'home' | 'away'; name: string; minute: number }[];
 }
 
 export interface PotmAward {
@@ -424,6 +428,8 @@ export interface MatchFixture {
   badgeIcon: string;
   opponent: Club;
   roundNumber: number;
+  leagueRoundNumber?: number;
+  isHome?: boolean;
   isCupKnockout?: boolean;
   trophyName?: string;
   isNationalTeamMatch?: boolean;
