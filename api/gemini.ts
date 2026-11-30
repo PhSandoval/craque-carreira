@@ -167,7 +167,7 @@ export default async function handler(req: any, res: any) {
           generationConfig: {
             responseMimeType: 'application/json',
             temperature,
-            maxOutputTokens: 1400,
+            maxOutputTokens: 1600,
             thinkingConfig: { thinkingBudget: 0 }
           }
         })

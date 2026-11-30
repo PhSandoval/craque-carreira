@@ -376,7 +376,7 @@ export const App: React.FC = () => {
         (nextPlayer.history || []).reduce((acc, h) => acc + (h.games || 0), 0) +
         (nextPlayer.currentSeasonStats?.games || 0);
 
-      if (totalPlayedGames >= 1 && Math.random() < 0.45) {
+      if (totalPlayedGames >= 1 && Math.random() < 0.25) {
         const lastPlayed = (nextPlayer.matchHistory || [])
           .filter(m => !m.skippedReason)
           .slice(-1)[0];
@@ -927,7 +927,7 @@ export const App: React.FC = () => {
       const hadCard = pStats.yellowCard || pStats.redCard;
       const isInjuredNow = !!restedPlayer.activeInjury;
 
-      if (!restedPlayer.activeOpportunity && (Math.random() < 0.70 || pStats.goals >= 1 || hadCard || isInjuredNow)) {
+      if (!restedPlayer.activeOpportunity && (Math.random() < 0.42 || pStats.goals >= 2 || pStats.redCard || isInjuredNow)) {
         const recentContext = {
           opponentName: activeOpponent?.name,
           playerGoals: pStats.goals || 0,
