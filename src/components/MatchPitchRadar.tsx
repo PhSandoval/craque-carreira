@@ -336,8 +336,30 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
     };
   });
 
+  const resolveVisiblePitchColor = (hex: string | undefined, fallback: string): string => {
+    if (!hex) return fallback;
+    const norm = hex.trim().toLowerCase();
+    const blockedDark = new Set(['#000000', '#111111', '#18181b', '#0f172a', '#09090b', '#1e1b4b', '#171717', '#0a0a0a', '#ffffff']);
+    if (blockedDark.has(norm)) return fallback;
+    if (/^#[0-9a-f]{6}$/.test(norm)) {
+      const r = parseInt(norm.slice(1, 3), 16);
+      const g = parseInt(norm.slice(3, 5), 16);
+      const b = parseInt(norm.slice(5, 7), 16);
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      // Evita pontos escuros invisíveis ou verde-escuro camuflado no gramado
+      if (lum < 68 || (g > r + 25 && g > b + 25 && lum < 115)) {
+        return fallback;
+      }
+    }
+    return hex;
+  };
+
+  const homeDotColor = resolveVisiblePitchColor(homeTeamColor, '#38bdf8');
+  const rawAwayDot = resolveVisiblePitchColor(awayTeamColor, '#f43f5e');
+  const awayDotColor = rawAwayDot.toLowerCase() === homeDotColor.toLowerCase() ? '#f43f5e' : rawAwayDot;
+
   return (
-    <div className="relative w-full h-36 sm:h-44 bg-[#0e2113] rounded-2xl border border-emerald-700/60 shadow-inner overflow-hidden select-none">
+    <div className="relative w-full h-56 sm:h-72 bg-[#0e2113] rounded-2xl border border-emerald-700/60 shadow-inner overflow-hidden select-none">
       
       {/* Listras do gramado estilo Premier League */}
       <div className="absolute inset-0 grid grid-cols-10 pointer-events-none opacity-20">
@@ -358,22 +380,22 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
       
       {/* Linha do Meio de Campo e Círculo Central */}
       <div className="absolute top-2 bottom-2 left-1/2 -translate-x-1/2 border-l border-emerald-500/40 pointer-events-none" />
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-14 h-14 sm:w-16 sm:h-16 rounded-full border border-emerald-500/40 pointer-events-none" />
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 bg-emerald-400 rounded-full pointer-events-none" />
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-20 h-20 sm:w-28 sm:h-28 rounded-full border border-emerald-500/40 pointer-events-none" />
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-2 h-2 bg-emerald-400 rounded-full pointer-events-none" />
 
       {/* Grande Área Defesa (Esquerda) */}
-      <div className="absolute top-1/2 left-2 -translate-y-1/2 w-12 sm:w-16 h-20 sm:h-24 border-r border-y border-emerald-500/40 pointer-events-none" />
-      <div className="absolute top-1/2 left-2 -translate-y-1/2 w-6 sm:w-8 h-10 sm:h-12 border-r border-y border-emerald-500/40 pointer-events-none" />
+      <div className="absolute top-1/2 left-2 -translate-y-1/2 w-14 sm:w-20 h-32 sm:h-40 border-r border-y border-emerald-500/40 pointer-events-none" />
+      <div className="absolute top-1/2 left-2 -translate-y-1/2 w-7 sm:w-10 h-16 sm:h-20 border-r border-y border-emerald-500/40 pointer-events-none" />
 
       {/* Grande Área Ataque (Direita) */}
-      <div className={`absolute top-1/2 right-2 -translate-y-1/2 w-12 sm:w-16 h-20 sm:h-24 border-l border-y pointer-events-none transition-colors duration-300 ${
+      <div className={`absolute top-1/2 right-2 -translate-y-1/2 w-14 sm:w-20 h-32 sm:h-40 border-l border-y pointer-events-none transition-colors duration-300 ${
         activeKeyframe?.flash === 'goal' ? 'border-emerald-300 bg-emerald-500/15' : 'border-emerald-500/40'
       }`} />
-      <div className="absolute top-1/2 right-2 -translate-y-1/2 w-6 sm:w-8 h-10 sm:h-12 border-l border-y border-emerald-500/40 pointer-events-none" />
+      <div className="absolute top-1/2 right-2 -translate-y-1/2 w-7 sm:w-10 h-16 sm:h-20 border-l border-y border-emerald-500/40 pointer-events-none" />
 
       {/* Traves / Redes Esquerda e Direita */}
-      <div className="absolute top-1/2 left-0.5 -translate-y-1/2 w-2 h-8 sm:h-10 border-l-2 border-y-2 border-white/60 bg-white/5 pointer-events-none" />
-      <div className={`absolute top-1/2 right-0.5 -translate-y-1/2 w-2 h-8 sm:h-10 border-r-2 border-y-2 pointer-events-none transition-all duration-300 ${
+      <div className="absolute top-1/2 left-0.5 -translate-y-1/2 w-2.5 h-12 sm:h-14 border-l-2 border-y-2 border-white/60 bg-white/5 pointer-events-none" />
+      <div className={`absolute top-1/2 right-0.5 -translate-y-1/2 w-2.5 h-12 sm:h-14 border-r-2 border-y-2 pointer-events-none transition-all duration-300 ${
         activeKeyframe?.flash === 'goal'
           ? 'border-emerald-300 bg-emerald-400/40 shadow-[0_0_18px_rgba(52,211,153,0.95)]'
           : 'border-white/60 bg-white/5'
@@ -438,11 +460,11 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
       {teammates.map((tm, idx) => (
         <div
           key={`tm_${idx}`}
-          className="absolute w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border border-black/60 -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-all duration-700 shadow-sm"
+          className="absolute w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border border-white/75 -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-all duration-700 shadow-[0_0_6px_rgba(0,0,0,0.75)]"
           style={{ 
             left: `${tm.x}%`, 
             top: `${tm.y}%`,
-            backgroundColor: homeTeamColor !== '#000000' && homeTeamColor !== '#18181b' ? homeTeamColor : '#38bdf8'
+            backgroundColor: homeDotColor
           }}
           title={tm.roleLabel}
         />
@@ -452,11 +474,11 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
       {opponents.map((op, idx) => (
         <div
           key={`op_${idx}`}
-          className="absolute w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border border-black/60 -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-all duration-700 shadow-sm"
+          className="absolute w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border border-white/75 -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-all duration-700 shadow-[0_0_6px_rgba(0,0,0,0.75)]"
           style={{ 
             left: `${op.x}%`, 
             top: `${op.y}%`,
-            backgroundColor: awayTeamColor !== '#ffffff' ? awayTeamColor : '#ef4444'
+            backgroundColor: awayDotColor
           }}
           title={op.roleLabel}
         />
@@ -488,8 +510,8 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
           style={{ left: `${playerCoords.x}%`, top: `${playerCoords.y}%` }}
         >
           <div
-            className="w-2.5 h-2.5 rounded-full border border-black/80 shadow-sm"
-            style={{ backgroundColor: homeTeamColor !== '#000000' && homeTeamColor !== '#18181b' ? homeTeamColor : '#38bdf8' }}
+            className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border border-white/75 shadow-[0_0_6px_rgba(0,0,0,0.75)]"
+            style={{ backgroundColor: homeDotColor }}
           />
           {starterNameInPosition && (
             <span className="text-[8px] font-bold text-slate-300 bg-black/80 px-1 rounded mt-0.5 whitespace-nowrap">
