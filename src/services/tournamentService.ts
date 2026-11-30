@@ -1,5 +1,5 @@
 import { Club, PlayerProfile, MatchFixture, LeagueStanding } from '../types';
-import { CLUBS } from '../data/clubs';
+import { CLUBS, findClub } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
 import { NATIONAL_TEAMS, getNationalTeamForPlayer, NationalTeam } from '../data/nationalTeams';
 import {
@@ -265,11 +265,11 @@ export function getActiveSeasonCompetitions(
   let cupStage = `Inicia na Semana ${cupRounds[0]}`;
   if (wonCup) cupStage = '🏆 Campeão da Copa!';
   else if (isEliminatedCup) cupStage = 'Eliminado no Mata-Mata';
-  else if (currentMatchDay >= 34) cupStage = 'Grande Final da Taça!';
-  else if (currentMatchDay >= 29) cupStage = 'Semifinal da Copa';
-  else if (currentMatchDay >= 22) cupStage = 'Quartas de Final';
-  else if (currentMatchDay >= 16) cupStage = 'Oitavas de Final';
-  else if (currentMatchDay >= cupRounds[0]) cupStage = 'Fase Eliminatória Nacional';
+  else if (currentMatchDay > cupRounds[3]) cupStage = 'Grande Final da Taça!';
+  else if (currentMatchDay > cupRounds[2]) cupStage = 'Semifinal da Copa';
+  else if (currentMatchDay > cupRounds[1]) cupStage = 'Quartas de Final';
+  else if (currentMatchDay > cupRounds[0]) cupStage = 'Oitavas de Final';
+  else if (currentMatchDay === cupRounds[0]) cupStage = 'Fase Eliminatória Nacional';
 
   list.push({
     id: 'national_cup',
@@ -1131,4 +1131,587 @@ export function getLeagueStandings(
 ): LeagueStanding[] {
   // Simulação Oficial Sincronizada Jogo a Jogo (Modelo Football Manager)
   return getSynchronizedLeagueStandings(leagueId, player);
+}
+
+export interface CupBracketTeamSlot {
+  clubId?: string;
+  name: string;
+  shortName: string;
+  isUserClub?: boolean;
+  placeholder?: string;
+}
+
+export interface CupBracketMatch {
+  id: string;
+  roundNumber: number;
+  home: CupBracketTeamSlot;
+  away: CupBracketTeamSlot;
+  homeScore?: number;
+  awayScore?: number;
+  winnerSide?: 'home' | 'away';
+  penaltiesText?: string;
+  status: 'played' | 'upcoming' | 'tbd';
+  involvesUser: boolean;
+}
+
+export interface CupBracketRound {
+  id: string;
+  title: string;
+  roundNumber: number;
+  matches: CupBracketMatch[];
+}
+
+export interface CupEarlierResult {
+  stageName: string;
+  roundNumber: number;
+  opponentName: string;
+  opponentShortName: string;
+  playerScore: number;
+  opponentScore: number;
+  advanced: boolean;
+}
+
+export interface CupBracketData {
+  cupId: 'state_cup' | 'national_cup' | 'continental_cup';
+  cupName: string;
+  shortName: string;
+  seasonYear: number;
+  rounds: CupBracketRound[];
+  earlierUserResults: CupEarlierResult[];
+  champion?: CupBracketTeamSlot;
+  userStatus: 'alive' | 'eliminated' | 'champion' | 'not_started';
+}
+
+function deterministicHash(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function clubToSlot(club: Club, isUserClub = false): CupBracketTeamSlot {
+  return {
+    clubId: club.id,
+    name: club.name,
+    shortName: club.shortName,
+    isUserClub
+  };
+}
+
+function simulateDeterministicCupMatch(
+  home: Club,
+  away: Club,
+  seedStr: string
+): { homeScore: number; awayScore: number; winnerSide: 'home' | 'away'; penaltiesText?: string } {
+  const h = deterministicHash(seedStr);
+  const diff = (home.prestige || 3) - (away.prestige || 3);
+  const homeBase = Math.max(0, Math.min(3, (h % 3) + (diff >= 1 ? 1 : 0)));
+  const awayBase = Math.max(0, Math.min(3, ((h >>> 4) % 3) + (diff <= -1 ? 1 : 0)));
+
+  let homeScore = homeBase;
+  let awayScore = awayBase;
+  if (homeScore > 3) homeScore = 3;
+  if (awayScore > 3) awayScore = 3;
+
+  if (homeScore === awayScore) {
+    const penWinsHome = ((h >>> 8) + (diff >= 0 ? 1 : 0)) % 2 === 0;
+    const penScores = ['(5×4 pên.)', '(4×3 pên.)', '(5×3 pên.)', '(6×5 pên.)'];
+    const penaltiesText = penScores[(h >>> 10) % penScores.length];
+    return {
+      homeScore,
+      awayScore,
+      winnerSide: penWinsHome ? 'home' : 'away',
+      penaltiesText
+    };
+  }
+
+  return {
+    homeScore,
+    awayScore,
+    winnerSide: homeScore > awayScore ? 'home' : 'away'
+  };
+}
+
+/**
+ * Gera o chaveamento completo do mata-mata (Quartas -> Semifinal -> Final + Campeão)
+ * sincronizado com o histórico real do jogador e os próximos duelos da temporada.
+ */
+export function getCupKnockoutBracket(
+  player: PlayerProfile,
+  cupId: 'state_cup' | 'national_cup' | 'continental_cup',
+  stateStandingsClubNames?: string[]
+): CupBracketData | null {
+  ensureSupplementalClubsHydrated();
+  const currentClubObj = CLUBS[player.currentClub] || findClub(player.currentClub) || Object.values(CLUBS)[0];
+  const comps = getClubCompetitions(currentClubObj);
+  const isBrazil = (currentClubObj.country || 'Brasil') === 'Brasil';
+  const seasonYear = player.seasonYear || 2026;
+  const currentMatchDay = player.currentMatchDay || 1;
+  const eliminated = player.eliminatedCompetitions || [];
+  const titles = player.seasonTitlesWon || [];
+  const allClubs = Object.values(CLUBS);
+
+  let cupName = '';
+  let shortName = '';
+  let firstCupRound = 1;
+  let earlierRounds: number[] = [];
+  let qfRound = 6;
+  let sfRound = 7;
+  let finalRound = 8;
+  let pool: Club[] = [];
+
+  if (cupId === 'state_cup') {
+    if (!isBrazil || !comps.stateCupName) return null;
+    cupName = comps.stateCupName;
+    shortName = comps.stateCupShort || 'Estadual';
+    firstCupRound = 1;
+    earlierRounds = [];
+    qfRound = 6;
+    sfRound = 7;
+    finalRound = 8;
+
+    const fromStandings = (stateStandingsClubNames || [])
+      .map(n => CLUBS[n] || findClub(n))
+      .filter((c): c is Club => !!c && c.name !== currentClubObj.name);
+    const brazilClubs = allClubs.filter(c => c.country === 'Brasil' && c.name !== currentClubObj.name);
+    pool = [...fromStandings, ...brazilClubs];
+  } else if (cupId === 'national_cup') {
+    cupName = comps.nationalCupName;
+    shortName = comps.nationalCupShort;
+    const cupRounds = isBrazil ? [11, 16, 22, 29, 34] : [6, 14, 22, 29, 35];
+    firstCupRound = cupRounds[0];
+    earlierRounds = [cupRounds[0], cupRounds[1]];
+    qfRound = cupRounds[2];
+    sfRound = cupRounds[3];
+    finalRound = cupRounds[4];
+
+    const sameCountry = allClubs.filter(c => c.country === currentClubObj.country && c.name !== currentClubObj.name);
+    pool = sameCountry.length >= 7 ? sameCountry : [...sameCountry, ...allClubs.filter(c => c.name !== currentClubObj.name)];
+  } else {
+    if (!comps.continentalCupName) return null;
+    cupName = comps.continentalCupName;
+    shortName = comps.continentalCupShort || 'Continental';
+    const contRounds = isBrazil ? [13, 19, 25, 31, 35, 37] : [4, 11, 18, 25, 31, 37];
+    firstCupRound = contRounds[0];
+    earlierRounds = isBrazil ? [25] : [18];
+    qfRound = isBrazil ? 31 : 25;
+    sfRound = isBrazil ? 35 : 31;
+    finalRound = 37;
+
+    const euroCountries = ['Inglaterra', 'Espanha', 'Alemanha', 'Itália', 'França', 'Portugal', 'Holanda', 'Turquia', 'Escócia', 'Bélgica'];
+    const southAmCountries = ['Brasil', 'Argentina', 'Uruguai', 'Chile', 'Paraguai', 'Colômbia', 'Equador'];
+    const isChampions = cupName.includes('Champions');
+    const isEuropa = cupName.includes('Europa League');
+    const isConference = cupName.includes('Conference');
+    const isLiberta = cupName.includes('Libertadores');
+    const isSula = cupName.includes('Sul-Americana');
+
+    pool = allClubs.filter(c => {
+      if (c.name === currentClubObj.name) return false;
+      if (isChampions) return c.continentalTournament === 'champions' || (!c.isContinentalOnly && euroCountries.includes(c.country) && c.prestige >= 4);
+      if (isEuropa) return c.continentalTournament === 'europa_league' || (!c.isContinentalOnly && euroCountries.includes(c.country) && c.prestige >= 3);
+      if (isConference) return c.continentalTournament === 'conference_league' || (!c.isContinentalOnly && euroCountries.includes(c.country) && c.prestige <= 3);
+      if (isLiberta) return c.continentalTournament === 'libertadores' || (!c.isContinentalOnly && southAmCountries.includes(c.country) && c.prestige >= 4);
+      if (isSula) return c.continentalTournament === 'sul_americana' || (!c.isContinentalOnly && southAmCountries.includes(c.country) && c.prestige <= 3);
+      return c.prestige >= 4;
+    });
+    if (pool.length < 8) {
+      pool = [...pool, ...allClubs.filter(c => c.name !== currentClubObj.name)];
+    }
+  }
+
+  // Deduplica pool mantendo ordem determinística
+  const seenClubIds = new Set<string>([currentClubObj.id]);
+  const dedupedPool: Club[] = [];
+  for (const c of pool) {
+    if (!seenClubIds.has(c.id)) {
+      seenClubIds.add(c.id);
+      dedupedPool.push(c);
+    }
+  }
+  // Só completa com clubes globais se o pool regional/nacional tiver menos de 7 times
+  if (dedupedPool.length < 7) {
+    for (const c of allClubs) {
+      if (!seenClubIds.has(c.id)) {
+        seenClubIds.add(c.id);
+        dedupedPool.push(c);
+      }
+    }
+  }
+
+  const seasonHistory = (player.matchHistory || []).filter(
+    m => m.seasonYear === seasonYear && m.competitionType === cupId
+  );
+
+  const getUserRoundRecord = (roundNum: number) =>
+    seasonHistory.find(m => m.round === roundNum);
+
+  const getUserExpectedOpponent = (roundNum: number): Club | undefined => {
+    try {
+      const ctx = getNextMatchFixture({
+        ...player,
+        currentMatchDay: roundNum,
+        eliminatedCompetitions: eliminated.filter(e => e !== cupId)
+      });
+      if (ctx.competitionType === cupId && ctx.opponent && ctx.opponent.name !== currentClubObj.name) {
+        return ctx.opponent;
+      }
+    } catch {
+      // Fallback para o pool determinístico
+    }
+    return undefined;
+  };
+
+  const earlierUserResults: CupEarlierResult[] = earlierRounds
+    .map(r => {
+      const rec = getUserRoundRecord(r);
+      if (!rec) return null;
+      return {
+        stageName: rec.stageName || `Rodada ${r}`,
+        roundNumber: r,
+        opponentName: rec.opponentName,
+        opponentShortName: rec.opponentShortName,
+        playerScore: rec.playerTeamScore,
+        opponentScore: rec.opponentTeamScore,
+        advanced: rec.playerTeamScore >= rec.opponentTeamScore
+      };
+    })
+    .filter((x): x is CupEarlierResult => x !== null);
+
+  const lostEarlierMatch = earlierUserResults.some(e => !e.advanced);
+  const qfRecord = getUserRoundRecord(qfRound);
+  const sfRecord = getUserRoundRecord(sfRound);
+  const finalRecord = getUserRoundRecord(finalRound);
+
+  let missedStateGroupCut = false;
+  if (cupId === 'state_cup' && currentMatchDay > 5 && stateStandingsClubNames && stateStandingsClubNames.length >= 4 && !qfRecord) {
+    const top4 = stateStandingsClubNames.slice(0, 4).map(n => n.toLowerCase());
+    if (!top4.includes(currentClubObj.name.toLowerCase())) {
+      missedStateGroupCut = true;
+    }
+  }
+
+  const userInQF =
+    !lostEarlierMatch &&
+    !missedStateGroupCut &&
+    !(eliminated.includes(cupId) && !qfRecord && currentMatchDay <= qfRound);
+
+  const sortedPool = [...dedupedPool].sort((a, b) => {
+    const ha = deterministicHash(`${seasonYear}_${cupId}_seed_${a.id}`);
+    const hb = deterministicHash(`${seasonYear}_${cupId}_seed_${b.id}`);
+    return ha - hb;
+  });
+
+  const findClubByNameOrId = (name?: string): Club | undefined => {
+    if (!name) return undefined;
+    return CLUBS[name] || findClub(name);
+  };
+
+  // Pre-resolve adversários esperados do jogador nas fases futuras para alinhar o chaveamento
+  const qfExpectedOpp = userInQF
+    ? findClubByNameOrId(qfRecord?.opponentName) || getUserExpectedOpponent(qfRound)
+    : undefined;
+  const sfExpectedOpp = userInQF
+    ? findClubByNameOrId(sfRecord?.opponentName) || getUserExpectedOpponent(sfRound)
+    : undefined;
+  const finalExpectedOpp = userInQF
+    ? findClubByNameOrId(finalRecord?.opponentName) || getUserExpectedOpponent(finalRound)
+    : undefined;
+
+  const usedInQF = new Set<string>();
+  const takePoolClub = (excludeExtra?: Set<string>): Club => {
+    const found = sortedPool.find(c => !usedInQF.has(c.id) && !(excludeExtra && excludeExtra.has(c.id)));
+    if (found) {
+      usedInQF.add(found.id);
+      return found;
+    }
+    const fallback = sortedPool.find(c => !usedInQF.has(c.id)) || sortedPool[0] || currentClubObj;
+    usedInQF.add(fallback.id);
+    return fallback;
+  };
+
+  // Monta os 8 clubes das Quartas de Final sem duplicação
+  const reservedForLater = new Set<string>();
+  if (sfExpectedOpp) reservedForLater.add(sfExpectedOpp.id);
+  if (finalExpectedOpp) reservedForLater.add(finalExpectedOpp.id);
+
+  let qf1Home: Club;
+  let qf1Away: Club;
+  if (userInQF) {
+    qf1Home = currentClubObj;
+    usedInQF.add(qf1Home.id);
+    if (qfExpectedOpp && !usedInQF.has(qfExpectedOpp.id)) {
+      qf1Away = qfExpectedOpp;
+      usedInQF.add(qf1Away.id);
+    } else {
+      qf1Away = takePoolClub(reservedForLater);
+    }
+  } else {
+    qf1Home = takePoolClub();
+    qf1Away = takePoolClub();
+  }
+
+  // Se usuário está nas quartas e há adversário conhecido na semi, aloca-o no qf_2
+  let qf2Home: Club;
+  if (userInQF && sfExpectedOpp && !usedInQF.has(sfExpectedOpp.id)) {
+    qf2Home = sfExpectedOpp;
+    usedInQF.add(qf2Home.id);
+  } else {
+    qf2Home = takePoolClub(finalExpectedOpp ? new Set([finalExpectedOpp.id]) : undefined);
+  }
+  const qf2Away = takePoolClub(finalExpectedOpp ? new Set([finalExpectedOpp.id]) : undefined);
+
+  // Se usuário está vivo e há adversário conhecido na final, aloca-o no outro lado da chave (qf_3)
+  let qf3Home: Club;
+  if (userInQF && finalExpectedOpp && !usedInQF.has(finalExpectedOpp.id)) {
+    qf3Home = finalExpectedOpp;
+    usedInQF.add(qf3Home.id);
+  } else {
+    qf3Home = takePoolClub();
+  }
+  const qf3Away = takePoolClub();
+  const qf4Home = takePoolClub();
+  const qf4Away = takePoolClub();
+
+  const resolvePlayedMatchFromRecord = (
+    homeClub: Club,
+    awayClub: Club,
+    roundNum: number,
+    matchId: string,
+    involvesUser: boolean,
+    record?: ReturnType<typeof getUserRoundRecord>,
+    forcedWinnerClubId?: string
+  ): CupBracketMatch => {
+    const homeSlot = clubToSlot(homeClub, homeClub.id === currentClubObj.id);
+    const awaySlot = clubToSlot(awayClub, awayClub.id === currentClubObj.id);
+
+    if (involvesUser && record) {
+      const uScore = record.playerTeamScore;
+      const oScore = record.opponentTeamScore;
+      let winnerSide: 'home' | 'away' = uScore > oScore ? 'home' : 'away';
+      let penaltiesText: string | undefined;
+      if (uScore === oScore) {
+        const wonCupAtEnd = roundNum === finalRound && titles.some(t => t.includes(cupName));
+        const userSurvived = wonCupAtEnd || !eliminated.includes(cupId);
+        winnerSide = userSurvived ? 'home' : 'away';
+        penaltiesText = userSurvived ? '(5×4 pên.)' : '(3×5 pên.)';
+      }
+      return {
+        id: matchId,
+        roundNumber: roundNum,
+        home: homeSlot,
+        away: awaySlot,
+        homeScore: uScore,
+        awayScore: oScore,
+        winnerSide,
+        penaltiesText,
+        status: 'played',
+        involvesUser
+      };
+    }
+
+    if (currentMatchDay > roundNum) {
+      if (involvesUser) {
+        const wonTitle = roundNum === finalRound && titles.some(t => t.includes(cupName));
+        const userEliminatedHere = !wonTitle && eliminated.includes(cupId);
+        const h = deterministicHash(`${seasonYear}_${cupId}_${matchId}_u`);
+        const winMargin = 1 + (h % 2);
+        const loseScore = h % 2;
+        return {
+          id: matchId,
+          roundNumber: roundNum,
+          home: homeSlot,
+          away: awaySlot,
+          homeScore: userEliminatedHere ? loseScore : loseScore + winMargin,
+          awayScore: userEliminatedHere ? loseScore + winMargin : loseScore,
+          winnerSide: userEliminatedHere ? 'away' : 'home',
+          status: 'played',
+          involvesUser
+        };
+      }
+
+      const sim = simulateDeterministicCupMatch(homeClub, awayClub, `${seasonYear}_${cupId}_${matchId}`);
+      if (forcedWinnerClubId && ((forcedWinnerClubId === homeClub.id && sim.winnerSide !== 'home') || (forcedWinnerClubId === awayClub.id && sim.winnerSide !== 'away'))) {
+        // Garante consistência quando um adversário já conhecido enfrenta o jogador na fase seguinte
+        const forcedHomeWins = forcedWinnerClubId === homeClub.id;
+        return {
+          id: matchId,
+          roundNumber: roundNum,
+          home: homeSlot,
+          away: awaySlot,
+          homeScore: forcedHomeWins ? Math.max(1, sim.awayScore + 1) : Math.min(sim.homeScore, Math.max(0, sim.awayScore - 1)),
+          awayScore: forcedHomeWins ? Math.min(sim.awayScore, Math.max(0, sim.homeScore)) : Math.max(1, sim.homeScore + 1),
+          winnerSide: forcedHomeWins ? 'home' : 'away',
+          status: 'played',
+          involvesUser
+        };
+      }
+      return {
+        id: matchId,
+        roundNumber: roundNum,
+        home: homeSlot,
+        away: awaySlot,
+        homeScore: sim.homeScore,
+        awayScore: sim.awayScore,
+        winnerSide: sim.winnerSide,
+        penaltiesText: sim.penaltiesText,
+        status: 'played',
+        involvesUser
+      };
+    }
+
+    return {
+      id: matchId,
+      roundNumber: roundNum,
+      home: homeSlot,
+      away: awaySlot,
+      status: 'upcoming',
+      involvesUser
+    };
+  };
+
+  // ROUND 1: Quartas de Final
+  const qfPairs: [string, Club, Club, boolean, string | undefined][] = [
+    ['qf_1', qf1Home, qf1Away, userInQF, undefined],
+    ['qf_2', qf2Home, qf2Away, false, sfExpectedOpp?.id],
+    ['qf_3', qf3Home, qf3Away, false, finalExpectedOpp?.id],
+    ['qf_4', qf4Home, qf4Away, false, undefined]
+  ];
+
+  const qfMatches: CupBracketMatch[] = qfPairs.map(([id, hClub, aClub, inv, forcedId]) =>
+    resolvePlayedMatchFromRecord(hClub, aClub, qfRound, id, inv, inv ? qfRecord : undefined, forcedId)
+  );
+
+  const getWinnerClubAndSlot = (match: CupBracketMatch, qLabel: string): { club?: Club; slot: CupBracketTeamSlot } => {
+    if (match.status !== 'played' || !match.winnerSide) {
+      return {
+        slot: {
+          name: 'A definir',
+          shortName: qLabel,
+          placeholder: qLabel
+        }
+      };
+    }
+    const winSlot = match.winnerSide === 'home' ? match.home : match.away;
+    const club = CLUBS[winSlot.name] || (winSlot.clubId ? findClub(winSlot.clubId) : undefined);
+    return { club, slot: winSlot };
+  };
+
+  // ROUND 2: Semifinais
+  const sf1Left = getWinnerClubAndSlot(qfMatches[0], 'Venc. Q1');
+  const sf1Right = getWinnerClubAndSlot(qfMatches[1], 'Venc. Q2');
+  const sf2Left = getWinnerClubAndSlot(qfMatches[2], 'Venc. Q3');
+  const sf2Right = getWinnerClubAndSlot(qfMatches[3], 'Venc. Q4');
+
+  const resolveSemiMatch = (
+    matchId: string,
+    left: { club?: Club; slot: CupBracketTeamSlot },
+    right: { club?: Club; slot: CupBracketTeamSlot },
+    forcedWinnerClubId?: string
+  ): CupBracketMatch => {
+    const involvesUser = !!(left.slot.isUserClub || right.slot.isUserClub);
+    if (!left.club || !right.club) {
+      return {
+        id: matchId,
+        roundNumber: sfRound,
+        home: left.slot,
+        away: right.slot,
+        status: 'tbd',
+        involvesUser
+      };
+    }
+    const homeClub = left.slot.isUserClub ? left.club : right.slot.isUserClub ? right.club : left.club;
+    const awayClub = left.slot.isUserClub ? right.club : right.slot.isUserClub ? left.club : right.club;
+    return resolvePlayedMatchFromRecord(
+      homeClub,
+      awayClub,
+      sfRound,
+      matchId,
+      involvesUser,
+      involvesUser ? sfRecord : undefined,
+      forcedWinnerClubId
+    );
+  };
+
+  const sfMatches: CupBracketMatch[] = [
+    resolveSemiMatch('sf_1', sf1Left, sf1Right, undefined),
+    resolveSemiMatch('sf_2', sf2Left, sf2Right, finalExpectedOpp?.id)
+  ];
+
+  // ROUND 3: Grande Final
+  const finLeft = getWinnerClubAndSlot(sfMatches[0], 'Venc. Semi 1');
+  const finRight = getWinnerClubAndSlot(sfMatches[1], 'Venc. Semi 2');
+  const finInvolvesUser = !!(finLeft.slot.isUserClub || finRight.slot.isUserClub);
+
+  let finalMatch: CupBracketMatch;
+  if (!finLeft.club || !finRight.club) {
+    finalMatch = {
+      id: 'final_1',
+      roundNumber: finalRound,
+      home: finLeft.slot,
+      away: finRight.slot,
+      status: 'tbd',
+      involvesUser: finInvolvesUser
+    };
+  } else {
+    const homeClub = finLeft.slot.isUserClub ? finLeft.club : finRight.slot.isUserClub ? finRight.club : finLeft.club;
+    const awayClub = finLeft.slot.isUserClub ? finRight.club : finRight.slot.isUserClub ? finLeft.club : finRight.club;
+    finalMatch = resolvePlayedMatchFromRecord(
+      homeClub,
+      awayClub,
+      finalRound,
+      'final_1',
+      finInvolvesUser,
+      finInvolvesUser ? finalRecord : undefined
+    );
+  }
+
+  let champion: CupBracketTeamSlot | undefined;
+  const userWonCupTitle = titles.some(t => t.includes(cupName));
+  if (finalMatch.status === 'played' && finalMatch.winnerSide) {
+    champion = finalMatch.winnerSide === 'home' ? finalMatch.home : finalMatch.away;
+  } else if (userWonCupTitle) {
+    champion = clubToSlot(currentClubObj, true);
+  }
+
+  let userStatus: CupBracketData['userStatus'] = 'alive';
+  if (userWonCupTitle || champion?.isUserClub) {
+    userStatus = 'champion';
+  } else if (eliminated.includes(cupId) || lostEarlierMatch || missedStateGroupCut) {
+    userStatus = 'eliminated';
+  } else if (currentMatchDay < firstCupRound) {
+    userStatus = 'not_started';
+  }
+
+  return {
+    cupId,
+    cupName,
+    shortName,
+    seasonYear,
+    rounds: [
+      {
+        id: 'qf',
+        title: 'Quartas de Final',
+        roundNumber: qfRound,
+        matches: qfMatches
+      },
+      {
+        id: 'sf',
+        title: 'Semifinais',
+        roundNumber: sfRound,
+        matches: sfMatches
+      },
+      {
+        id: 'final',
+        title: 'Grande Final',
+        roundNumber: finalRound,
+        matches: [finalMatch]
+      }
+    ],
+    earlierUserResults,
+    champion,
+    userStatus
+  };
 }

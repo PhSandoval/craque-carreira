@@ -2,7 +2,13 @@ import React, { useState } from 'react';
 import { Club, League, RealPlayer, PlayerProfile } from '../types';
 import { CLUBS, findClub } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
-import { getLeagueStandings, getActiveSeasonCompetitions } from '../services/tournamentService';
+import {
+  getLeagueStandings,
+  getActiveSeasonCompetitions,
+  getCupKnockoutBracket,
+  CupBracketMatch,
+  CupBracketTeamSlot
+} from '../services/tournamentService';
 import {
   getActiveLeagueIds,
   setActiveLeagueIds,
@@ -61,6 +67,113 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
   const stateCupData = currentClubObj.country === 'Brasil' ? getStateCupStandings(effectivePlayer) : null;
   const activeClub = CLUBS[selectedClubName] || clubsInLeague[0] || Object.values(CLUBS)[0];
   const selectedLeague = LEAGUES[selectedLeagueId];
+
+  const seasonCompetitions = getActiveSeasonCompetitions(
+    currentClubObj,
+    effectivePlayer.currentMatchDay || 1,
+    effectivePlayer.seasonYear || 2026,
+    effectivePlayer.eliminatedCompetitions || [],
+    effectivePlayer.seasonTitlesWon || []
+  );
+
+  const knockoutCompOptions = seasonCompetitions.filter(
+    c => c.id === 'state_cup' || c.id === 'national_cup' || c.id === 'continental_cup'
+  );
+
+  const [selectedCupId, setSelectedCupId] = useState<'state_cup' | 'national_cup' | 'continental_cup'>(() => {
+    const activeNat = seasonCompetitions.find(c => c.id === 'national_cup' && c.isActiveNow);
+    if (activeNat) return 'national_cup';
+    const activeState = seasonCompetitions.find(c => c.id === 'state_cup' && c.isActiveNow);
+    if (activeState) return 'state_cup';
+    const activeCont = seasonCompetitions.find(c => c.id === 'continental_cup' && c.isActiveNow);
+    if (activeCont) return 'continental_cup';
+    return 'national_cup';
+  });
+
+  const stateStandingsClubNames = stateCupData?.standings.map(s => s.clubName);
+  const activeCupBracket = getCupKnockoutBracket(effectivePlayer, selectedCupId, stateStandingsClubNames);
+
+  const renderBracketMatchCard = (match: CupBracketMatch) => {
+    const renderSlotRow = (slot: CupBracketTeamSlot, side: 'home' | 'away') => {
+      const isWinner = match.status === 'played' && match.winnerSide === side;
+      const isLoser = match.status === 'played' && match.winnerSide && match.winnerSide !== side;
+      const scoreVal = side === 'home' ? match.homeScore : match.awayScore;
+      const slotClub = !slot.placeholder
+        ? CLUBS[slot.name] || (slot.clubId ? findClub(slot.clubId) : undefined)
+        : undefined;
+
+      return (
+        <div
+          className={`flex items-center justify-between gap-2 px-2.5 py-2 text-[11px] transition-colors ${
+            slot.isUserClub
+              ? 'bg-emerald-950/55 text-white font-bold'
+              : isWinner
+              ? 'bg-white/[0.04] text-slate-100 font-semibold'
+              : isLoser
+              ? 'text-slate-500 opacity-75'
+              : 'text-slate-300'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {slotClub ? (
+              <ClubBadge club={slotClub as any} size="xs" />
+            ) : (
+              <div className="w-4 h-4 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-[8px] font-bold text-slate-500 shrink-0">
+                ?
+              </div>
+            )}
+            <span className="truncate">{slot.shortName || slot.name}</span>
+            {slot.isUserClub && (
+              <span className="text-[8px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-1 rounded shrink-0">
+                VOCÊ
+              </span>
+            )}
+          </div>
+          <span
+            className={`font-mono text-xs shrink-0 ${
+              isWinner ? 'text-emerald-400 font-black' : isLoser ? 'text-slate-500' : 'text-slate-500'
+            }`}
+          >
+            {match.status === 'played' && scoreVal !== undefined ? scoreVal : '–'}
+          </span>
+        </div>
+      );
+    };
+
+    return (
+      <div
+        key={match.id}
+        className={`rounded-xl border overflow-hidden transition-all ${
+          match.involvesUser
+            ? 'bg-[#121a24] border-emerald-500/60 shadow-lg shadow-emerald-950/25 ring-1 ring-emerald-500/25'
+            : 'bg-[#0e121a] border-slate-800/90'
+        }`}
+      >
+        <div className="divide-y divide-slate-800/70">
+          {renderSlotRow(match.home, 'home')}
+          {renderSlotRow(match.away, 'away')}
+        </div>
+        <div className="px-2.5 py-1 bg-[#0a0d13] border-t border-slate-800/60 flex items-center justify-between text-[9px] font-mono">
+          <span className={
+            match.status === 'upcoming'
+              ? 'text-amber-300 font-bold'
+              : match.status === 'played'
+              ? 'text-slate-400'
+              : 'text-slate-500'
+          }>
+            {match.status === 'played'
+              ? `Encerrado • Sem. ${match.roundNumber}`
+              : match.status === 'upcoming'
+              ? `Próximo Duelo • Sem. ${match.roundNumber}`
+              : `A definir • Sem. ${match.roundNumber}`}
+          </span>
+          {match.penaltiesText && (
+            <span className="text-amber-300 font-semibold">{match.penaltiesText}</span>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   // Gera a classificação oficial ao vivo e estatísticas de artilharia/assistências
   const standings = getLeagueStandings(selectedLeagueId, effectivePlayer);
@@ -676,69 +789,242 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
 
             {/* Grid das 4 Grandes Competições da Temporada */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {getActiveSeasonCompetitions(
-                currentClubObj,
-                effectivePlayer.currentMatchDay || 1,
-                effectivePlayer.seasonYear || 2026,
-                effectivePlayer.eliminatedCompetitions || [],
-                effectivePlayer.seasonTitlesWon || []
-              ).map(comp => (
-                <div
-                  key={comp.id}
-                  className={`p-4 rounded-2xl border transition-all space-y-3 ${
-                    comp.isActiveNow
-                      ? 'bg-[#151a26] border-emerald-500/60 shadow-lg shadow-emerald-950/20 ring-1 ring-emerald-500/30'
-                      : comp.isCompleted
-                      ? 'bg-[#10141e] border-slate-800 opacity-80'
-                      : 'bg-[#121620] border-slate-800/80'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center space-x-3">
-                      <TrophyVisual competitionName={comp.name} size="sm" />
-                      <div>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                          {comp.category === 'state' ? 'Campeonato Estadual' : comp.category === 'national_cup' ? 'Copa Nacional (Mata-Mata)' : comp.category === 'continental' ? 'Glória Continental' : 'Liga Nacional'}
+              {seasonCompetitions.map(comp => {
+                const isKnockoutSelectable = comp.id === 'state_cup' || comp.id === 'national_cup' || comp.id === 'continental_cup';
+                const isSelectedBracket = isKnockoutSelectable && selectedCupId === comp.id;
+
+                return (
+                  <div
+                    key={comp.id}
+                    onClick={() => {
+                      if (isKnockoutSelectable) {
+                        setSelectedCupId(comp.id as 'state_cup' | 'national_cup' | 'continental_cup');
+                      }
+                    }}
+                    className={`p-4 rounded-2xl border transition-all space-y-3 ${
+                      isKnockoutSelectable ? 'cursor-pointer hover:border-amber-400/50' : ''
+                    } ${
+                      isSelectedBracket
+                        ? 'bg-[#151c29] border-amber-400/70 shadow-lg shadow-amber-950/20 ring-1 ring-amber-400/35'
+                        : comp.isActiveNow
+                        ? 'bg-[#151a26] border-emerald-500/60 shadow-lg shadow-emerald-950/20 ring-1 ring-emerald-500/30'
+                        : comp.isCompleted
+                        ? 'bg-[#10141e] border-slate-800 opacity-80'
+                        : 'bg-[#121620] border-slate-800/80'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center space-x-3">
+                        <TrophyVisual competitionName={comp.name} size="sm" />
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                            {comp.category === 'state' ? 'Campeonato Estadual' : comp.category === 'national_cup' ? 'Copa Nacional (Mata-Mata)' : comp.category === 'continental' ? 'Glória Continental' : 'Liga Nacional'}
+                          </span>
+                          <h4 className="text-sm font-black text-white">{comp.name}</h4>
+                        </div>
+                      </div>
+
+                      <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full border ${
+                        comp.isActiveNow
+                          ? 'bg-emerald-950 text-emerald-300 border-emerald-700/80 animate-pulse'
+                          : comp.isCompleted
+                          ? 'bg-slate-900 text-slate-400 border-slate-700'
+                          : 'bg-amber-950/70 text-amber-300 border-amber-800/60'
+                      }`}>
+                        {comp.isActiveNow ? 'EM DISPUTA' : comp.isCompleted ? 'ENCERRADA' : 'EM BREVE'}
+                      </span>
+                    </div>
+
+                    {/* Informações de Fase e Chaveamento */}
+                    <div className="bg-[#0b0e14] p-3 rounded-xl border border-slate-800/80 space-y-1 text-xs">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400 font-semibold">Fase Atual:</span>
+                        <span className="font-bold text-amber-300">{comp.currentStage}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400 font-semibold">Calendário Oficial:</span>
+                        <span className="font-mono text-slate-300">{comp.roundsRange}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400 font-semibold">Troféu em Jogo:</span>
+                        <span className="font-bold text-emerald-400 truncate max-w-[170px]" title={comp.trophyTitle}>
+                          {comp.trophyTitle}
                         </span>
-                        <h4 className="text-sm font-black text-white">{comp.name}</h4>
                       </div>
                     </div>
 
-                    <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full border ${
-                      comp.isActiveNow
-                        ? 'bg-emerald-950 text-emerald-300 border-emerald-700/80 animate-pulse'
-                        : comp.isCompleted
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400 italic">
+                      <span>{comp.statusText}</span>
+                      {isKnockoutSelectable && (
+                        <span className={`not-italic font-bold ${isSelectedBracket ? 'text-amber-300' : 'text-emerald-400'}`}>
+                          {isSelectedBracket ? 'Chaveamento aberto' : 'Ver Caminho →'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Caminho das Taças: Chaveamento Completo do Mata-Mata */}
+            {activeCupBracket && (
+              <div className="bg-[#151a24] border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800/90 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400 shrink-0">
+                      <Trophy className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-black text-white">
+                        Caminho das Taças · {activeCupBracket.cupName} ({activeCupBracket.seasonYear})
+                      </h4>
+                      <p className="text-[11px] text-slate-400">
+                        Chaveamento completo das Quartas até a Grande Final e conquista do troféu.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {knockoutCompOptions.map(cup => (
+                      <button
+                        key={cup.id}
+                        type="button"
+                        onClick={() => setSelectedCupId(cup.id as 'state_cup' | 'national_cup' | 'continental_cup')}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all ${
+                          selectedCupId === cup.id
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-400/60'
+                            : 'bg-[#0d1118] text-slate-400 border-slate-800 hover:text-white'
+                        }`}
+                      >
+                        {cup.shortName}
+                      </button>
+                    ))}
+                    <span className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-full border ${
+                      activeCupBracket.userStatus === 'champion'
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-400/50'
+                        : activeCupBracket.userStatus === 'eliminated'
+                        ? 'bg-rose-950/60 text-rose-300 border-rose-700/50'
+                        : activeCupBracket.userStatus === 'not_started'
                         ? 'bg-slate-900 text-slate-400 border-slate-700'
-                        : 'bg-amber-950/70 text-amber-300 border-amber-800/60'
+                        : 'bg-emerald-950/70 text-emerald-300 border-emerald-600/50'
                     }`}>
-                      {comp.isActiveNow ? 'EM DISPUTA' : comp.isCompleted ? 'ENCERRADA' : 'EM BREVE'}
+                      {activeCupBracket.userStatus === 'champion'
+                        ? '🏆 Campeão!'
+                        : activeCupBracket.userStatus === 'eliminated'
+                        ? 'Eliminado'
+                        : activeCupBracket.userStatus === 'not_started'
+                        ? 'Em Breve'
+                        : 'Vivo na Disputa'}
                     </span>
                   </div>
+                </div>
 
-                  {/* Informações de Fase e Chaveamento */}
-                  <div className="bg-[#0b0e14] p-3 rounded-xl border border-slate-800/80 space-y-1 text-xs">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400 font-semibold">Fase Atual:</span>
-                      <span className="font-bold text-amber-300">{comp.currentStage}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400 font-semibold">Calendário Oficial:</span>
-                      <span className="font-mono text-slate-300">{comp.roundsRange}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400 font-semibold">Troféu em Jogo:</span>
-                      <span className="font-bold text-emerald-400 truncate max-w-[170px]" title={comp.trophyTitle}>
-                        {comp.trophyTitle}
+                {/* Fases Anteriores do Clube (ex: 3ª Fase / Oitavas) */}
+                {activeCupBracket.earlierUserResults.length > 0 && (
+                  <div className="bg-[#0c1017] border border-slate-800/80 rounded-xl p-2.5 flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                      Fases Anteriores do Clube:
+                    </span>
+                    {activeCupBracket.earlierUserResults.map(prev => (
+                      <span
+                        key={prev.roundNumber}
+                        className={`inline-flex items-center gap-1.5 text-[10px] font-mono px-2.5 py-1 rounded-lg border ${
+                          prev.advanced
+                            ? 'bg-emerald-950/50 text-emerald-300 border-emerald-700/40'
+                            : 'bg-rose-950/50 text-rose-300 border-rose-700/40'
+                        }`}
+                      >
+                        <span className="font-bold">{prev.advanced ? '✓' : '✕'}</span>
+                        <span>
+                          Sem. {prev.roundNumber} ({prev.stageName}): {currentClubObj.shortName} {prev.playerScore}×{prev.opponentScore} {prev.opponentShortName}
+                        </span>
                       </span>
-                    </div>
+                    ))}
                   </div>
+                )}
 
-                  <div className="text-[10px] text-slate-400 italic">
-                    {comp.statusText}
+                {/* Árvore Horizontal do Mata-Mata (Quartas -> Semi -> Final -> Campeão) */}
+                <div className="overflow-x-auto custom-scrollbar pb-2">
+                  <div className="min-w-[680px] grid grid-cols-[minmax(205px,1fr)_minmax(205px,1fr)_minmax(220px,1fr)] gap-4 items-stretch">
+                    {/* Coluna 1: Quartas de Final */}
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-800/80">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-slate-300">
+                          {activeCupBracket.rounds[0]?.title}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          Sem. {activeCupBracket.rounds[0]?.roundNumber}
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-2.5">
+                        {activeCupBracket.rounds[0]?.matches.map(m => renderBracketMatchCard(m))}
+                      </div>
+                    </div>
+
+                    {/* Coluna 2: Semifinais */}
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-800/80">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-slate-300">
+                          {activeCupBracket.rounds[1]?.title}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          Sem. {activeCupBracket.rounds[1]?.roundNumber}
+                        </span>
+                      </div>
+                      <div className="flex-1 flex flex-col justify-around gap-4 py-2">
+                        {activeCupBracket.rounds[1]?.matches.map(m => renderBracketMatchCard(m))}
+                      </div>
+                    </div>
+
+                    {/* Coluna 3: Grande Final + Campeão */}
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-800/80">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">
+                          {activeCupBracket.rounds[2]?.title}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          Sem. {activeCupBracket.rounds[2]?.roundNumber}
+                        </span>
+                      </div>
+                      <div className="flex-1 flex flex-col justify-center gap-3">
+                        {activeCupBracket.rounds[2]?.matches.map(m => renderBracketMatchCard(m))}
+
+                        {/* Caixa da Taça / Campeão */}
+                        <div className={`rounded-xl border p-3 flex items-center gap-3 ${
+                          activeCupBracket.champion
+                            ? 'bg-gradient-to-br from-amber-950/50 via-[#151c24] to-[#0e121a] border-amber-400/60'
+                            : 'bg-[#0e121a] border-slate-800/80'
+                        }`}>
+                          <TrophyVisual competitionName={activeCupBracket.cupName} size="sm" />
+                          <div className="min-w-0 flex-1">
+                            <span className="text-[9px] font-bold uppercase tracking-wider text-amber-400 block">
+                              {activeCupBracket.champion ? 'Campeão da Edição' : 'Troféu em Disputa'}
+                            </span>
+                            {activeCupBracket.champion ? (
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                {(() => {
+                                  const champClub =
+                                    CLUBS[activeCupBracket.champion.name] ||
+                                    (activeCupBracket.champion.clubId ? findClub(activeCupBracket.champion.clubId) : undefined);
+                                  return champClub ? <ClubBadge club={champClub as any} size="xs" /> : null;
+                                })()}
+                                <span className={`text-xs font-black truncate ${activeCupBracket.champion.isUserClub ? 'text-emerald-300' : 'text-white'}`}>
+                                  {activeCupBracket.champion.name}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400 block mt-0.5">
+                                Vencedor da Final (Sem. {activeCupBracket.rounds[2]?.roundNumber})
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              ))}
-            </div>
+              </div>
+            )}
 
             {/* Destaque Especial: Tabela Viva e Sincronizada do Campeonato Estadual Real do Clube */}
             {currentClubObj.country === 'Brasil' && stateCupData && (
