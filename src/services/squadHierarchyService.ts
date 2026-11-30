@@ -1,62 +1,91 @@
-import { PlayerProfile, Position, SquadHierarchy } from '../types';
+import { Club, MatchFixture, PlayerProfile, PlayingTimeRole, Position, SquadHierarchy } from '../types';
 import { CLUBS, findClub } from '../data/clubs';
 import { isCompatiblePosition } from './matchSimulator';
 import { createMemory } from './careerMemory';
 import { calculateCoachMatchDecision, getCoachPersonality } from './coachPersonalityService';
+import { calculateDynamicPlayingTime } from './playingTimeService';
+
+const SECTOR_FALLBACK_POSITIONS: Record<Position, Position[]> = {
+  GOL: ['GOL'],
+  ZAG: ['ZAG', 'VOL', 'LD', 'LE'],
+  LE: ['LE', 'ZAG', 'PE', 'ME'],
+  LD: ['LD', 'ZAG', 'PD', 'MD'],
+  VOL: ['VOL', 'MC', 'ZAG', 'MEI'],
+  MC: ['MC', 'MEI', 'VOL', 'ME', 'MD'],
+  ME: ['ME', 'PE', 'MC', 'MEI'],
+  MD: ['MD', 'PD', 'MC', 'MEI'],
+  MEI: ['MEI', 'MC', 'PE', 'PD', 'CA'],
+  PE: ['PE', 'ME', 'CA', 'MEI'],
+  PD: ['PD', 'MD', 'CA', 'MEI'],
+  CA: ['CA', 'PE', 'PD', 'MEI'],
+};
 
 /**
- * SERVIÇO DE HIERARQUIA DE ELENCO & CONQUISTA DE ESPAÇO
- * Em clubes gigantes (Palmeiras, Flamengo, Real Madrid), jovens de 16-17 anos
- * NÃO são titulares absolutos imediatamente. A escalação e minutagem pertencem
- * 100% ao TÉCNICO, dependendo da Confiança, da concorrência de OVR e do Estilo de Personalidade do Treinador!
+ * Obtém a análise de hierarquia e minutagem dinâmica do elenco para o atleta no seu clube atual
  */
-
-/**
- * Obtém a análise de hierarquia do elenco para o atleta no seu clube atual
- */
-export function getSquadHierarchy(player: PlayerProfile): SquadHierarchy {
+export function getSquadHierarchy(
+  player: PlayerProfile,
+  opponent?: Club,
+  fixture?: MatchFixture
+): SquadHierarchy {
   const club = findClub(player.currentClub);
   const coachName = club.coachName || 'Comissão Técnica';
   const prestige = club.prestige || 3;
   const isGiantClub = prestige >= 4;
 
-  // Busca companheiros do elenco na mesma posição ou compatível
-  const squad = club.squad || [];
-  const competitors = squad
-    .filter(p => isCompatiblePosition(p.position, player.position) && !p.name.toLowerCase().includes(player.surname.toLowerCase()))
+  // Busca companheiros reais do elenco na mesma posição, setor ou linha
+  const squad = (club.squad || []).filter(
+    p => !p.name.toLowerCase().includes((player.surname || '').toLowerCase())
+  );
+
+  let competitors = squad
+    .filter(p => isCompatiblePosition(p.position, player.position))
     .sort((a, b) => b.ovr - a.ovr);
+
+  if (competitors.length === 0 && squad.length > 0) {
+    const sectorPositions = SECTOR_FALLBACK_POSITIONS[player.position] || ['MC', 'MEI', 'CA'];
+    competitors = squad
+      .filter(p => sectorPositions.includes(p.position))
+      .sort((a, b) => b.ovr - a.ovr);
+  }
+
+  if (competitors.length === 0 && squad.length > 0) {
+    competitors = squad
+      .filter(p => (player.position === 'GOL' ? p.position === 'GOL' : p.position !== 'GOL'))
+      .sort((a, b) => b.ovr - a.ovr);
+  }
 
   // Titular principal da posição no clube
   let topCompetitor = competitors[0];
 
   if (!topCompetitor) {
-    // Fallback realista baseado no clube
-    if (club.name.includes('Palmeiras') && (player.position === 'MEI' || player.position === 'MC')) {
-      topCompetitor = { id: 'pal_4', name: 'Raphael Veiga', position: 'MEI', ovr: 82, age: 29, nationality: 'Brasil', flag: '🇧🇷', marketValueEur: 16, isStar: true };
-    } else if (club.name.includes('Flamengo') && (player.position === 'MEI' || player.position === 'MC')) {
-      topCompetitor = { id: 'fla_5', name: 'Giorgian De Arrascaeta', position: 'MEI', ovr: 83, age: 30, nationality: 'Uruguai', flag: '🇺🇾', marketValueEur: 18, isStar: true };
-    } else if (club.name.includes('Real Madrid')) {
-      topCompetitor = { id: 'rm_star', name: 'Jude Bellingham', position: 'MEI', ovr: 90, age: 21, nationality: 'Inglaterra', flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿', marketValueEur: 180, isStar: true };
-    } else {
-      const fallbackOvr = Math.min(88, Math.max(68, prestige * 13 + 12));
-      topCompetitor = {
-        id: `comp_${club.id}_${player.position}`,
-        name: prestige >= 4 ? 'Camisa 10 Titular' : 'Meia Titular da Posição',
-        position: player.position,
-        ovr: fallbackOvr,
-        age: 27,
-        nationality: 'Brasil',
-        flag: '🇧🇷',
-        marketValueEur: prestige >= 4 ? 12 : 3,
-        isStar: prestige >= 4
-      };
-    }
+    const fallbackOvr = Math.min(88, Math.max(68, prestige * 13 + 12));
+    topCompetitor = {
+      id: `comp_${club.id}_${player.position}`,
+      name: `Titular (${player.position})`,
+      position: player.position,
+      ovr: fallbackOvr,
+      age: 27,
+      nationality: 'Brasil',
+      flag: '🇧🇷',
+      marketValueEur: prestige >= 4 ? 12 : 3,
+      isStar: prestige >= 4
+    };
   }
 
   const ovrGap = topCompetitor.ovr - player.ovr;
 
-  // Calcula a decisão oficial e soberana do técnico baseada em personalidade, confiança e treinos
-  const coachDecision = calculateCoachMatchDecision(player, club, topCompetitor);
+  // Calcula perfil do treinador + minutagem dinâmica baseada em concorrentes, adversário e forma recente
+  const coachDecision = calculateCoachMatchDecision(player, club, topCompetitor, fixture);
+  const ptDecision = calculateDynamicPlayingTime({
+    player,
+    club,
+    topCompetitor,
+    competitors,
+    opponent,
+    fixture,
+    coachName,
+  });
 
   return {
     clubName: club.name,
@@ -67,10 +96,12 @@ export function getSquadHierarchy(player: PlayerProfile): SquadHierarchy {
     competitors: competitors.map(c => ({ id: c.id, name: c.name, position: c.position, ovr: c.ovr, isStar: c.isStar })),
     topCompetitor,
     ovrGap,
-    naturalRole: coachDecision.assignedRole,
-    naturalRoleLabel: coachDecision.assignedRoleLabel,
-    statusExplanation: coachDecision.tacticalExplanation,
-    coachVerdictQuote: coachDecision.coachLockerRoomSpeech,
+    naturalRole: ptDecision.role,
+    naturalRoleLabel: ptDecision.roleLabel,
+    plannedEntryMinute: ptDecision.entryMinute,
+    playingTimeFactors: ptDecision.factors,
+    statusExplanation: ptDecision.explanation,
+    coachVerdictQuote: ptDecision.coachQuote,
     coachPersonality: coachDecision.personality,
     coachTrustLevel: coachDecision.coachTrustLevel,
     coachRequiredTrustForStarting: coachDecision.requiredTrustForStarting
@@ -200,7 +231,7 @@ export function getWeeklyTrainingOptions(player: PlayerProfile): WeeklyTrainingO
 export function executeWeeklyTraining(
   player: PlayerProfile,
   optionId: string
-): { updatedPlayer: PlayerProfile; message: string; coachVerdict: string; earnedRole: 'start' | 'sub_60' | 'rest_full' } {
+): { updatedPlayer: PlayerProfile; message: string; coachVerdict: string; earnedRole: PlayingTimeRole } {
   const hierarchy = getSquadHierarchy(player);
   const options = getWeeklyTrainingOptions(player);
   const chosenOpt = options.find(o => o.id === optionId) || options[0];
@@ -229,53 +260,7 @@ export function executeWeeklyTraining(
   const newCoachTrust = Math.min(100, Math.max(10, player.relationships.coach + chosenOpt.expectedGains.coachBonus));
   const newFans = Math.min(100, Math.max(10, player.relationships.fans + (chosenOpt.expectedGains.fansBonus || 0)));
 
-  // 4. Determina o Veredito da Escalação para o Próximo Jogo
-  let earnedRole: 'start' | 'sub_60' | 'rest_full' = 'sub_60';
-  let earnedRoleLabel = 'Arma Secreta (Entra no 2º Tempo aos 60\')';
-
-  const isRookie = player.age <= 18;
-  const gamesPlayed = player.careerTotals?.games || 0;
-  const ovrGap = (hierarchy.topCompetitor?.ovr || 78) - player.ovr;
-
-  if (hierarchy.isGiantClub) {
-    // Em clubes grandes (Palmeiras, Flamengo, Real Madrid):
-    // Jovem de 16-18 anos com concorrência pesada (ovrGap >= 6) NÃO é titular nas primeiras 5 partidas!
-    const canStartInGiant = !isRookie || player.ovr >= 76 || (gamesPlayed >= 5 && newCoachTrust >= 82);
-    if (canStartInGiant && newCoachTrust >= 80 && (optionId === 'challenge_competitor' || optionId === 'tactical_discipline') && newEnergy >= 65) {
-      earnedRole = 'start';
-      earnedRoleLabel = 'Titular Conquistado no Treino!';
-    } else if (newEnergy < 40 || newCoachTrust < 30) {
-      earnedRole = 'rest_full';
-      earnedRoleLabel = 'Fora dos Relacionados (Transição da Base)';
-    } else {
-      earnedRole = 'sub_60';
-      earnedRoleLabel = 'Arma Secreta (Entra aos 60\')';
-    }
-  } else {
-    // Em clubes médios/menores (Novorizontino, Ceará, etc.):
-    const canStartMedium = !isRookie || player.ovr >= 70 || gamesPlayed >= 2;
-    if (canStartMedium && newCoachTrust >= 60 && newEnergy >= 55) {
-      earnedRole = 'start';
-      earnedRoleLabel = 'Titular da Equipe';
-    } else {
-      earnedRole = 'sub_60';
-      earnedRoleLabel = 'Reserva Imediato (Entra aos 60\')';
-    }
-  }
-
-  const coachQuote = chosenOpt.coachReactionTemplate(hierarchy.coachName, hierarchy.topCompetitor?.name || 'titular', player);
-
-  const verdict = {
-    routineTitle: chosenOpt.title,
-    coachFeedback: coachQuote,
-    earnedRole,
-    earnedRoleLabel,
-    competitorName: hierarchy.topCompetitor?.name || 'titular',
-    competitorOvr: hierarchy.topCompetitor?.ovr || 78,
-    trainingScore: Math.floor(Math.random() * 15) + 85
-  };
-
-  const updatedPlayer: PlayerProfile = {
+  const draftPlayer: PlayerProfile = {
     ...player,
     energy: newEnergy,
     attributes: newAttributes,
@@ -283,7 +268,25 @@ export function executeWeeklyTraining(
       ...player.relationships,
       coach: newCoachTrust,
       fans: newFans
-    },
+    }
+  };
+  const postHierarchy = getSquadHierarchy(draftPlayer);
+  const earnedRole = postHierarchy.naturalRole;
+  const earnedRoleLabel = postHierarchy.naturalRoleLabel;
+  const coachQuote = chosenOpt.coachReactionTemplate(hierarchy.coachName, hierarchy.topCompetitor?.name || 'titular', player);
+
+  const verdict = {
+    routineTitle: chosenOpt.title,
+    coachFeedback: coachQuote,
+    earnedRole,
+    earnedRoleLabel,
+    competitorName: postHierarchy.topCompetitor?.name || 'titular',
+    competitorOvr: postHierarchy.topCompetitor?.ovr || 78,
+    trainingScore: Math.floor(Math.random() * 15) + 85
+  };
+
+  const updatedPlayer: PlayerProfile = {
+    ...draftPlayer,
     weeklyTrainingDone: true,
     trainingVerdict: verdict
   };

@@ -3,6 +3,7 @@ import { PlayerProfile, Club } from '../types';
 import { CLUBS, getTransferOffersForPlayer, WORLD_TRANSFERS_FEED } from '../data/clubs';
 import { getSavedClubSignings } from '../services/clubTransferAIService';
 import { ensurePlayerEconomy, calculateContractOffer, formatEurCurrency } from '../services/economyAndContractService';
+import { evaluatePlayerTransferStatus, getAvailableLoanOrSaleOffers, getUserRecentMinutesAvg } from '../services/playingTimeService';
 import { ClubBadge } from './ClubBadge';
 import { 
   Briefcase, 
@@ -21,6 +22,7 @@ import {
 interface TransferMarketModalProps {
   player: PlayerProfile;
   onSelectTransferClub: (clubName: string) => void;
+  onAcceptLoan?: (clubName: string) => void;
   onClose: () => void;
   embedded?: boolean;
 }
@@ -28,6 +30,7 @@ interface TransferMarketModalProps {
 export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
   player: rawPlayer,
   onSelectTransferClub,
+  onAcceptLoan,
   onClose,
   embedded = false
 }) => {
@@ -36,6 +39,11 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
   const effectiveMatchDay = Math.max(player.currentMatchDay || 1, (player.currentSeasonStats?.games || 0) + 1);
   const isSeasonEnd = effectiveMatchDay > 38;
   const offersClubNames = getTransferOffersForPlayer(player.currentClub, player.ovr, player.age);
+  const transferStatus = evaluatePlayerTransferStatus(player);
+  const recentMinutesAvg = getUserRecentMinutesAvg(player);
+  const loanOrSaleOffers = (transferStatus === 'emprestavel' || transferStatus === 'lista_transferencias')
+    ? getAvailableLoanOrSaleOffers(player)
+    : [];
 
   // Clubes que monitoram o jogador (excluindo o clube atual)
   const interestedClubs = offersClubNames
@@ -110,6 +118,77 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
                 €{player.marketValueEur.toFixed(1)}M
               </span>
             </div>
+          </div>
+
+          {/* Status de Minutagem & Oportunidades de Empréstimo / Saída */}
+          <div className="bg-[#181d28] border border-white/[0.08] rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs">
+                <span className="text-slate-400">Status no elenco: </span>
+                <strong className={
+                  transferStatus === 'indispensavel'
+                    ? 'text-emerald-400'
+                    : transferStatus === 'emprestavel'
+                    ? 'text-sky-400'
+                    : transferStatus === 'lista_transferencias'
+                    ? 'text-rose-400'
+                    : 'text-amber-300'
+                }>
+                  {transferStatus === 'indispensavel'
+                    ? 'Titular Indispensável'
+                    : transferStatus === 'emprestavel'
+                    ? 'Disponível para Empréstimo (Poucos Minutos)'
+                    : transferStatus === 'lista_transferencias'
+                    ? 'Lista de Transferências'
+                    : 'Rotação do Elenco'}
+                </strong>
+              </div>
+              <span className="text-[11px] font-mono text-slate-300">
+                {player.currentSeasonStats?.minutesPlayed || 0} min na temporada · {player.currentSeasonStats?.starts || 0} titular(es) · Média {recentMinutesAvg} min/jogo
+              </span>
+            </div>
+
+            {player.loanStatus && (
+              <div className="text-xs text-sky-300 bg-sky-500/10 border border-sky-500/25 rounded-xl px-3 py-2">
+                Emprestado pelo <strong>{player.loanStatus.parentClub}</strong> ao <strong>{player.loanStatus.loanedToClub}</strong> (retorno previsto em {player.loanStatus.returnSeasonYear}).
+              </div>
+            )}
+
+            {loanOrSaleOffers.length > 0 && (
+              <div className="space-y-2 pt-1">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300 block">
+                  Oportunidades por Pouca Minutagem ({loanOrSaleOffers[0].type === 'loan' ? 'Empréstimo Imediato' : 'Negociação de Saída'})
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {loanOrSaleOffers.map(offer => (
+                    <div key={offer.targetClub.id} className="bg-[#11151d] border border-white/10 rounded-xl p-3 flex flex-col justify-between gap-2.5">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <ClubBadge club={offer.targetClub} size="xs" />
+                          <span className="text-xs font-bold text-white truncate">{offer.targetClub.name}</span>
+                        </div>
+                        <span className="text-[10px] text-slate-400 block">{offer.targetClub.league}</span>
+                        <span className="text-[10px] font-semibold text-emerald-400 block">{offer.expectedRoleLabel}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (offer.type === 'loan' && onAcceptLoan) {
+                            onAcceptLoan(offer.targetClub.name);
+                          } else {
+                            onSelectTransferClub(offer.targetClub.name);
+                          }
+                          onClose();
+                        }}
+                        className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-[11px] transition-colors"
+                      >
+                        {offer.type === 'loan' ? 'Aceitar Empréstimo' : 'Aceitar Venda'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Banner de Janela Fechada ou Aberta */}

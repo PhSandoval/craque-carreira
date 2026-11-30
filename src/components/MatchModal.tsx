@@ -10,7 +10,8 @@ import {
   MatchLineupPlayer,
   MatchSubstitutionEvent,
   PlayerInjury,
-  MatchGoalEvent
+  MatchGoalEvent,
+  PlayingTimeRole
 } from '../types';
 import { 
   generateMatchMoments, 
@@ -47,6 +48,10 @@ import { CLUBS } from '../data/clubs';
 import { ClubBadge } from './ClubBadge';
 import { MatchPitchRadar, getCoordinatesForPosition } from './MatchPitchRadar';
 import { MatchLineupSidebar } from './MatchLineupSidebar';
+import {
+  evaluatePlayerTransferStatus,
+  updateCompetitorFormFromLineup,
+} from '../services/playingTimeService';
 import {
   buildAmbientGoalNarration,
   buildImmersivePlayBreakdown,
@@ -244,13 +249,19 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   useEffect(() => { momentMinutesRef.current = momentMinutes; }, [momentMinutes]);
   useEffect(() => { ambientEventsRef.current = ambientEvents; }, [ambientEvents]);
 
-  // Gestão de Carga / Poupando Atleta & Papel no Jogo
-  const hierarchy = getSquadHierarchy(player);
-  const initialRole = player.trainingVerdict?.earnedRole || hierarchy.naturalRole || 'sub_60';
-  const [userRestMode, setUserRestMode] = useState<'start' | 'sub_60' | 'rest_full'>(initialRole);
-  const userRestModeRef = useRef<'start' | 'sub_60' | 'rest_full'>(initialRole);
+  // Gestão de Carga / Minutagem Dinâmica & Papel no Jogo
+  const hierarchy = getSquadHierarchy(player, opponent, fixture);
+  const initialRole: PlayingTimeRole = hierarchy.naturalRole || 'sub_60';
+  const plannedEntryMinute = hierarchy.plannedEntryMinute ?? (
+    initialRole === 'start' ? 0 : initialRole === 'sub_60' ? 62 : initialRole === 'sub_late' ? 79 : 90
+  );
+  const [userRestMode, setUserRestMode] = useState<PlayingTimeRole>(initialRole);
+  const userRestModeRef = useRef<PlayingTimeRole>(initialRole);
+  const [actualEntryMinute, setActualEntryMinute] = useState<number | null>(initialRole === 'start' ? 0 : null);
+  const actualEntryMinuteRef = useRef<number | null>(initialRole === 'start' ? 0 : null);
   const [showSuperSubModal, setShowSuperSubModal] = useState(false);
   const [hasSubbedIn, setHasSubbedIn] = useState(initialRole === 'start');
+  const hasSubbedInRef = useRef(initialRole === 'start');
   const [preMatchAdvice, setPreMatchAdvice] = useState<ReturnType<typeof evaluatePreMatchRest>>({
     shouldOfferRest: false,
     reason: 'tactical',
@@ -285,12 +296,19 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     const advice = evaluatePreMatchRest(player, fixture);
     setPreMatchAdvice(advice);
 
-    const currentRole = player.trainingVerdict?.earnedRole || hierarchy.naturalRole || 'sub_60';
+    const currentHierarchy = getSquadHierarchy(player, opponent, fixture);
+    const currentRole: PlayingTimeRole = currentHierarchy.naturalRole || 'sub_60';
+    const entryMin = currentHierarchy.plannedEntryMinute ?? (
+      currentRole === 'start' ? 0 : currentRole === 'sub_60' ? 62 : currentRole === 'sub_late' ? 79 : 90
+    );
     setUserRestMode(currentRole);
     userRestModeRef.current = currentRole;
     setHasSubbedIn(currentRole === 'start');
+    hasSubbedInRef.current = currentRole === 'start';
+    setActualEntryMinute(currentRole === 'start' ? 0 : null);
+    actualEntryMinuteRef.current = currentRole === 'start' ? 0 : null;
 
-    const mins = generateMatchMomentMinutes(odds, player, fixture, currentRole);
+    const mins = generateMatchMomentMinutes(odds, player, fixture, currentRole, entryMin);
     setMomentMinutes(mins);
     momentMinutesRef.current = mins;
     usedScenarioKeys.current.clear();
@@ -363,9 +381,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     }
   }, [stage, activeMoment, currentMinute, playerScore, opponentScore, player, opponent, playerBaseCoords]);
 
-  const handleSelectRestMode = (mode: 'start' | 'sub_60' | 'rest_full') => {
+  const handleSelectRestMode = (mode: PlayingTimeRole) => {
     setUserRestMode(mode);
     userRestModeRef.current = mode;
+    setHasSubbedIn(mode === 'start');
+    hasSubbedInRef.current = mode === 'start';
+    setActualEntryMinute(mode === 'start' ? 0 : null);
+    actualEntryMinuteRef.current = mode === 'start' ? 0 : null;
     const matchDayNum = fixture?.roundNumber || player.currentMatchDay || 1;
     const isDerbyMatch = playerClub.rivalClubs?.some(r => opponent.name.includes(r) || opponent.shortName.includes(r));
     const home = generateTeamLineupAndBench(playerClub, player, true, mode, {
@@ -379,7 +401,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     homeBenchRef.current = home.bench;
 
     if (matchOdds) {
-      const newMins = generateMatchMomentMinutes(matchOdds, player, fixture, mode);
+      const newMins = generateMatchMomentMinutes(matchOdds, player, fixture, mode, plannedEntryMinute);
       setMomentMinutes(newMins);
     }
   };
@@ -439,8 +461,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           setAwayLineup(updatedAway);
         }
 
-        // Substituições Táticas / Cansaço Automáticas (58', 63', 68', 74', 78')
-        if ([58, 60, 64, 69, 75, 79].includes(nextMin)) {
+        // Substituições Táticas / Cansaço Automáticas + Minutagem Dinâmica
+        const allowGarbageTimeEntry =
+          userRestModeRef.current === 'bench_unused' &&
+          nextMin === 80 &&
+          playerScoreRef.current - opponentScoreRef.current >= 2;
+
+        if ([58, 60, 64, 69, 75, 79, 80, plannedEntryMinute].includes(nextMin)) {
           // Substituição Mandante
           const hSub = triggerTacticalSubstitution(
             nextMin,
@@ -448,7 +475,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             homeBenchRef.current,
             playerClub.shortName,
             true,
-            userRestModeRef.current
+            userRestModeRef.current,
+            plannedEntryMinute,
+            allowGarbageTimeEntry
           );
           if (hSub.subEvent) {
             homeLineupRef.current = hSub.updatedLineup;
@@ -461,6 +490,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             const isUserIn = hSub.subEvent.playerIn.isUserPlayer;
             if (isUserIn) {
               setHasSubbedIn(true);
+              hasSubbedInRef.current = true;
+              setActualEntryMinute(nextMin);
+              actualEntryMinuteRef.current = nextMin;
+              if (allowGarbageTimeEntry && momentMinutesRef.current.length === 0) {
+                momentMinutesRef.current = [85];
+                setMomentMinutes([85]);
+              }
               setIsPaused(true);
               setShowSuperSubModal(true);
             }
@@ -470,8 +506,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                 id: 'sub_h_' + nextMin,
                 minute: nextMin,
                 text: isUserIn 
-                  ? `[SUBSTITUIÇÃO TÁTICA] O PROFESSOR CHAMA! ${player.surname} (#${player.number}) entra no jogo aos ${nextMin}' para mudar o rumo da partida!`
-                  : `[SUBSTITUIÇÃO] NO ${playerClub.shortName} (${nextMin}'): Sai ${hSub.subEvent.playerOut.name} (${hSub.subEvent.playerOut.position}), entra ${hSub.subEvent.playerIn.name}. ${hSub.subEvent.reason === 'cansaco' ? 'Atleta exausto em campo.' : 'Ajuste tático.'}`,
+                  ? `O PROFESSOR CHAMA! ${player.surname} (#${player.number}) entra no jogo aos ${nextMin}' para mudar o rumo da partida!`
+                  : `NO ${playerClub.shortName} (${nextMin}'): Sai ${hSub.subEvent.playerOut.name} (${hSub.subEvent.playerOut.position}), entra ${hSub.subEvent.playerIn.name}. ${hSub.subEvent.reason === 'cansaco' ? 'Atleta exausto em campo.' : 'Ajuste tático.'}`,
                 type: isUserIn ? 'decision' : 'whistle'
               }
             ]);
@@ -813,6 +849,30 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       });
       setPlayerScore(updatedHome);
       setOpponentScore(updatedAway);
+
+      // Se entrou no 2º tempo ao pular até o lance, marca entrada oficial em campo
+      if (userRestModeRef.current !== 'start' && !hasSubbedInRef.current) {
+        const entryAt = Math.min(nextTargetMin, plannedEntryMinute);
+        setHasSubbedIn(true);
+        hasSubbedInRef.current = true;
+        setActualEntryMinute(entryAt);
+        actualEntryMinuteRef.current = entryAt;
+        const subApplied = triggerTacticalSubstitution(
+          entryAt,
+          homeLineupRef.current,
+          homeBenchRef.current,
+          playerClub.shortName,
+          true,
+          userRestModeRef.current,
+          entryAt
+        );
+        if (subApplied.subEvent) {
+          homeLineupRef.current = subApplied.updatedLineup;
+          homeBenchRef.current = subApplied.updatedBench;
+          setHomeLineup(subApplied.updatedLineup);
+          setHomeBench(subApplied.updatedBench);
+        }
+      }
 
       // GERA O MOMENTO COM O PLACAR REAL ATUALIZADO
       const dynamicMoment = createContextualMoment(
@@ -1403,14 +1463,23 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       newMemories.unshift(mem);
     }
 
+    const minutesPlayed = actualEntryMinuteRef.current === null
+      ? 0
+      : Math.max(1, 90 - actualEntryMinuteRef.current);
+    const didPlay = minutesPlayed > 0;
+    const isStarterMatch = userRestMode === 'start' && didPlay;
+
     const newSeasonStats = {
       ...player.currentSeasonStats,
-      games: player.currentSeasonStats.games + 1,
-      goals: player.currentSeasonStats.goals + playerGoals,
-      assists: player.currentSeasonStats.assists + playerAssists,
+      games: player.currentSeasonStats.games + (didPlay ? 1 : 0),
+      goals: player.currentSeasonStats.goals + (didPlay ? playerGoals : 0),
+      assists: player.currentSeasonStats.assists + (didPlay ? playerAssists : 0),
       yellowCards: (player.currentSeasonStats.yellowCards || 0) + playerYellowCards,
       redCards: (player.currentSeasonStats.redCards || 0) + (playerIsSentOff ? 1 : 0),
-      ratingSum: player.currentSeasonStats.ratingSum + playerRating
+      ratingSum: player.currentSeasonStats.ratingSum + (didPlay ? playerRating : 0),
+      minutesPlayed: (player.currentSeasonStats.minutesPlayed || 0) + minutesPlayed,
+      starts: (player.currentSeasonStats.starts || 0) + (isStarterMatch ? 1 : 0),
+      unusedBenchGames: (player.currentSeasonStats.unusedBenchGames || 0) + (didPlay ? 0 : 1),
     };
 
     const pastGames = player.history.reduce((acc, h) => acc + (h.games || 0), 0);
@@ -1552,11 +1621,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       newMemories.unshift(injMem);
     }
 
-    let energyDelta = -15;
+    let energyDelta = didPlay ? (minutesPlayed >= 75 ? -15 : -Math.max(4, Math.round(minutesPlayed / 4))) : 25;
     if (userRestMode === 'rest_full') {
       energyDelta = 35; // Poupar recupera +35% de energia!
-    } else if (userRestMode === 'sub_60') {
-      energyDelta = -7; // Apenas 30 minutos em campo
     }
     const finalEnergy = Math.min(100, Math.max(25, player.energy + energyDelta));
 
@@ -1637,20 +1704,24 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       opponentShortName: opponent.shortName,
       playerTeamScore: playerScore,
       opponentTeamScore: opponentScore,
-      goals: playerGoals,
-      assists: playerAssists,
-      rating: Number(playerRating.toFixed(1)),
+      goals: didPlay ? playerGoals : 0,
+      assists: didPlay ? playerAssists : 0,
+      rating: didPlay ? Number(playerRating.toFixed(1)) : 6.0,
       isMotm: wonMotm,
       motmName: matchMotm?.playerName || `${player.name} ${player.surname}`,
       yellowCard: playerYellowCards > 0,
-      redCard: playerIsSentOff
+      redCard: playerIsSentOff,
+      minutesPlayed,
+      matchRole: userRestMode,
     };
     const updatedMatchHistory = [
       ...(player.matchHistory || []).filter(m => !(m.seasonYear === player.seasonYear && m.round === playedRoundNum)),
       historyEntry
     ];
 
-    const updatedPlayer: PlayerProfile = {
+    const updatedCompetitorForm = updateCompetitorFormFromLineup(player, homeLineupRef.current);
+
+    const draftPlayer: PlayerProfile = {
       ...player,
       ovr: newOvr,
       marketValueEur: Number(newMarketValue.toFixed(1)),
@@ -1678,11 +1749,17 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       eliminatedCompetitions: updatedEliminated,
       seasonTitlesWon: updatedSeasonTitles,
       matchHistory: updatedMatchHistory,
+      competitorForm: updatedCompetitorForm,
       awards: {
         ...prevAwards,
         motmCount: nextMotmCount,
         seasonMotmCount: nextSeasonMotmCount
       }
+    };
+
+    const updatedPlayer: PlayerProfile = {
+      ...draftPlayer,
+      transferStatus: evaluatePlayerTransferStatus(draftPlayer),
     };
 
     onMatchComplete(updatedPlayer, finalOutcome);
@@ -1850,8 +1927,15 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                     awayFormation={opponent.formation || '4-3-3'}
                     homeTeamName={player.currentClub}
                     awayTeamName={opponent.shortName}
-                    isUserOnBench={userRestMode === 'sub_60' && !hasSubbedIn}
+                    isUserOnBench={userRestMode !== 'start' && !hasSubbedIn}
                     starterNameInPosition={hierarchy.topCompetitor?.name}
+                    benchStatusText={
+                      userRestMode === 'rest_full'
+                        ? `Poupado: #${player.number} ${player.surname}`
+                        : userRestMode === 'bench_unused'
+                        ? `No Banco: #${player.number} ${player.surname} (Sem previsão)`
+                        : `No Banco: #${player.number} ${player.surname} (Prev. ${plannedEntryMinute}')`
+                    }
                     activeKeyframe={
                       stage === 'play_replay' || stage === 'decision_result'
                         ? activeBreakdown?.keyframes[replayFrameIndex] || null
@@ -1985,17 +2069,26 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                           ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                           : userRestMode === 'sub_60'
                           ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                          : userRestMode === 'sub_late'
+                          ? 'bg-orange-500/10 border-orange-500/30 text-orange-300'
+                          : userRestMode === 'bench_unused'
+                          ? 'bg-slate-500/10 border-slate-500/30 text-slate-300'
                           : 'bg-sky-500/10 border-sky-500/30 text-sky-300'
                       }`}
                     >
                       {userRestMode === 'start' && <CheckCircle className="w-4 h-4 shrink-0" />}
-                      {userRestMode === 'sub_60' && <Zap className="w-4 h-4 shrink-0" />}
+                      {(userRestMode === 'sub_60' || userRestMode === 'sub_late') && <Zap className="w-4 h-4 shrink-0" />}
+                      {userRestMode === 'bench_unused' && <Clock className="w-4 h-4 shrink-0" />}
                       {userRestMode === 'rest_full' && <BatteryCharging className="w-4 h-4 shrink-0" />}
                       <span>
                         {userRestMode === 'start'
                           ? 'Titular no 11 Inicial'
                           : userRestMode === 'sub_60'
-                          ? "Banco de Reservas — Entrará aos 60'"
+                          ? `Banco — Entra por volta dos ${plannedEntryMinute}'`
+                          : userRestMode === 'sub_late'
+                          ? `Minutos Finais — Entra aos ${plannedEntryMinute}'`
+                          : userRestMode === 'bench_unused'
+                          ? 'Banco — Sem previsão de entrada (0 min)'
                           : 'Poupado pelo Técnico nesta rodada'}
                       </span>
                     </div>
@@ -2004,14 +2097,31 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                       {hierarchy.coachVerdictQuote || hierarchy.statusExplanation}
                     </p>
 
-                    <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                      <span>
-                        Concorrente: <strong className="text-slate-200">{hierarchy.topCompetitor?.name || 'Titular'}</strong> ({Math.round(hierarchy.topCompetitor?.ovr || 78)})
-                      </span>
-                      <span>
-                        Fôlego: <strong className={player.energy >= 70 ? 'text-emerald-400' : 'text-amber-400'}>{player.energy}%</strong>
-                      </span>
-                    </div>
+                    {hierarchy.playingTimeFactors ? (
+                      <div className="pt-2 border-t border-white/[0.06] grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-slate-400">
+                        <span className="truncate">
+                          Concorrente: <strong className="text-slate-200">{hierarchy.playingTimeFactors.competitorName}</strong> ({Math.round(hierarchy.playingTimeFactors.competitorOvr)} · Nota {hierarchy.playingTimeFactors.competitorRecentRating.toFixed(1)})
+                        </span>
+                        <span className="text-right">
+                          Sua fase: <strong className="text-emerald-400">{hierarchy.playingTimeFactors.userRecentRating.toFixed(1)}</strong> · Fôlego <strong className={player.energy >= 70 ? 'text-emerald-400' : 'text-amber-400'}>{player.energy}%</strong>
+                        </span>
+                        <span className="truncate">
+                          Jogo: <strong className="text-slate-200">{hierarchy.playingTimeFactors.opponentDifficultyLabel}</strong>
+                        </span>
+                        <span className="text-right truncate">
+                          Média min.: <strong className="text-slate-200">{hierarchy.playingTimeFactors.userRecentMinutesAvg} min</strong>
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <span>
+                          Concorrente: <strong className="text-slate-200">{hierarchy.topCompetitor?.name || 'Titular'}</strong> ({Math.round(hierarchy.topCompetitor?.ovr || 78)})
+                        </span>
+                        <span>
+                          Fôlego: <strong className={player.energy >= 70 ? 'text-emerald-400' : 'text-amber-400'}>{player.energy}%</strong>
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Botão Principal Sempre Visível */}
@@ -2024,8 +2134,10 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                     <span>
                       {userRestMode === 'rest_full'
                         ? 'Acompanhar da Tribuna'
-                        : userRestMode === 'sub_60'
-                        ? "Iniciar no Banco (Entra aos 60')"
+                        : userRestMode === 'bench_unused'
+                        ? 'Acompanhar do Banco (0 min prev.)'
+                        : userRestMode === 'sub_60' || userRestMode === 'sub_late'
+                        ? `Iniciar no Banco (Prev. ~${plannedEntryMinute}')`
                         : 'Entrar em Campo'}
                     </span>
                   </button>
@@ -2548,7 +2660,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               </div>
               <div className="space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                  Substituição aos 60' • {playerClub.coachName || 'Treinador'}
+                  Substituição aos {actualEntryMinute || plannedEntryMinute}' • {playerClub.coachName || 'Treinador'}
                 </span>
                 <h3 className="text-lg font-bold text-white">É a sua hora!</h3>
                 <p className="text-xs text-slate-300 italic bg-white/[0.03] p-3 rounded-xl border border-white/[0.07]">

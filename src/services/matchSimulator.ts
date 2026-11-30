@@ -7,6 +7,7 @@ import {
   MatchLineupPlayer, 
   MatchSubstitutionEvent, 
   MatchFixture, 
+  PlayingTimeRole,
   Position 
 } from '../types';
 import { CLUBS } from '../data/clubs';
@@ -448,7 +449,7 @@ export interface PreMatchRestAdvice {
   title: string;
   message: string;
   coachQuote: string;
-  recommendedAction: 'start' | 'sub_60' | 'rest_full';
+  recommendedAction: PlayingTimeRole;
 }
 
 export function evaluatePreMatchRest(
@@ -457,7 +458,7 @@ export function evaluatePreMatchRest(
 ): PreMatchRestAdvice {
   const isLowEnergy = player.energy < 55;
   const isCupDeciderSoon = !!fixture?.isCupKnockout || fixture?.competitionType === 'state_cup' || fixture?.competitionType === 'continental_cup';
-  const hierarchy = getSquadHierarchy(player);
+  const hierarchy = getSquadHierarchy(player, undefined, fixture);
 
   if (isLowEnergy && isCupDeciderSoon) {
     return {
@@ -465,7 +466,7 @@ export function evaluatePreMatchRest(
       reason: 'fatigue',
       title: 'ALERTA DA FISIOLOGIA: DESGASTE & MATA-MATA',
       message: `Com apenas ${player.energy}% de energia e uma decisão da ${fixture?.competitionName || 'Copa'} em jogo, a comissão técnica quer poupar você para evitar estiramento muscular.`,
-      coachQuote: `"${hierarchy.coachName}: 'Você é nosso diferencial técnico, mas o calendário brasileiro não perdoa. O que acha de dosar seu esforço para chegar voando na hora da taça?'"`,
+      coachQuote: `"${hierarchy.coachName}: 'Você é nosso diferencial técnico, mas o calendário não perdoa. Vamos dosar seu esforço para chegar inteiro na hora da taça.'"`,
       recommendedAction: 'sub_60'
     };
   }
@@ -476,7 +477,7 @@ export function evaluatePreMatchRest(
       reason: 'fatigue',
       title: 'CONTROLE DE CARGA FÍSICA',
       message: `Sua energia está em ${player.energy}%. Jogar 90 minutos em alta rotação pode comprometer seu fôlego na reta final.`,
-      coachQuote: `"${hierarchy.coachName}: 'Seu corpo está dando sinais de cansaço. Podemos te dar um descanso ou te colocar no segundo tempo para pegar a zaga rival exausta.'"`,
+      coachQuote: `"${hierarchy.coachName}: 'Seu corpo está dando sinais de cansaço. Podemos te dar descanso ou te colocar no segundo tempo para pegar a zaga rival exausta.'"`,
       recommendedAction: 'sub_60'
     };
   }
@@ -492,15 +493,15 @@ export function evaluatePreMatchRest(
     };
   }
 
-  // Avaliação tática baseada na hierarquia do clube e treinos
-  if (hierarchy.naturalRole === 'sub_60') {
+  // Avaliação tática baseada na hierarquia do clube e forma recente
+  if (hierarchy.naturalRole === 'sub_60' || hierarchy.naturalRole === 'sub_late' || hierarchy.naturalRole === 'bench_unused') {
     return {
       shouldOfferRest: true,
       reason: 'tactical',
       title: `PAPEL NO DUELO: ${hierarchy.naturalRoleLabel.toUpperCase()}`,
       message: hierarchy.statusExplanation,
       coachQuote: hierarchy.coachVerdictQuote,
-      recommendedAction: 'sub_60'
+      recommendedAction: hierarchy.naturalRole
     };
   }
 
@@ -527,25 +528,34 @@ export function evaluatePreMatchRest(
 
 /**
  * Determina dinamicamente a frequência e os minutos de decisão na partida.
- * A frequência DEPENDE do contexto:
- * - Jogos de Copa ou Clássicos: ritmo frenético (4 a 5 momentos)!
- * - Jogos truncados de meio-campo: 2 a 3 momentos bem espaçados.
- * - Se entrar no 2º tempo (super-sub aos 60'): momentos concentrados no final.
  */
 export function generateMatchMomentMinutes(
   odds: MatchOdds, 
   player: PlayerProfile,
   fixture?: MatchFixture,
-  userRestMode?: 'start' | 'sub_60' | 'rest_full'
+  userRestMode?: PlayingTimeRole,
+  plannedEntryMinute: number = 60
 ): number[] {
-  // Se o jogador foi poupado para descanso total, não atua no gramado
-  if (userRestMode === 'rest_full') {
+  // Se o jogador foi poupado ou está no banco sem previsão inicial, não recebe momentos programados de saída
+  if (userRestMode === 'rest_full' || userRestMode === 'bench_unused') {
     return [];
   }
 
-  // Se entra como super-sub aos 60':
+  // Entra nos minutos finais (entre 75' e 84'): 1 ou 2 lances na reta final
+  if (userRestMode === 'sub_late') {
+    const startMin = Math.min(86, Math.max(74, plannedEntryMinute));
+    const m1 = Math.min(88, startMin + 3);
+    const m2 = Math.min(90, startMin + 7);
+    return m2 > m1 ? [m1, m2] : [m1];
+  }
+
+  // Entra no 2º tempo por volta dos 56'-70': 2 ou 3 lances após a entrada
   if (userRestMode === 'sub_60') {
-    return [66, 78, 88];
+    const startMin = Math.min(72, Math.max(54, plannedEntryMinute));
+    const m1 = Math.min(82, startMin + 4);
+    const m2 = Math.min(86, startMin + 13);
+    const m3 = Math.min(90, Math.max(m2 + 3, 88));
+    return Array.from(new Set([m1, m2, m3].filter(m => m <= 90))).sort((a, b) => a - b);
   }
 
   const isRivalry = odds.chaosDescription?.includes('Clássico') || false;
@@ -720,7 +730,7 @@ export function generateTeamLineupAndBench(
   club: Club,
   userPlayer: PlayerProfile | null,
   isUserTeam: boolean,
-  userRestMode?: 'start' | 'sub_60' | 'rest_full',
+  userRestMode?: PlayingTimeRole,
   matchContext?: { matchDay?: number; isDerby?: boolean; opponentName?: string }
 ): { starters: MatchLineupPlayer[]; bench: MatchLineupPlayer[] } {
   // 1. Aplica contratações salvas para manter o elenco atualizado
@@ -740,7 +750,7 @@ export function generateTeamLineupAndBench(
 
   // 1. Se for o time do usuário e ele começa jogando:
   let userInserted = false;
-  if (isUserTeam && userPlayer && userRestMode !== 'sub_60' && userRestMode !== 'rest_full') {
+  if (isUserTeam && userPlayer && (userRestMode === undefined || userRestMode === 'start')) {
     starters.push({
       id: userPlayer.id,
       name: `${userPlayer.name} "${userPlayer.surname}"`,
@@ -879,15 +889,15 @@ export function generateTeamLineupAndBench(
   // 3. Monta o Banco de Reservas
   const bench: MatchLineupPlayer[] = [];
 
-  // Se o usuário foi poupado para entrar no 2º tempo ou descanso:
-  if (isUserTeam && userPlayer && (userRestMode === 'sub_60' || userRestMode === 'rest_full')) {
+  // Se o usuário inicia no banco (super-sub, minutos finais, sem previsão ou poupado):
+  if (isUserTeam && userPlayer && userRestMode && userRestMode !== 'start') {
     bench.push({
       id: userPlayer.id,
       name: `${userPlayer.name} "${userPlayer.surname}"`,
       number: userPlayer.number,
       position: userPlayer.position,
       ovr: userPlayer.ovr,
-      stamina: userRestMode === 'sub_60' ? 100 : Math.min(100, userPlayer.energy + 35),
+      stamina: userRestMode === 'sub_60' || userRestMode === 'sub_late' ? 100 : Math.min(100, userPlayer.energy + 35),
       rating: 6.0,
       goals: 0,
       assists: 0,
@@ -997,14 +1007,26 @@ export function triggerTacticalSubstitution(
   bench: MatchLineupPlayer[],
   teamName: string,
   isPlayerTeam: boolean,
-  userRestMode?: 'start' | 'sub_60' | 'rest_full'
+  userRestMode?: PlayingTimeRole,
+  plannedEntryMinute: number = 60,
+  allowGarbageTimeEntry: boolean = false
 ): {
   updatedLineup: MatchLineupPlayer[];
   updatedBench: MatchLineupPlayer[];
   subEvent: MatchSubstitutionEvent | null;
 } {
-  // Caso especial: entrada do atleta usuário como Super-Sub aos 60 minutos
-  if (isPlayerTeam && userRestMode === 'sub_60' && minute === 60) {
+  // Entrada programada ou oportunidade surpresa aos 80' para quem começou sem previsão
+  const shouldEnterPlanned =
+    isPlayerTeam &&
+    (userRestMode === 'sub_60' || userRestMode === 'sub_late') &&
+    minute === plannedEntryMinute;
+  const shouldEnterGarbageTime =
+    isPlayerTeam &&
+    userRestMode === 'bench_unused' &&
+    allowGarbageTimeEntry &&
+    minute === 80;
+
+  if (shouldEnterPlanned || shouldEnterGarbageTime) {
     const userInBench = bench.find(b => b.isUserPlayer);
     if (userInBench) {
       // Substitui o jogador de meio-campo ou ataque mais cansado

@@ -16,6 +16,7 @@ interface MatchPitchRadarProps {
   awayTeamName?: string;
   isUserOnBench?: boolean;
   starterNameInPosition?: string;
+  benchStatusText?: string;
   activeKeyframe?: PitchKeyframe | null;
   liveCaption?: string | null;
   fieldContext?: MomentFieldContext | null;
@@ -255,6 +256,7 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
   awayTeamName = 'Adversário',
   isUserOnBench = false,
   starterNameInPosition,
+  benchStatusText,
   activeKeyframe = null,
   liveCaption = null,
   fieldContext = null,
@@ -455,11 +457,11 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
         </div>
       )}
 
-      {/* Indicador de que você está no banco aguardando o 2º tempo */}
+      {/* Indicador de que você está no banco */}
       {isUserOnBench && (
         <div className="absolute bottom-2 left-2 z-20 bg-black/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-amber-500/70 shadow-lg flex items-center gap-1.5 text-[9px] text-amber-300 font-bold pointer-events-none">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
-          <span>No Banco: #{playerNumber} {playerSurname} (Entra aos 60')</span>
+          <span>{benchStatusText || `No Banco: #${playerNumber} ${playerSurname}`}</span>
         </div>
       )}
 

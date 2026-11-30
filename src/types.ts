@@ -130,6 +130,9 @@ export interface PlayerProfile {
     yellowCards: number;
     redCards: number;
     ratingSum: number;
+    minutesPlayed?: number;
+    starts?: number;
+    unusedBenchGames?: number;
   };
   careerTotals: {
     games: number;
@@ -143,7 +146,7 @@ export interface PlayerProfile {
   trainingVerdict?: {
     routineTitle: string;
     coachFeedback: string;
-    earnedRole: 'start' | 'sub_60' | 'rest_full';
+    earnedRole: PlayingTimeRole;
     earnedRoleLabel: string;
     competitorName: string;
     competitorOvr: number;
@@ -159,6 +162,15 @@ export interface PlayerProfile {
   seasonTitlesWon?: string[];
   currentLeagueRound?: number;
   matchHistory?: MatchHistoryEntry[];
+  competitorForm?: Record<string, { recentRating: number; last5: number[] }>;
+  loanStatus?: {
+    parentClub: string;
+    loanedToClub: string;
+    returnSeasonYear: number;
+    minGamesTarget: number;
+  } | null;
+  transferStatus?: 'indispensavel' | 'rotacao' | 'emprestavel' | 'lista_transferencias';
+  lastMarketDecisionRound?: number;
   awards?: PlayerAwards;
   contract?: PlayerContract;
   bankBalanceEur?: number;
@@ -186,6 +198,8 @@ export interface MatchHistoryEntry {
   yellowCard: boolean;
   redCard: boolean;
   skippedReason?: 'injury' | 'suspension';
+  minutesPlayed?: number;
+  matchRole?: PlayingTimeRole;
 }
 
 export interface PotmAward {
@@ -631,8 +645,23 @@ export interface WeeklyTrainingResult {
   coachTrustDelta: number;
   energyCost: number;
   coachFeedback: string;
-  earnedRole: 'start' | 'sub_60' | 'rest_full';
+  earnedRole: PlayingTimeRole;
   earnedRoleLabel: string;
+}
+
+export type PlayingTimeRole = 'start' | 'sub_60' | 'sub_late' | 'bench_unused' | 'rest_full';
+
+export interface PlayingTimeFactorSummary {
+  competitorName: string;
+  competitorOvr: number;
+  competitorRecentRating: number;
+  competitorsCount: number;
+  userRecentRating: number;
+  userRecentMinutesAvg: number;
+  opponentName: string;
+  opponentDifficultyLabel: string;
+  score: number;
+  reasons: string[];
 }
 
 export interface MatchSubstitutionEvent {
@@ -688,8 +717,10 @@ export interface SquadHierarchy {
     isStar?: boolean;
   };
   ovrGap: number;
-  naturalRole: 'start' | 'sub_60' | 'rest_full';
+  naturalRole: PlayingTimeRole;
   naturalRoleLabel: string;
+  plannedEntryMinute?: number;
+  playingTimeFactors?: PlayingTimeFactorSummary;
   statusExplanation: string;
   coachVerdictQuote: string;
   coachPersonality?: CoachPersonality;

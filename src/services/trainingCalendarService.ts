@@ -4,12 +4,14 @@ import {
   Position, 
   PlayerAttributes, 
   WeeklyTrainingResult, 
-  TrainingStatChange 
+  TrainingStatChange,
+  PlayingTimeRole
 } from '../types';
 import { CLUBS, findClub } from '../data/clubs';
 import { hydrateFMAttributes } from './footballManagerAttributes';
 import { createMemory } from './careerMemory';
 import { hasSeasonalHyperbaricUpgrade } from './economyAndContractService';
+import { getSquadHierarchy } from './squadHierarchyService';
 
 /**
  * SERVIÇO DE CALENDÁRIO SEMANAL & SISTEMA DE TREINAMENTO BASEADO EM RESULTADOS
@@ -210,8 +212,8 @@ export function executeWeeklyTrainingFocus(
   let outcomeTitle = '';
   let outcomeDescription = '';
   let coachFeedback = '';
-  let earnedRole: 'start' | 'sub_60' | 'rest_full' = 'sub_60';
-  let earnedRoleLabel = 'Banco de Reservas (Opção para o 2º Tempo)';
+  let earnedRole: PlayingTimeRole = 'sub_60';
+  let earnedRoleLabel = 'Banco de Reservas';
   let effectiveEnergyCost = focus.energyCost;
 
   // Trava Realista da Base em Gigantes: Jovens de 16-18 anos com OVR < 76 em gigantes entram gradualmente aos 60'
@@ -310,7 +312,8 @@ export function executeWeeklyTrainingFocus(
   const finalOvr = Number(Math.min(99, Math.max(50, player.ovr + ovrDelta)).toFixed(1));
   const newEnergy = Math.max(15, player.energy - effectiveEnergyCost);
 
-  const result: WeeklyTrainingResult = {
+  const preHierarchy = getSquadHierarchy(player);
+  const preliminaryResult: WeeklyTrainingResult = {
     round: player.currentMatchDay || 1,
     focusId: focus.id,
     focusTitle: focus.title,
@@ -326,7 +329,7 @@ export function executeWeeklyTrainingFocus(
     earnedRoleLabel
   };
 
-  const updatedPlayer: PlayerProfile = {
+  const draftPlayer: PlayerProfile = {
     ...player,
     energy: newEnergy,
     ovr: finalOvr,
@@ -336,14 +339,29 @@ export function executeWeeklyTrainingFocus(
       coach: Math.min(100, Math.max(10, player.relationships.coach + coachTrustDelta))
     },
     weeklyTrainingDone: true,
+    lastTrainingResult: preliminaryResult,
+  };
+
+  const postTrainingHierarchy = getSquadHierarchy(draftPlayer);
+  earnedRole = postTrainingHierarchy.naturalRole;
+  earnedRoleLabel = postTrainingHierarchy.naturalRoleLabel;
+
+  const result: WeeklyTrainingResult = {
+    ...preliminaryResult,
+    earnedRole,
+    earnedRoleLabel,
+  };
+
+  const updatedPlayer: PlayerProfile = {
+    ...draftPlayer,
     lastTrainingResult: result,
     trainingVerdict: {
       routineTitle: focus.title,
       coachFeedback,
       earnedRole,
       earnedRoleLabel,
-      competitorName: 'Concorrente de Posição',
-      competitorOvr: player.ovr + 2,
+      competitorName: postTrainingHierarchy.topCompetitor?.name || preHierarchy.topCompetitor?.name || 'Titular',
+      competitorOvr: postTrainingHierarchy.topCompetitor?.ovr || Math.round(finalOvr + 2),
       trainingScore: outcomeType === 'crit_success' ? 95 : outcomeType === 'success' ? 80 : outcomeType === 'neutral' ? 65 : 45
     }
   };

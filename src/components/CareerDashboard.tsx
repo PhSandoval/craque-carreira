@@ -51,6 +51,7 @@ interface CareerDashboardProps {
   onAdvanceToMatchDay: () => void;
   onPlayNextMatch: () => void;
   onSelectTransferClub: (clubName: string) => void;
+  onAcceptLoan?: (clubName: string) => void;
   onOpenMedicalCenter: () => void;
   onSimulateInjuryRound: () => void;
   onOpenOpportunity: () => void;
@@ -80,6 +81,7 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
   onAdvanceToMatchDay,
   onPlayNextMatch,
   onSelectTransferClub,
+  onAcceptLoan,
   onOpenMedicalCenter,
   onSimulateInjuryRound,
   onOpenOpportunity,
@@ -151,8 +153,8 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
   const totalTrophies = (player.careerTotals?.trophies || 0) || earnedTrophiesList.length;
 
   const hierarchy = React.useMemo(
-    () => getSquadHierarchy(player),
-    [player.currentClub, player.position, player.ovr, player.energy, player.relationships.coach, player.lifestylePersona]
+    () => getSquadHierarchy(player, nextFixture?.opponent, nextFixture),
+    [player.currentClub, player.position, player.ovr, player.energy, player.relationships.coach, player.lifestylePersona, player.lastTrainingResult, player.matchHistory, player.competitorForm, nextFixture]
   );
 
   const upcomingAgenda = React.useMemo(() => {
@@ -371,7 +373,7 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
                           {nextFixture.isNationalTeamMatch ? player.nationality : currentClubObj.shortName}
                         </span>
                         <span className="text-[11px] text-slate-500 block truncate">
-                          {player.trainingVerdict?.earnedRoleLabel || hierarchy.naturalRoleLabel}
+                          {hierarchy.naturalRoleLabel}
                         </span>
                       </div>
                     </div>
@@ -637,6 +639,7 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
               embedded
               player={player}
               onSelectTransferClub={onSelectTransferClub}
+              onAcceptLoan={onAcceptLoan}
               onClose={() => switchTab('resumo')}
             />
           ) : (

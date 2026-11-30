@@ -38,6 +38,7 @@ import { triggerHaptic } from './services/hapticsService';
 import { getPlayerKnownName } from './utils/playerDisplay';
 import { CloudUserInfo, subscribeCloudAuth, saveCareerToCloud } from './services/cloudSaveService';
 import { findClub } from './data/clubs';
+import { evaluateLowMinutesMarketOffer, getUserRecentMinutesAvg } from './services/playingTimeService';
 
 const STORAGE_KEY_PLAYER = 'craque_carreira_player_v3';
 const STORAGE_KEY_API = 'craque_gemini_api_key_v1';
@@ -822,14 +823,51 @@ export const App: React.FC = () => {
         } : undefined
       );
 
-      setPlayer({
+      const nextDraft: PlayerProfile = {
         ...restedPlayer,
         currentMatchDay: safeMatchDay,
         currentWeekDay: 1,
         weeklyTrainingDone: false,
         trainingVerdict: undefined
-      });
+      };
+
+      const hasBlockingPopup =
+        (restedPlayer.activeInjury && restedPlayer.activeInjury.occurredAtRound === completedMatchDay) ||
+        (restedPlayer.suspensionRoundsRemaining || 0) > 0;
+      const marketOffer = !hasBlockingPopup && safeMatchDay <= 38 ? evaluateLowMinutesMarketOffer(nextDraft) : null;
+
+      setPlayer(
+        marketOffer
+          ? { ...nextDraft, lastMarketDecisionRound: completedMatchDay }
+          : nextDraft
+      );
       setActiveTab('resumo');
+
+      if (marketOffer) {
+        const avgMins = getUserRecentMinutesAvg(nextDraft);
+        enqueuePopup({
+          id: `popup_low_min_${Date.now()}`,
+          category: 'transfer_window',
+          badge: marketOffer.type === 'loan' ? 'Proposta de Empréstimo' : 'Lista de Transferências',
+          title: marketOffer.reasonTitle,
+          subtitle: `${marketOffer.targetClub.name} • ${marketOffer.targetClub.league}`,
+          description: marketOffer.reasonText,
+          highlights: [
+            { label: 'Clube', value: marketOffer.targetClub.shortName, tone: 'sky' },
+            { label: 'Papel Previsto', value: marketOffer.expectedRoleLabel, tone: 'emerald' },
+            { label: 'Sua Média', value: `${avgMins} min/jogo`, tone: 'amber' }
+          ],
+          primaryActionLabel: marketOffer.type === 'loan' ? 'Aceitar Empréstimo' : 'Aceitar Venda',
+          onPrimaryAction: () => {
+            if (marketOffer.type === 'loan') {
+              handleAcceptLoan(marketOffer.targetClub.name);
+            } else {
+              handleSelectTransferClub(marketOffer.targetClub.name);
+            }
+          },
+          secondaryActionLabel: 'Ficar e Brigar por Espaço'
+        });
+      }
 
       if (restedPlayer.activeInjury && restedPlayer.activeInjury.occurredAtRound === completedMatchDay) {
         enqueuePopup({
@@ -886,6 +924,77 @@ export const App: React.FC = () => {
     }
 
     setShowMatchModal(false);
+  };
+
+  const handleAcceptLoan = (targetClubName: string) => {
+    setPlayer(prev => {
+      if (!prev) return prev;
+      const ensuredPlayer = ensurePlayerEconomy(prev);
+      const targetClubObj = findClub(targetClubName);
+      const parentClubName = ensuredPlayer.loanStatus?.parentClub || ensuredPlayer.currentClub;
+
+      const mem = createMemory(ensuredPlayer, {
+        title: `Empréstimo para o ${targetClubObj.shortName} em busca de minutagem`,
+        description: `Com pouco espaço no ${parentClubName}, acertou empréstimo até o fim da temporada para defender o ${targetClubObj.name} (${targetClubObj.league}) e jogar com frequência.`,
+        category: 'transfer',
+        impactSummary: `Novo desafio por empréstimo visando titularidade`,
+        tags: ['emprestimo', targetClubObj.shortName.toLowerCase(), parentClubName.toLowerCase()],
+        importance: 'alta'
+      });
+
+      const loanNews: NewsArticle = {
+        id: `news_loan_${Date.now()}`,
+        round: ensuredPlayer.currentMatchDay || 1,
+        matchDay: ensuredPlayer.currentMatchDay || 1,
+        dateStr: `Rodada ${ensuredPlayer.currentMatchDay || 1} • ${ensuredPlayer.seasonYear}`,
+        outlet: 'ge.globo',
+        category: 'transfer',
+        categoryLabel: 'Mercado da Bola',
+        headline: `${targetClubObj.shortName} acerta empréstimo de ${getPlayerKnownName(ensuredPlayer)} por uma temporada`,
+        snippet: `Sem sequência no ${parentClubName}, o atleta busca minutos importantes vestindo a camisa do ${targetClubObj.name}.`,
+      };
+
+      const nextMatchDay = ensuredPlayer.currentMatchDay > 38
+        ? 1
+        : Math.max(ensuredPlayer.currentMatchDay, (ensuredPlayer.currentSeasonStats?.games || 0) + 1);
+
+      return {
+        ...ensuredPlayer,
+        currentClub: targetClubObj.name,
+        currentMatchDay: nextMatchDay,
+        currentWeekDay: 1,
+        energy: 100,
+        transferStatus: 'rotacao',
+        lastMarketDecisionRound: ensuredPlayer.currentMatchDay,
+        loanStatus: {
+          parentClub: parentClubName,
+          loanedToClub: targetClubObj.name,
+          returnSeasonYear: ensuredPlayer.seasonYear + 1,
+          minGamesTarget: 15
+        },
+        relationships: {
+          ...ensuredPlayer.relationships,
+          coach: 68,
+          fans: 66,
+          board: 70
+        },
+        newsFeed: [loanNews, ...(ensuredPlayer.newsFeed || [])].slice(0, 25),
+        memories: [mem, ...ensuredPlayer.memories]
+      };
+    });
+
+    triggerHaptic('trophy_award');
+    setActiveTab('resumo');
+    const targetObj = findClub(targetClubName);
+    enqueuePopup({
+      id: `popup_loan_done_${Date.now()}`,
+      category: 'transfer_window',
+      badge: 'Empréstimo Confirmado',
+      title: `Você agora defende o ${targetObj.name}!`,
+      subtitle: targetObj.league,
+      description: `A comissão técnica do ${targetObj.shortName} garantiu espaço na rotação para você somar minutos e voltar mais forte.`,
+      primaryActionLabel: 'Começar no Novo Clube'
+    });
   };
 
   const handleSelectTransferClub = (newClubName: string) => {
@@ -974,6 +1083,9 @@ export const App: React.FC = () => {
         currentMatchDay: nextMatchDay,
         currentWeekDay: 1,
         energy: 100,
+        loanStatus: null,
+        transferStatus: 'rotacao',
+        lastMarketDecisionRound: ensuredPlayer.currentMatchDay,
         contract: nextContract,
         bankBalanceEur: nextBalance,
         financeHistory: [signingTx, ...(ensuredPlayer.financeHistory || [])].slice(0, 30),
@@ -1187,6 +1299,7 @@ export const App: React.FC = () => {
               onAdvanceToMatchDay={handleAdvanceToMatchDay}
               onPlayNextMatch={handleStartMatch}
               onSelectTransferClub={handleSelectTransferClub}
+              onAcceptLoan={handleAcceptLoan}
               onOpenMedicalCenter={() => setShowMedicalCenterModal(true)}
               onSimulateInjuryRound={handleSimulateInjuryRound}
               onOpenOpportunity={() => setShowOpportunityModal(true)}

@@ -1,4 +1,4 @@
-import { PlayerProfile, Club, Position, MatchFixture } from '../types';
+import { PlayerProfile, Club, Position, MatchFixture, PlayingTimeRole } from '../types';
 import { CLUBS } from '../data/clubs';
 
 /**
@@ -228,7 +228,7 @@ export function getCoachPersonality(coachName: string, clubName?: string): Coach
  * ESTRUTURA DO VEREDITO DO TÉCNICO PARA A PARTIDA
  */
 export interface CoachMatchDecision {
-  assignedRole: 'start' | 'sub_60' | 'rest_full';
+  assignedRole: PlayingTimeRole;
   assignedRoleLabel: string;
   coachName: string;
   personality: CoachPersonality;
@@ -340,7 +340,7 @@ export function calculateCoachMatchDecision(
   const hasEarnedStartingSpot = player.ovr >= 76 || (gamesPlayed >= 5 && effectiveTrust >= 80);
 
   // DETERMINAÇÃO DO PAPEL DECIDIDO PELO TÉCNICO:
-  let assignedRole: 'start' | 'sub_60' | 'rest_full' = 'sub_60';
+  let assignedRole: PlayingTimeRole = 'sub_60';
   let assignedRoleLabel = 'Banco de Reservas: Entrará aos 60\'';
   let lockerRoomSpeech = '';
   let tacticalExplanation = '';
