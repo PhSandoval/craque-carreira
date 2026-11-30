@@ -1537,7 +1537,7 @@ export function createContextualMoment(
           tacticalInsight: 'Aproveita o espaço nas costas do zagueiro rival.',
           statBonus: 12,
           tagsIfChosen: ['garcom', 'magico'],
-          successNarrative: `[ASSISTÊNCIA] PASSE DE CAMISA 10! Uma enfiada mágica de trivela no ponto futuro! A bola furou as duas linhas do ${opponent.shortName} e deixou ${strikerName} na cara do gol para estufar as redes!`,
+          successNarrative: `[ASSISTÊNCIA] PASSE DE CRAQUE! Uma enfiada mágica de trivela no ponto futuro! A bola furou as duas linhas do ${opponent.shortName} e deixou ${strikerName} na cara do gol para estufar as redes!`,
           failureNarrative: `[INTERCEPTADO] ZAGA ATENTA NA COBERTURA! A intenção da trivela para ${strikerName} foi maravilhosa, mas o zagueiro adversário leu o lance e interceptou esticando a ponta da chuteira.`
         },
         {
@@ -2574,7 +2574,7 @@ export function resolveDecision(
       title = '[PRESSÃO] DRIBLE DESCONCERTANTE!';
       ratingDelta = 0.5;
       if (!text) {
-        text = `[PRESSÃO] Habilidade pura de camisa 10! Você executou ${option.label}, deixou ${oppDef} rodando no chão e incendiou o estádio com seu estilo ${player.playStyleName}!`;
+        text = `[PRESSÃO] Habilidade pura em campo! Você executou ${option.label}, deixou ${oppDef} rodando no chão e incendiou o estádio com seu estilo ${player.playStyleName}!`;
       }
     } else if (
       option.actionType === 'desarme' ||

@@ -3,6 +3,7 @@ import { CLUBS, findClub } from '../data/clubs';
 import { buildCareerPromptDossier } from './careerMemory';
 import { createContextualMoment } from './matchSimulator';
 import { callGeminiJson } from './geminiClient';
+import { getPositionDisplayLabel } from '../utils/playerDisplay';
 
 export interface RecentMatchContext {
   opponentName?: string;
@@ -59,8 +60,8 @@ Crie um lance capital de jogo no minuto ${minute}' da partida entre ${player.cur
 
 PERFIL DO JOGADOR:
 - Nome: ${player.name} "${player.surname}" (#${player.number})
-- Posição: ${player.position}
-- Estilo/Arquétipo: ${player.playStyleName || 'Meia Ofensivo'}
+- Posição: ${player.position} (${getPositionDisplayLabel(player.position)})
+- Estilo/Arquétipo: ${player.playStyleName || getPositionDisplayLabel(player.position)}
 - Idade: ${player.age} anos | OVR: ${player.ovr}
 - Atributos principais: Finalização ${player.attributes.finalization}, Passe ${player.attributes.passing}, Drible ${player.attributes.dribbling}, Visão ${player.attributes.vision}, Físico ${player.attributes.physical}, Velocidade ${player.attributes.pace}, Defesa ${player.attributes.defense}.
 ${lineupBlock}
@@ -273,7 +274,7 @@ export async function generateRandomCareerOpportunity(
   const clubObj = findClub(player.currentClub);
   const coachName = clubObj.coachName || 'Comissão Técnica';
   const squad = clubObj.squad || [];
-  const veteranTeammate = squad.find(s => s.age >= 28 && s.id !== player.id)?.name || 'Camisa 10 Veterano';
+  const veteranTeammate = squad.find(s => s.age >= 28 && s.id !== player.id)?.name || 'Líder Experiente';
   const youngTeammate = squad.find(s => s.age <= 21 && s.id !== player.id)?.name || 'Jovem da Base';
 
   const matchSummary = matchContext ? `
@@ -392,7 +393,7 @@ function generateProceduralCareerOpportunity(
   const clubObj = findClub(player.currentClub);
   const coachName = clubObj.coachName || 'Comissão Técnica';
   const squad = clubObj.squad || [];
-  const veteran = squad.find(s => s.age >= 28 && s.id !== player.id)?.name || 'Camisa 10 Veterano';
+  const veteran = squad.find(s => s.age >= 28 && s.id !== player.id)?.name || 'Líder Experiente';
   const captain = squad.find(s => s.position === 'ZAG' && s.id !== player.id)?.name || 'Capitão da Equipe';
   const playerGoals = matchContext?.playerGoals ?? 0;
   const isHighScorer = playerGoals >= 2 || (player.currentSeasonStats?.goals || 0) >= 3;
@@ -559,7 +560,7 @@ function generateProceduralCareerOpportunity(
     type: 'locker_room',
     title: `Dilema no Vestiário: Apoiar o Colega ${veteran} ou Seguir a Cartilha?`,
     subtitle: `Tensão Interna: Crise de Confiança & Hierarquia do Elenco`,
-    description: `O clima esquentou após a reunião técnica no CT do ${player.currentClub}. O veterano ${veteran} vem sofrendo duras críticas da imprensa e foi vaiado por parte da torcida. O técnico ${coachName} cogita tirá-lo do time titular. No vestiário fechado, alguns atletas mais velhos cobraram que o grupo faça um pacto público em defesa do camisa 10, enquanto a diretoria pede foco estrito nas decisões da comissão técnica.`,
+    description: `O clima esquentou após a reunião técnica no CT do ${player.currentClub}. O veterano ${veteran} vem sofrendo duras críticas da imprensa e foi vaiado por parte da torcida. O técnico ${coachName} cogita tirá-lo do time titular. No vestiário fechado, alguns atletas mais velhos cobraram que o grupo faça um pacto público em defesa do veterano, enquanto a diretoria pede foco estrito nas decisões da comissão técnica.`,
     source: 'Bastidores do Vestiário & Zona Mista',
     badge: '👥 CLIMA NO VESTIÁRIO',
     badgeColor: '#8B5CF6',

@@ -1,6 +1,7 @@
 import { PlayerProfile, PlayerInjury, InjuryCause, InjuryLevel, NewsArticle } from '../types';
 import { CLUBS } from '../data/clubs';
 import { createMemory } from './careerMemory';
+import { getPositionShortRole } from '../utils/playerDisplay';
 
 /**
  * SERVIÇO DE LESÕES, DEPARTAMENTO MÉDICO (DM) & BIOMECÂNICA ESPORTIVA
@@ -307,7 +308,7 @@ export function createInjuryNewsArticle(player: PlayerProfile, injury: PlayerInj
     socialMediaPost: {
       author: 'Central do Craque',
       handle: '@central_craque_fc',
-      text: `Péssima notícia para a torcida do ${club.shortName}! ${player.surname} sentiu a ${injury.bodyPart} e o DM confirmou ${injury.name}. Sem o nosso jovem camisa 10, o time perde muito em criação! Força garoto! 🙏⚽`,
+      text: `Péssima notícia para a torcida do ${club.shortName}! ${player.surname} sentiu a ${injury.bodyPart} e o DM confirmou ${injury.name}. Sem o nosso ${getPositionShortRole(player.position)} #${player.number}, o time perde muito em campo! Força garoto! 🙏⚽`,
       likes: '9.4k'
     }
   };

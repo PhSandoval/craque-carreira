@@ -1,5 +1,6 @@
 import { PlayerProfile, Club, MatchOutcome, NewsArticle } from '../types';
 import { CLUBS } from '../data/clubs';
+import { getPositionShortRole } from '../utils/playerDisplay';
 
 const OUTLETS = [
   { name: 'ge.globo', badgeColor: 'text-emerald-400 border-emerald-800 bg-emerald-950/60' },
@@ -54,19 +55,20 @@ export function generateMatchNewsArticle(
     fanComment = `Menino iluminado! Mais um gol de ${player.surname} com a camisa do ${player.currentClub}. A torcida já tem o seu novo xodó!`;
     coachQuote = `"A dedicação dele nos treinos durante a semana se refletiu dentro de campo hoje. Vitória merecida e importante para a tabela."`;
   } else if (assists && isWin) {
+    const roleStr = getPositionShortRole(player.position);
     headline = `Garçom de ouro: ${player.surname} desfila visão de jogo e lidera triunfo do ${player.currentClub}`;
-    snippet = `Atuando como verdadeiro camisa 10, ${player.surname} deu passes cirúrgicos na vitória por ${outcome.score.playerTeam} a ${outcome.score.opponentTeam} contra o ${oppName}. Sua leitura entrelinhas desmontou o ferrolho adversário.`;
-    fanComment = `Que passe açucarado do ${player.surname}! Quem tem um meia desse calibre no time não passa sufoco. Visão de jogo pura!`;
+    snippet = `Atuando com maestria como ${roleStr}, ${player.surname} deu passes cirúrgicos na vitória por ${outcome.score.playerTeam} a ${outcome.score.opponentTeam} contra o ${oppName}. Sua leitura do jogo desmontou o sistema defensivo adversário.`;
+    fanComment = `Que passe açucarado do ${player.surname}! Quem tem um ${roleStr} desse calibre no time não passa sufoco!`;
     coachQuote = `"Ele tem uma leitura de jogo fantástica. Enxerga os espaços antes dos marcadores e joga para o time."`;
   } else if (isWin) {
-    headline = `Triunfo sólido: ${player.currentClub} bate o ${oppName} por ${outcome.score.playerTeam} a ${outcome.score.opponentTeam} com controle tático de ${player.surname}`;
-    snippet = `Em duelo acirrado na Rodada ${player.currentMatchDay}, o ${player.currentClub} conquistou três pontos vitais contra o ${oppName}. ${player.surname} fechou a partida com nota ${outcome.playerStats.rating.toFixed(1)} e liderou as transições de meio-campo.`;
+    headline = `Triunfo sólido: ${player.currentClub} bate o ${oppName} por ${outcome.score.playerTeam} a ${outcome.score.opponentTeam} com grande atuação de ${player.surname}`;
+    snippet = `Em duelo acirrado na Rodada ${player.currentMatchDay}, o ${player.currentClub} conquistou três pontos vitais contra o ${oppName}. ${player.surname} fechou a partida com nota ${outcome.playerStats.rating.toFixed(1)} e foi peça-chave na atuação da equipe.`;
     fanComment = `Três pontos fundamentais na tabela! Vitória com raça e obediência tática de todo o elenco.`;
     coachQuote = `"Soubemos sofrer nos momentos certos e aproveitar as brechas. Vitória maiúscula do grupo."`;
   } else if (isLoss) {
     headline = `${player.currentClub} tropeça contra o ${oppName} em tarde truncada; ${player.surname} lamenta revés`;
     snippet = `Mesmo com a entrega do camisa #${player.number}, o ${player.currentClub} acabou derrotado por ${outcome.score.opponentTeam} a ${outcome.score.playerTeam} pelo ${oppName}. A partida teve forte disputa física e pouca margem para manobras ofensivas.`;
-    fanComment = `Jogo difícil hoje, o ${oppName} travou o meio-campo. O ${player.surname} tentou carregar a bola, mas faltou pontaria no ataque. Erguer a cabeça e focar na próxima!`;
+    fanComment = `Jogo difícil hoje, o ${oppName} fechou bem os espaços. O ${player.surname} tentou ajudar a equipe, mas faltou eficiência na frente. Erguer a cabeça e focar na próxima!`;
     coachQuote = `"Faltou calibrar a tomada de decisão no último terço. Vamos corrigir esses detalhes nos treinos da semana."`;
   } else {
     // Empate

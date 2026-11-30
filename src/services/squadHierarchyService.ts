@@ -4,6 +4,7 @@ import { isCompatiblePosition } from './matchSimulator';
 import { createMemory } from './careerMemory';
 import { calculateCoachMatchDecision, getCoachPersonality } from './coachPersonalityService';
 import { calculateDynamicPlayingTime } from './playingTimeService';
+import { getPositionDisplayLabel } from '../utils/playerDisplay';
 
 const SECTOR_FALLBACK_POSITIONS: Record<Position, Position[]> = {
   GOL: ['GOL'],
@@ -33,14 +34,19 @@ export function getSquadHierarchy(
   const prestige = club.prestige || 3;
   const isGiantClub = prestige >= 4;
 
-  // Busca companheiros reais do elenco na mesma posição, setor ou linha
+  // Busca companheiros reais do elenco priorizando a POSIÇÃO EXATA antes das compatíveis
   const squad = (club.squad || []).filter(
     p => !p.name.toLowerCase().includes((player.surname || '').toLowerCase())
   );
 
-  let competitors = squad
-    .filter(p => isCompatiblePosition(p.position, player.position))
+  const exactMatches = squad
+    .filter(p => p.position === player.position)
     .sort((a, b) => b.ovr - a.ovr);
+  const compatMatches = squad
+    .filter(p => p.position !== player.position && isCompatiblePosition(p.position, player.position))
+    .sort((a, b) => b.ovr - a.ovr);
+
+  let competitors = [...exactMatches, ...compatMatches];
 
   if (competitors.length === 0 && squad.length > 0) {
     const sectorPositions = SECTOR_FALLBACK_POSITIONS[player.position] || ['MC', 'MEI', 'CA'];
@@ -62,7 +68,7 @@ export function getSquadHierarchy(
     const fallbackOvr = Math.min(88, Math.max(68, prestige * 13 + 12));
     topCompetitor = {
       id: `comp_${club.id}_${player.position}`,
-      name: `Titular (${player.position})`,
+      name: `${getPositionDisplayLabel(player.position)} Titular`,
       position: player.position,
       ovr: fallbackOvr,
       age: 27,

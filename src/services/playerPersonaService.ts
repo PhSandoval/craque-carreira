@@ -1,4 +1,5 @@
 import { PlayerProfile, MemoryEvent } from '../types';
+import { getPositionDisplayLabel } from '../utils/playerDisplay';
 
 export interface DecisionStyleProfile {
   styleName: string;
@@ -126,7 +127,7 @@ export function analyzePlayerDecisionProfile(player: PlayerProfile): DecisionSty
 
   // Determinação do Arquétipo de Decisão Predominante
   let styleName = 'Craque Equilibrado & Polivalente';
-  let styleBadge = '⭐ Camisa 10 Total';
+  let styleBadge = `⭐ ${getPositionDisplayLabel(player.position)} Completo`;
   let tagline = 'Alterna com lucidez entre finalização, criação e controle de ritmo segundo a exigência do lance.';
 
   if (player.relationships.fans >= 85 && boldness >= 38) {
