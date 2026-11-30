@@ -1669,11 +1669,13 @@ export function resolveDecision(
     };
   } else {
     // FALHA TÉCNICA ESPECÍFICA (NUNCA TÍTULO GENÉRICO EM BRIGAS OU CATIMBAS)
-    let impact: 'turnover' | 'yellow_card' = 'turnover';
+    let impact: 'turnover' | 'yellow_card' | 'neutral' = 'turnover';
     let title = '[BLOQUEADO] LANCE TRAVADO!';
     let text = option.failureNarrative || '';
     let cardType: 'none' | 'yellow' | 'red' = 'none';
+    let ratingDelta = -0.3;
 
+    const missMargin = roll - evaluation.totalChance;
     const labelLower = option.label.toLowerCase();
 
     if (option.id.includes('tackle') || option.id.includes('foul') || labelLower.includes('carrinho')) {
@@ -1683,8 +1685,12 @@ export function resolveDecision(
       if (!text) {
         text = `[FALTA] Na tentativa de ${option.label}, você chegou uma fração de segundo atrasado no combate e atingiu o marcador rival por baixo. O árbitro parou a jogada e aplicou cartão amarelo.`;
       }
-    } else if (labelLower.includes('cava') || labelLower.includes('falta')) {
+    } else if (
+      option.actionType !== 'finalizacao' &&
+      (labelLower.includes('cava') || labelLower.includes('sofrer falta') || labelLower.includes('ganhar falta'))
+    ) {
       title = '[ARBITRAGEM] ÁRBITRO MANDOU SEGUIR!';
+      ratingDelta = -0.1;
       if (!text) {
         text = `[ARBITRAGEM] Você tentou ${option.label}, mas o marcador ${oppDef} foi frio, tocou apenas na bola e o juiz mandou o jogo seguir sem marcar infração!`;
       }
@@ -1692,11 +1698,28 @@ export function resolveDecision(
       option.actionType === 'finalizacao' ||
       labelLower.includes('chute') ||
       labelLower.includes('voleio') ||
-      labelLower.includes('bomba')
+      labelLower.includes('bomba') ||
+      labelLower.includes('cobrança')
     ) {
-      title = '[DEFESA] QUASE O GOL!';
-      if (!text) {
-        text = `[BLOQUEADO] Você arriscou ${option.label}, mas o chute saiu com um leve desvio / raspando a trave de ${oppGk} e foi para fora por centímetros!`;
+      const isBadMissNarrative = /(isolou|arquibancada|muito longe|por cima longe|pegou mal|furou|mascou|travou na barreira|explodiu na barreira|na barreira|errou feio|fraco nas m[ãa]os|sem dire[çc][ãa]o|desperdi[çc]ou)/i.test(text);
+      const isBadMiss = isBadMissNarrative || missMargin >= 24;
+
+      if (isBadMiss) {
+        impact = 'turnover';
+        ratingDelta = -0.3;
+        title = '[PRA FORA] FINALIZAÇÃO DESPERDIÇADA!';
+        if (!isBadMissNarrative) {
+          text = option.primaryStat === 'freeKicks'
+            ? `Você pegou embaixo demais na bola parada e isolou a cobrança por cima da meta de ${oppGk}!`
+            : `Você pegou torto na bola ao tentar ${option.label} e isolou a finalização longe do gol de ${oppGk}!`;
+        }
+      } else {
+        impact = 'neutral';
+        ratingDelta = 0.1;
+        title = '[DEFESA] QUASE O GOL!';
+        if (!text) {
+          text = `[DEFESA] Você arriscou ${option.label}, obrigando ${oppGk} a se esticar todo enquanto a bola raspou a trave por centímetros!`;
+        }
       }
     } else if (
       option.actionType === 'passe' ||
@@ -1705,6 +1728,7 @@ export function resolveDecision(
       labelLower.includes('enfiada') ||
       labelLower.includes('cruzamento')
     ) {
+      ratingDelta = -0.2;
       title = '[INTERCEPTADO] PASSE CORTADO PELA ZAGA!';
       if (!text) {
         text = `[INTERCEPTADO] A intenção de ${option.label} foi excelente, mas a zaga do ${oppName} leu o movimento de corpo e cortou a trajetória da bola antes do seu companheiro dominar.`;
@@ -1732,11 +1756,11 @@ export function resolveDecision(
       title,
       text,
       cardType,
-      fansBonus: option.fansBonus ? Math.floor(option.fansBonus / 2) : 0,
-      coachBonus: option.coachBonus ? Math.floor(option.coachBonus / 2) : 0,
-      lockerRoomBonus: option.teammatesBonus ? Math.floor(option.teammatesBonus / 2) : 0,
+      fansBonus: ratingDelta >= 0 ? 2 : 0,
+      coachBonus: ratingDelta >= 0 ? 1 : 0,
+      lockerRoomBonus: 0,
       boardBonus: 0,
-      ratingDelta: -0.3,
+      ratingDelta,
       evaluation
     };
   }

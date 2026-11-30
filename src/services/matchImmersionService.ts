@@ -349,22 +349,35 @@ export function buildImmersivePlayBreakdown(params: {
     const isYellow = result.cardType === 'yellow' || result.impact === 'yellow_card';
     const isShotFail =
       option.actionType === 'finalizacao' ||
-      /chute|voleio|bomba|cobertura/i.test(option.label);
+      /chute|voleio|bomba|cobertura|cobran[cç]a/i.test(option.label);
+    const isNearMiss =
+      isShotFail &&
+      ((result.ratingDelta !== undefined && result.ratingDelta >= 0) ||
+        (/quase o gol/i.test(result.title) && !/desperdi[cç]ada|isolou/i.test(result.title)));
+    const isBadShotMiss = isShotFail && !isNearMiss;
 
     const badge = isRed
       ? 'EXPULSÃO!'
       : isYellow
       ? 'CARTÃO AMARELO'
-      : isShotFail
+      : isNearMiss
       ? 'QUASE O GOL!'
+      : isBadShotMiss
+      ? 'ISOLOU / PRA FORA'
       : option.actionType === 'passe' || option.actionType === 'cruzamento'
       ? 'PASSE INTERCEPTADO'
       : 'LANCE TRAVADO';
 
-    const tone: ImmersivePlayBreakdown['tone'] = isRed ? 'rose' : 'amber';
+    const tone: ImmersivePlayBreakdown['tone'] = isRed || isBadShotMiss ? 'rose' : 'amber';
     const cleanTitle = stripBracketTags(result.title) || badge;
-    const stopX = isShotFail ? 92 : clampCoord(pPos.x + 7, 38, 86);
-    const stopY = isShotFail ? 49 : clampCoord(oppPos.y, 22, 78);
+    const stopX = isBadShotMiss ? 96 : isNearMiss ? 92 : clampCoord(pPos.x + 7, 38, 86);
+    const stopY = isBadShotMiss
+      ? pPos.y < 50
+        ? 22
+        : 78
+      : isNearMiss
+      ? 49
+      : clampCoord(oppPos.y, 22, 78);
 
     return {
       badge,
@@ -373,8 +386,10 @@ export function buildImmersivePlayBreakdown(params: {
       zoneLabel: fieldCtx.zoneLabel,
       crowdPulse: isRed
         ? `Clima tenso e protestos no ${stadium}`
-        : isShotFail
+        : isNearMiss
         ? `Quase! O ${stadium} levantou da cadeira!`
+        : isBadShotMiss
+        ? `Lamento no ${stadium} com a finalização desperdiçada`
         : `${opponent.shortName} fecha os espaços na marcação`,
       steps: [
         {
@@ -396,6 +411,8 @@ export function buildImmersivePlayBreakdown(params: {
           ? `"Cabeça no lugar! Não dá pra perder jogador assim num momento decisivo!"`
           : isYellow
           ? `"Olho vivo agora, ${player.surname}, você já está pendurado em campo!"`
+          : isBadShotMiss
+          ? `"Calma na hora de bater, ${player.surname}! Capricha mais no corpo na próxima!"`
           : `"Boa leitura, continua pressionando que a próxima entra!"`,
       },
       keyframes: [
@@ -427,8 +444,10 @@ export function buildImmersivePlayBreakdown(params: {
             ? `Cartão vermelho mostrado ao vivo pelo árbitro!`
             : isYellow
             ? `Árbitro apita e aplica o cartão amarelo`
-            : isShotFail
+            : isNearMiss
             ? `${gkShort} evita o gol por centímetros!`
+            : isBadShotMiss
+            ? `A finalização sai sem direção pela linha de fundo!`
             : `${markerShort} trava o lance e recupera`,
           ball: { x: stopX, y: stopY },
           playerPos: { x: clampCoord(pPos.x + 4, 25, 86), y: pPos.y },
@@ -436,7 +455,7 @@ export function buildImmersivePlayBreakdown(params: {
           opponentPos: { x: stopX, y: stopY, name: markerShort },
           trailFrom: pPos,
           trailStyle: isShotFail ? 'shot' : 'tackle',
-          flash: isRed || isYellow ? 'card' : isShotFail ? 'save' : 'miss',
+          flash: isRed || isYellow ? 'card' : isNearMiss ? 'save' : 'miss',
         },
       ],
     };
