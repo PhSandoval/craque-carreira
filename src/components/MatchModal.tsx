@@ -47,6 +47,14 @@ import { CLUBS } from '../data/clubs';
 import { ClubBadge } from './ClubBadge';
 import { MatchPitchRadar, getCoordinatesForPosition } from './MatchPitchRadar';
 import { MatchLineupSidebar } from './MatchLineupSidebar';
+import {
+  buildAmbientGoalNarration,
+  buildImmersivePlayBreakdown,
+  getMomentFieldContext,
+  ImmersivePlayBreakdown,
+  MomentFieldContext,
+  stripBracketTags,
+} from '../services/matchImmersionService';
 import confetti from 'canvas-confetti';
 import { 
   Trophy, 
@@ -57,6 +65,7 @@ import {
   Play, 
   Pause, 
   FastForward, 
+  RotateCcw,
   X,
   Volume2,
   Zap,
@@ -110,10 +119,45 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     ? nationalTeamToClub(userNT)
     : (CLUBS[player.currentClub] || opponent);
 
-  const [stage, setStage] = useState<'intro' | 'simulating' | 'decision_prompt' | 'decision_result' | 'post_match'>('intro');
+  const [stage, setStage] = useState<'intro' | 'simulating' | 'decision_prompt' | 'play_replay' | 'decision_result' | 'post_match'>('intro');
   const [activeMoment, setActiveMoment] = useState<MatchDecisionMoment | null>(null);
   const [momentMinutes, setMomentMinutes] = useState<number[]>([]);
   const usedScenarioKeys = useRef<Set<string>>(new Set());
+
+  // Imersão em Campo & Replay 2D
+  const [activeFieldContext, setActiveFieldContext] = useState<MomentFieldContext | null>(null);
+  const [activeBreakdown, setActiveBreakdown] = useState<ImmersivePlayBreakdown | null>(null);
+  const [replayFrameIndex, setReplayFrameIndex] = useState<number>(0);
+  const replayTimersRef = useRef<number[]>([]);
+
+  const clearReplayTimers = () => {
+    replayTimersRef.current.forEach(id => window.clearTimeout(id));
+    replayTimersRef.current = [];
+  };
+
+  useEffect(() => {
+    return () => clearReplayTimers();
+  }, []);
+
+  const startPlayReplay = (breakdown: ImmersivePlayBreakdown, onFinalFrameReached?: () => void) => {
+    clearReplayTimers();
+    setActiveBreakdown(breakdown);
+    setReplayFrameIndex(0);
+    setStage('play_replay');
+
+    const t1 = window.setTimeout(() => {
+      setReplayFrameIndex(1);
+    }, 550);
+    const t2 = window.setTimeout(() => {
+      setReplayFrameIndex(2);
+      if (onFinalFrameReached) onFinalFrameReached();
+    }, 1150);
+    const t3 = window.setTimeout(() => {
+      setStage('decision_result');
+    }, 1750);
+
+    replayTimersRef.current = [t1, t2, t3];
+  };
 
   // Relógio Minuto a Minuto (0 a 90)
   const [currentMinute, setCurrentMinute] = useState(0);
@@ -480,9 +524,21 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             prefetchedAIMomentRef.current = null;
           }
 
+          const fieldCtx = getMomentFieldContext(
+            dynamicMoment,
+            player,
+            opponent,
+            playerClub,
+            homeLineupRef.current,
+            awayLineupRef.current,
+            { home: playerScoreRef.current, away: opponentScoreRef.current }
+          );
+
           setActiveMoment(dynamicMoment);
+          setActiveFieldContext(fieldCtx);
+          setActiveBreakdown(null);
           setIsBallWithPlayer(true);
-          setBallCoords(playerBaseCoords);
+          setBallCoords(fieldCtx.playerCoords);
           setStage('decision_prompt');
           triggerHaptic('decision_prompt');
 
@@ -491,7 +547,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             {
               id: 'comm_' + nextMin,
               minute: nextMin,
-              text: `[LANCE DECISIVO] ${dynamicMoment.contextTitle || `LANCE CAPITAL! A bola chega no domínio de ${player.surname} (#${player.number})!`}`,
+              text: `${stripBracketTags(dynamicMoment.contextTitle) || `A bola chega no domínio de ${player.surname} (#${player.number})!`} (${fieldCtx.zoneLabel})`,
               type: 'decision'
             }
           ]);
@@ -505,7 +561,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             if (ambientEvt.team === 'opponentTeam') {
               opponentScoreRef.current += 1;
               setOpponentScore(opponentScoreRef.current);
-              setBallCoords({ x: 10, y: 50 }); // Bola na rede da defesa
+              setBallCoords({ x: 6, y: 50 }); // Bola na rede da defesa
               triggerHaptic('goal_conceded');
 
               const outfieldAway = awayLineupRef.current.filter(p => p.position !== 'GOL');
@@ -514,6 +570,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               const oppAssist = Math.random() > 0.35 && remainingAway.length > 0 ? remainingAway[Math.floor(Math.random() * remainingAway.length)] : undefined;
               const scorerName = oppScorer?.name || opponent.shortName;
               const assistName = oppAssist?.name;
+              const homeGkName = homeLineupRef.current.find(p => p.position === 'GOL')?.name || 'o goleiro';
+              const goalNarration = buildAmbientGoalNarration(scorerName, assistName, homeGkName, opponent.shortName, false);
 
               setMatchGoalEvents(prev => [
                 ...prev,
@@ -540,18 +598,18 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                 {
                   id: 'amb_goal_' + nextMin,
                   minute: nextMin,
-                  text: `[GOL!] ${scorerName} marca para o ${opponent.shortName}! ${ambientEvt.text}`,
+                  text: goalNarration,
                   type: 'danger'
                 }
               ]);
               setHighlightMoments(prev => [
                 ...prev,
-                { minute: nextMin, text: `${scorerName} marcou para o ${opponent.shortName}.`, type: 'goal' }
+                { minute: nextMin, text: goalNarration, type: 'goal' }
               ]);
             } else {
               playerScoreRef.current += 1;
               setPlayerScore(playerScoreRef.current);
-              setBallCoords({ x: 90, y: 50 }); // Bola na rede do ataque
+              setBallCoords({ x: 94, y: 50 }); // Bola na rede do ataque
               triggerHaptic('goal_team');
 
               const outfieldHome = homeLineupRef.current.filter(p => !p.isUserPlayer && p.position !== 'GOL');
@@ -560,6 +618,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               const tmAssist = Math.random() > 0.35 && remainingHome.length > 0 ? remainingHome[Math.floor(Math.random() * remainingHome.length)] : undefined;
               const scorerName = tmScorer?.name || playerClub.shortName;
               const assistName = tmAssist?.name;
+              const awayGkName = awayLineupRef.current.find(p => p.position === 'GOL')?.name || 'o goleiro rival';
+              const goalNarration = buildAmbientGoalNarration(scorerName, assistName, awayGkName, playerClub.shortName, true);
 
               setMatchGoalEvents(prev => [
                 ...prev,
@@ -586,13 +646,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                 {
                   id: 'amb_tm_goal_' + nextMin,
                   minute: nextMin,
-                  text: `[GOL!] ${scorerName} estufa as redes para o ${playerClub.shortName}! ${ambientEvt.text}`,
+                  text: goalNarration,
                   type: 'goal'
                 }
               ]);
               setHighlightMoments(prev => [
                 ...prev,
-                { minute: nextMin, text: `${scorerName} marcou para o ${playerClub.shortName}.`, type: 'goal' }
+                { minute: nextMin, text: goalNarration, type: 'goal' }
               ]);
             }
           } else {
@@ -684,6 +744,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       const missedEvents = ambientEvents.filter(e => e.minute > currentMinute && e.minute <= nextTargetMin);
       let updatedHome = playerScore;
       let updatedAway = opponentScore;
+      const missedCommentary: MatchCommentaryItem[] = [];
       missedEvents.forEach(evt => {
         if (evt.type === 'goal') {
           if (evt.team === 'opponentTeam') {
@@ -693,6 +754,14 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             const remainingAway = outfieldAway.filter(p => p.id !== oppScorer?.id);
             const oppAssist = Math.random() > 0.35 && remainingAway.length > 0 ? remainingAway[Math.floor(Math.random() * remainingAway.length)] : undefined;
             const scorerName = oppScorer?.name || opponent.shortName;
+            const homeGkName = homeLineupRef.current.find(p => p.position === 'GOL')?.name || 'o goleiro';
+            const narration = buildAmbientGoalNarration(scorerName, oppAssist?.name, homeGkName, opponent.shortName, false);
+            missedCommentary.push({
+              id: 'missed_' + evt.minute,
+              minute: evt.minute,
+              text: narration,
+              type: 'danger'
+            });
             setMatchGoalEvents(prev => [
               ...prev,
               {
@@ -712,6 +781,14 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             const remainingHome = outfieldHome.filter(p => p.id !== tmScorer?.id);
             const tmAssist = Math.random() > 0.35 && remainingHome.length > 0 ? remainingHome[Math.floor(Math.random() * remainingHome.length)] : undefined;
             const scorerName = tmScorer?.name || playerClub.shortName;
+            const awayGkName = awayLineupRef.current.find(p => p.position === 'GOL')?.name || 'o goleiro rival';
+            const narration = buildAmbientGoalNarration(scorerName, tmAssist?.name, awayGkName, playerClub.shortName, true);
+            missedCommentary.push({
+              id: 'missed_' + evt.minute,
+              minute: evt.minute,
+              text: narration,
+              type: 'goal'
+            });
             setMatchGoalEvents(prev => [
               ...prev,
               {
@@ -725,6 +802,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               }
             ]);
           }
+        } else {
+          missedCommentary.push({
+            id: 'missed_' + evt.minute,
+            minute: evt.minute,
+            text: stripBracketTags(evt.text),
+            type: 'info'
+          });
         }
       });
       setPlayerScore(updatedHome);
@@ -738,26 +822,32 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         { home: updatedHome, away: updatedAway },
         usedScenarioKeys.current
       );
+      const fieldCtx = getMomentFieldContext(
+        dynamicMoment,
+        player,
+        opponent,
+        playerClub,
+        homeLineupRef.current,
+        awayLineupRef.current,
+        { home: updatedHome, away: updatedAway }
+      );
 
       setCurrentMinute(nextTargetMin);
       setActiveMoment(dynamicMoment);
+      setActiveFieldContext(fieldCtx);
+      setActiveBreakdown(null);
       setIsBallWithPlayer(true);
-      setBallCoords(playerBaseCoords);
+      setBallCoords(fieldCtx.playerCoords);
       setStage('decision_prompt');
       triggerHaptic('decision_prompt');
 
       setCommentaryFeed(feed => [
         ...feed,
-        ...missedEvents.map(e => ({
-          id: 'missed_' + e.minute,
-          minute: e.minute,
-          text: e.type === 'goal' ? `[GOL!] ${e.text}` : e.text,
-          type: (e.type === 'goal' && e.team === 'opponentTeam' ? 'danger' : e.type === 'goal' ? 'goal' : 'info') as any
-        })),
+        ...missedCommentary,
         {
           id: 'comm_' + nextTargetMin,
           minute: nextTargetMin,
-          text: `[LANCE DECISIVO] ${dynamicMoment.contextTitle || `LANCE CAPITAL! A bola chega no domínio de ${player.surname} (#${player.number})!`}`,
+          text: `${stripBracketTags(dynamicMoment.contextTitle) || `A bola chega no domínio de ${player.surname} (#${player.number})!`} (${fieldCtx.zoneLabel})`,
           type: 'decision'
         }
       ]);
@@ -923,21 +1013,40 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     let newAssists = playerAssists;
     let newRating = playerRating;
     let newPlayerScore = playerScore;
+    let resolvedAssisterName: string | undefined;
+    let resolvedScorerName: string | undefined;
+    let celebrationFn: (() => void) | undefined;
 
     // Aplica o delta de nota específico e calibrado da decisão
     const ratingDelta = result.ratingDelta !== undefined ? result.ratingDelta : (result.success ? 0.4 : -0.3);
     newRating += ratingDelta;
 
+    const fieldCtx =
+      activeFieldContext ||
+      getMomentFieldContext(
+        activeMoment,
+        player,
+        opponent,
+        playerClub,
+        homeLineupRef.current,
+        awayLineupRef.current,
+        { home: playerScore, away: opponentScore }
+      );
+
     if (result.impact === 'goal') {
       newGoals += 1;
       newPlayerScore += 1;
-      triggerHaptic('goal_user');
-      confetti({ particleCount: 90, spread: 70, origin: { y: 0.7 } });
 
       const outfieldHome = homeLineupRef.current.filter(p => !p.isUserPlayer && p.position !== 'GOL');
       const tmAssist = Math.random() > 0.3 && outfieldHome.length > 0
         ? outfieldHome[Math.floor(Math.random() * Math.min(outfieldHome.length, 4))]
         : undefined;
+      resolvedAssisterName = tmAssist?.name;
+
+      celebrationFn = () => {
+        triggerHaptic('goal_user');
+        confetti({ particleCount: 90, spread: 70, origin: { y: 0.7 } });
+      };
 
       setMatchGoalEvents(prev => [
         ...prev,
@@ -945,7 +1054,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           id: `goal_user_${activeMoment.minute}_${Date.now()}`,
           minute: activeMoment.minute,
           scorerName: `${player.name} ${player.surname}`,
-          assistName: tmAssist?.name,
+          assistName: resolvedAssisterName,
           team: 'home',
           clubId: playerClub.id,
           clubName: playerClub.shortName,
@@ -953,17 +1062,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         }
       ]);
 
-      setHighlightMoments(prev => [
-        ...prev,
-        { minute: activeMoment.minute, text: `Gol de ${player.surname}! ${result.text}`, type: 'goal' }
-      ]);
-      setCommentaryFeed(feed => [
-        ...feed,
-        { id: 'comm_g_' + activeMoment.minute, minute: activeMoment.minute, text: `[GOL!] GOOOOOL DO ${player.currentClub}! ${player.surname} estufa as redes com categoria!`, type: 'goal' }
-      ]);
-
       // Atualiza notas ao vivo na escalação
-      const updated = updateRatingsOnGoal(homeLineupRef.current, awayLineupRef.current, player.surname, tmAssist?.name);
+      const updated = updateRatingsOnGoal(homeLineupRef.current, awayLineupRef.current, player.surname, resolvedAssisterName);
       homeLineupRef.current = updated.scoring;
       awayLineupRef.current = updated.conceding;
       setHomeLineup(updated.scoring);
@@ -971,13 +1071,17 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     } else if (result.impact === 'assist') {
       newAssists += 1;
       newPlayerScore += 1;
-      triggerHaptic('goal_team');
-      confetti({ particleCount: 60, spread: 50, origin: { y: 0.7 } });
 
       const outfieldHome = homeLineupRef.current.filter(p => !p.isUserPlayer && p.position !== 'GOL');
       const tmScorer = outfieldHome.find(p => p.position === 'CA' || p.position === 'PD' || p.position === 'PE')
         || outfieldHome[0];
       const tmScorerName = tmScorer?.name || 'Companheiro de Ataque';
+      resolvedScorerName = tmScorerName;
+
+      celebrationFn = () => {
+        triggerHaptic('goal_team');
+        confetti({ particleCount: 60, spread: 50, origin: { y: 0.7 } });
+      };
 
       setMatchGoalEvents(prev => [
         ...prev,
@@ -993,35 +1097,64 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         }
       ]);
 
-      setHighlightMoments(prev => [
-        ...prev,
-        { minute: activeMoment.minute, text: `Assistência de ${player.surname} para o gol de ${tmScorerName}!`, type: 'assist' }
-      ]);
-      setCommentaryFeed(feed => [
-        ...feed,
-        { id: 'comm_a_' + activeMoment.minute, minute: activeMoment.minute, text: `[ASSISTÊNCIA] Passe cirúrgico de ${player.surname}! ${tmScorerName} recebe e manda para o fundo das redes!`, type: 'goal' }
-      ]);
-
       // Atualiza notas ao vivo na escalação
       const updated = updateRatingsOnGoal(homeLineupRef.current, awayLineupRef.current, tmScorerName, player.surname);
       homeLineupRef.current = updated.scoring;
       awayLineupRef.current = updated.conceding;
       setHomeLineup(updated.scoring);
       setAwayLineup(updated.conceding);
+    }
+
+    const breakdown = buildImmersivePlayBreakdown({
+      moment: activeMoment,
+      option,
+      result,
+      player,
+      playerClub,
+      opponent,
+      fieldCtx,
+      assisterName: resolvedAssisterName,
+      scorerName: resolvedScorerName,
+      coachName: hierarchy.coachName || playerClub.coachName || 'Comissão Técnica',
+    });
+
+    setLastDecisionTitle(breakdown.cleanTitle);
+    setLastDecisionText(breakdown.steps.map(s => s.text).join(' '));
+
+    if (result.impact === 'goal') {
+      const cleanSummary = breakdown.steps.map(s => s.text).join(' ');
+      setHighlightMoments(prev => [
+        ...prev,
+        { minute: activeMoment.minute, text: `Gol de ${player.surname}! ${cleanSummary}`, type: 'goal' }
+      ]);
+      setCommentaryFeed(feed => [
+        ...feed,
+        { id: 'comm_g_' + activeMoment.minute, minute: activeMoment.minute, text: `GOOOOL DO ${player.currentClub}! ${cleanSummary}`, type: 'goal' }
+      ]);
+    } else if (result.impact === 'assist') {
+      const cleanSummary = breakdown.steps.map(s => s.text).join(' ');
+      setHighlightMoments(prev => [
+        ...prev,
+        { minute: activeMoment.minute, text: `Assistência de ${player.surname} para o gol de ${resolvedScorerName}!`, type: 'assist' }
+      ]);
+      setCommentaryFeed(feed => [
+        ...feed,
+        { id: 'comm_a_' + activeMoment.minute, minute: activeMoment.minute, text: cleanSummary, type: 'goal' }
+      ]);
     } else if (result.impact === 'clima_quente') {
       setCommentaryFeed(feed => [
         ...feed,
-        { id: 'comm_cq_' + activeMoment.minute, minute: activeMoment.minute, text: `[CLIMA QUENTE] Confusão em campo! ${player.surname} colocou o peito na frente e honrou o grupo!`, type: 'info' }
+        { id: 'comm_cq_' + activeMoment.minute, minute: activeMoment.minute, text: breakdown.steps[2]?.text || breakdown.cleanTitle, type: 'info' }
       ]);
     } else if (result.impact === 'great_play' || result.impact === 'catimba' || result.impact === 'reclamacao' || result.impact === 'lideranca') {
       setCommentaryFeed(feed => [
         ...feed,
-        { id: 'comm_p_' + activeMoment.minute, minute: activeMoment.minute, text: `[LANCE TÁTICO] ${result.title} por ${player.surname}.`, type: 'info' }
+        { id: 'comm_p_' + activeMoment.minute, minute: activeMoment.minute, text: `${breakdown.cleanTitle}: ${breakdown.steps[2]?.text || ''}`, type: 'info' }
       ]);
     } else {
       setCommentaryFeed(feed => [
         ...feed,
-        { id: 'comm_f_' + activeMoment.minute, minute: activeMoment.minute, text: `[LANCE PARADO] ${result.title} envolvendo ${player.surname}.`, type: 'info' }
+        { id: 'comm_f_' + activeMoment.minute, minute: activeMoment.minute, text: `${breakdown.cleanTitle}: ${breakdown.steps[2]?.text || ''}`, type: 'info' }
       ]);
     }
 
@@ -1049,11 +1182,14 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       }));
     }
 
-    setStage('decision_result');
+    startPlayReplay(breakdown, celebrationFn);
   };
 
   const handleResumeSimulation = () => {
+    clearReplayTimers();
     setActiveMoment(null);
+    setActiveBreakdown(null);
+    setActiveFieldContext(null);
     setIsBallWithPlayer(false);
 
     if (playerIsSentOff) {
@@ -1716,6 +1852,17 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                     awayTeamName={opponent.shortName}
                     isUserOnBench={userRestMode === 'sub_60' && !hasSubbedIn}
                     starterNameInPosition={hierarchy.topCompetitor?.name}
+                    activeKeyframe={
+                      stage === 'play_replay' || stage === 'decision_result'
+                        ? activeBreakdown?.keyframes[replayFrameIndex] || null
+                        : null
+                    }
+                    liveCaption={
+                      stage === 'play_replay'
+                        ? activeBreakdown?.keyframes[replayFrameIndex]?.caption || null
+                        : null
+                    }
+                    fieldContext={stage === 'decision_prompt' ? activeFieldContext : null}
                   />
 
                   <div className="flex items-center justify-between pt-2.5 text-xs">
@@ -1926,14 +2073,25 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               {/* ESTÁGIO 3: DECISÃO TÁTICA */}
               {stage === 'decision_prompt' && activeMoment && (
                 <div className="space-y-3.5 animate-fadeIn">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center justify-between text-xs gap-2">
                     <span className="font-bold text-amber-400">
-                      {activeMoment.contextTitle || `Lance Decisivo (${activeMoment.minute}')`}
+                      {stripBracketTags(activeMoment.contextTitle) || `Lance Decisivo (${activeMoment.minute}')`}
                     </span>
-                    <span className="text-slate-400 font-mono">
+                    <span className="text-slate-400 font-mono shrink-0">
                       Placar {playerScore} × {opponentScore}
                     </span>
                   </div>
+
+                  {activeFieldContext && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 bg-white/[0.02] border border-white/[0.06] rounded-lg px-3 py-1.5">
+                      <span>Zona: <strong className="text-white">{activeFieldContext.zoneLabel}</strong></span>
+                      <span>·</span>
+                      <span>Marcador: <strong className="text-rose-300">{activeFieldContext.opponentCoords.name}</strong></span>
+                      <span>·</span>
+                      <span>Goleiro: <strong className="text-slate-200">{activeFieldContext.gkName}</strong></span>
+                      <span className="text-amber-300/90 ml-auto hidden sm:inline">{activeFieldContext.atmosphere}</span>
+                    </div>
+                  )}
 
                   <div className="bg-white/[0.03] border-l-2 border-amber-400 p-3.5 rounded-xl text-slate-100 text-xs sm:text-sm leading-relaxed">
                     {activeMoment.situationText}
@@ -2009,9 +2167,19 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                         usedScenarioKeys.current
                       );
                       if (recoveryMoment) {
+                        const fieldCtx = getMomentFieldContext(
+                          recoveryMoment,
+                          player,
+                          opponent,
+                          playerClub,
+                          homeLineupRef.current,
+                          awayLineupRef.current,
+                          { home: playerScoreRef.current, away: opponentScoreRef.current }
+                        );
                         setActiveMoment(recoveryMoment);
+                        setActiveFieldContext(fieldCtx);
                         setIsBallWithPlayer(true);
-                        setBallCoords(playerBaseCoords);
+                        setBallCoords(fieldCtx.playerCoords);
                       } else {
                         setStage('simulating');
                       }
@@ -2023,30 +2191,73 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                 </div>
               )}
 
-              {/* ESTÁGIO 4: RESULTADO DA DECISÃO */}
-              {stage === 'decision_result' && (
-                <div className="space-y-4 py-2 text-center animate-fadeIn max-w-lg mx-auto">
-                  <div className={`w-12 h-12 rounded-xl mx-auto flex items-center justify-center ${
-                    lastDecisionResult?.cardType === 'red' || lastDecisionResult?.impact === 'red_card'
-                      ? 'bg-rose-500/15 text-rose-400'
-                      : lastDecisionResult?.cardType === 'yellow'
-                      ? 'bg-amber-500/15 text-amber-400'
-                      : lastDecisionSuccess
-                      ? 'bg-emerald-500/15 text-emerald-400'
-                      : 'bg-amber-500/15 text-amber-400'
-                  }`}>
-                    {lastDecisionResult?.cardType === 'red' ? (
-                      <Square className="w-6 h-6 fill-red-500 text-red-500" />
-                    ) : lastDecisionResult?.cardType === 'yellow' ? (
-                      <Square className="w-6 h-6 fill-amber-400 text-amber-400" />
-                    ) : lastDecisionSuccess ? (
-                      <CheckCircle className="w-6 h-6" />
-                    ) : (
-                      <ShieldAlert className="w-6 h-6" />
-                    )}
+              {/* ESTÁGIO 3.5: REPLAY 2D DO LANCE EM TEMPO REAL */}
+              {stage === 'play_replay' && activeBreakdown && (
+                <div className="bg-white/[0.03] border border-white/[0.08] rounded-2xl p-4 max-w-lg mx-auto space-y-3 animate-fadeIn">
+                  <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                      <span className="font-bold text-emerald-300 uppercase tracking-wider text-[11px]">
+                        Lance em Campo · {activeBreakdown.keyframes[replayFrameIndex]?.phaseLabel}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {[0, 1, 2].map(idx => (
+                        <span
+                          key={idx}
+                          className={`w-2 h-2 rounded-full transition-colors ${
+                            idx <= replayFrameIndex ? 'bg-emerald-400' : 'bg-white/15'
+                          }`}
+                        />
+                      ))}
+                    </div>
                   </div>
 
-                  <div className="space-y-2">
+                  <p className="text-sm text-white font-medium leading-relaxed min-h-[42px]">
+                    {activeBreakdown.keyframes[replayFrameIndex]?.caption}
+                  </p>
+
+                  <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+                    <span>{activeBreakdown.zoneLabel}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearReplayTimers();
+                        setReplayFrameIndex(2);
+                        setStage('decision_result');
+                      }}
+                      className="text-slate-300 hover:text-white font-semibold underline-offset-2 hover:underline"
+                    >
+                      Ver resumo do lance →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ESTÁGIO 4: RESULTADO DA DECISÃO & ANÁLISE DO LANCE */}
+              {stage === 'decision_result' && (
+                <div className="space-y-4 py-2 animate-fadeIn max-w-lg mx-auto">
+                  <div className="text-center space-y-2">
+                    <div className="flex items-center justify-center gap-2">
+                      <span className={`px-3 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider border ${
+                        activeBreakdown?.tone === 'emerald'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                          : activeBreakdown?.tone === 'rose'
+                          ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                          : activeBreakdown?.tone === 'sky'
+                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                          : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                      }`}>
+                        {activeBreakdown?.badge || (lastDecisionSuccess ? 'JOGADA EXECUTADA' : 'LANCE INTERROMPIDO')}
+                      </span>
+                      {lastDecisionResult?.cardType === 'red' && (
+                        <Square className="w-4 h-4 fill-red-500 text-red-500" />
+                      )}
+                      {lastDecisionResult?.cardType === 'yellow' && (
+                        <Square className="w-4 h-4 fill-amber-400 text-amber-400" />
+                      )}
+                    </div>
+
                     <h3 className={`text-base sm:text-lg font-bold ${
                       lastDecisionResult?.cardType === 'red' || lastDecisionResult?.impact === 'red_card'
                         ? 'text-rose-400'
@@ -2054,46 +2265,84 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                         ? 'text-emerald-400'
                         : 'text-amber-400'
                     }`}>
-                      {lastDecisionTitle || (lastDecisionSuccess ? 'Ação Concluída!' : 'Lance Interrompido')}
+                      {activeBreakdown?.cleanTitle || lastDecisionTitle || (lastDecisionSuccess ? 'Ação Concluída!' : 'Lance Interrompido')}
                     </h3>
 
-                    <p className="bg-white/[0.03] border border-white/[0.07] rounded-xl p-3.5 text-xs sm:text-sm text-slate-200 leading-relaxed text-left">
-                      {lastDecisionText}
-                    </p>
-
-                    <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
-                      {lastDecisionResult?.lockerRoomBonus ? (
-                        <span className="bg-white/[0.05] text-slate-200 px-2.5 py-0.5 rounded-md">
-                          +{lastDecisionResult.lockerRoomBonus}% Vestiário
-                        </span>
-                      ) : null}
-                      {lastDecisionResult?.fansBonus ? (
-                        <span className="bg-white/[0.05] text-slate-200 px-2.5 py-0.5 rounded-md">
-                          +{lastDecisionResult.fansBonus}% Torcida
-                        </span>
-                      ) : null}
-                      {lastDecisionResult?.coachBonus ? (
-                        <span className="bg-white/[0.05] text-slate-200 px-2.5 py-0.5 rounded-md">
-                          {lastDecisionResult.coachBonus > 0 ? `+${lastDecisionResult.coachBonus}%` : `${lastDecisionResult.coachBonus}%`} Técnico
-                        </span>
-                      ) : null}
-                      {lastDecisionResult?.ratingDelta !== undefined && (
-                        <span className={`px-2.5 py-0.5 rounded-md font-mono font-bold ${
-                          lastDecisionResult.ratingDelta >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
-                        }`}>
-                          {lastDecisionResult.ratingDelta >= 0 ? `+${lastDecisionResult.ratingDelta.toFixed(1)}` : lastDecisionResult.ratingDelta.toFixed(1)} Nota
-                        </span>
-                      )}
-                    </div>
-
-                    {lastDecisionEval && (
+                    {activeBreakdown && (
                       <p className="text-[11px] text-slate-400">
-                        {lastDecisionEval.primaryStatName} ({lastDecisionEval.effectiveStat})
-                        {lastDecisionEval.hasStyleSynergy && ' · Sinergia de Estilo'}
-                        {lastDecisionEval.isContextOptimal && ' · Leitura Ideal'}
+                        {activeBreakdown.zoneLabel} · {activeBreakdown.crowdPulse}
                       </p>
                     )}
                   </div>
+
+                  {/* Passo a passo claro de Como Foi o Lance */}
+                  {activeBreakdown ? (
+                    <div className="bg-white/[0.03] border border-white/[0.07] rounded-2xl p-3.5 space-y-2.5 text-left">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                        Como foi o lance
+                      </span>
+                      <div className="space-y-2">
+                        {activeBreakdown.steps.map((step, idx) => (
+                          <div key={step.label} className="flex items-start gap-2.5 text-xs leading-relaxed">
+                            <span className={`px-2 py-0.5 rounded font-bold text-[10px] shrink-0 mt-0.5 ${
+                              idx === 2
+                                ? activeBreakdown.tone === 'emerald'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : activeBreakdown.tone === 'rose'
+                                  ? 'bg-rose-500/20 text-rose-300'
+                                  : 'bg-amber-500/20 text-amber-300'
+                                : 'bg-white/[0.06] text-slate-300'
+                            }`}>
+                              {step.label}
+                            </span>
+                            <p className="text-slate-200">{step.text}</p>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="pt-2 border-t border-white/[0.06] text-[11px] text-slate-300 italic">
+                        <span className="not-italic font-bold text-slate-200">{activeBreakdown.sidelineReaction.speaker}:</span>{' '}
+                        {activeBreakdown.sidelineReaction.quote}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="bg-white/[0.03] border border-white/[0.07] rounded-xl p-3.5 text-xs sm:text-sm text-slate-200 leading-relaxed text-left">
+                      {lastDecisionText}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+                    {lastDecisionResult?.lockerRoomBonus ? (
+                      <span className="bg-white/[0.05] text-slate-200 px-2.5 py-0.5 rounded-md">
+                        +{lastDecisionResult.lockerRoomBonus}% Vestiário
+                      </span>
+                    ) : null}
+                    {lastDecisionResult?.fansBonus ? (
+                      <span className="bg-white/[0.05] text-slate-200 px-2.5 py-0.5 rounded-md">
+                        +{lastDecisionResult.fansBonus}% Torcida
+                      </span>
+                    ) : null}
+                    {lastDecisionResult?.coachBonus ? (
+                      <span className="bg-white/[0.05] text-slate-200 px-2.5 py-0.5 rounded-md">
+                        {lastDecisionResult.coachBonus > 0 ? `+${lastDecisionResult.coachBonus}%` : `${lastDecisionResult.coachBonus}%`} Técnico
+                      </span>
+                    ) : null}
+                    {lastDecisionResult?.ratingDelta !== undefined && (
+                      <span className={`px-2.5 py-0.5 rounded-md font-mono font-bold ${
+                        lastDecisionResult.ratingDelta >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
+                      }`}>
+                        {lastDecisionResult.ratingDelta >= 0 ? `+${lastDecisionResult.ratingDelta.toFixed(1)}` : lastDecisionResult.ratingDelta.toFixed(1)} Nota
+                      </span>
+                    )}
+                  </div>
+
+                  {lastDecisionEval && (
+                    <p className="text-[11px] text-slate-400 text-center">
+                      {lastDecisionEval.primaryStatName} ({lastDecisionEval.effectiveStat})
+                      {lastDecisionEval.hasStyleSynergy && ' · Sinergia de Estilo'}
+                      {lastDecisionEval.isContextOptimal && ' · Leitura Ideal'}
+                    </p>
+                  )}
 
                   {matchInjury && !playerIsSentOff ? (
                     <div className="bg-rose-500/10 border border-rose-500/30 p-4 rounded-xl space-y-3 text-left">
@@ -2135,18 +2384,30 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={handleResumeSimulation}
-                      className={`py-2.5 px-6 rounded-xl font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-colors ${
-                        playerIsSentOff
-                          ? 'bg-rose-500 hover:bg-rose-600 text-white'
-                          : 'bg-emerald-500 hover:bg-emerald-400 text-black'
-                      }`}
-                    >
-                      <span>{playerIsSentOff ? 'Expulso — Ir ao Apito Final' : 'Continuar Partida'}</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                      {activeBreakdown && (
+                        <button
+                          type="button"
+                          onClick={() => startPlayReplay(activeBreakdown)}
+                          className="py-2.5 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Rever Lance</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleResumeSimulation}
+                        className={`py-2.5 px-6 rounded-xl font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-colors ${
+                          playerIsSentOff
+                            ? 'bg-rose-500 hover:bg-rose-600 text-white'
+                            : 'bg-emerald-500 hover:bg-emerald-400 text-black'
+                        }`}
+                      >
+                        <span>{playerIsSentOff ? 'Expulso — Ir ao Apito Final' : 'Continuar Partida'}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

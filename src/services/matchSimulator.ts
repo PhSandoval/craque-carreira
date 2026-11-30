@@ -2494,35 +2494,41 @@ export function resolveDecision(
     let ratingDelta = 0.4;
 
     const labelLower = option.label.toLowerCase();
+    const narrativeLower = (option.successNarrative || '').toLowerCase();
 
-    if (
+    const isGoalOutcome =
       option.actionType === 'finalizacao' ||
+      narrativeLower.includes('[gol!]') ||
       option.id.includes('shoot') ||
       option.id.includes('volley') ||
       option.id.includes('first_time') ||
-      option.id.includes('curl') ||
-      labelLower.includes('chute') ||
-      labelLower.includes('gol') ||
-      labelLower.includes('cobrança') ||
-      labelLower.includes('bomba')
-    ) {
+      option.id.includes('curl');
+
+    const isAssistOutcome =
+      !isGoalOutcome &&
+      (narrativeLower.includes('[assistência]') ||
+        ((option.actionType === 'passe' || option.actionType === 'cruzamento') &&
+          !narrativeLower.includes('[desarme]') &&
+          !narrativeLower.includes('[passe]') &&
+          !option.id.includes('safe') &&
+          !option.id.includes('clear') &&
+          !option.id.includes('back') &&
+          !option.id.includes('throw')));
+
+    if (isGoalOutcome) {
       impact = 'goal';
       title = '[GOL!] GOLAÇO INDEFENSÁVEL!';
       ratingDelta = 1.2;
-      if (!text) {
+      const looksLikeGoal =
+        narrativeLower.includes('[gol!]') ||
+        narrativeLower.includes('gol') ||
+        narrativeLower.includes('rede') ||
+        narrativeLower.includes('gaveta') ||
+        narrativeLower.includes('ângulo');
+      if (!text || !looksLikeGoal) {
         text = `[GOL!] Execução perfeita de ${option.label}! Você bateu com extrema categoria no pé ${footStr}, tirando completamente do alcance de ${oppGk} e estufando as redes! (${statText}: ${evaluation.effectiveStat})`;
       }
-    } else if (
-      option.actionType === 'passe' ||
-      option.actionType === 'cruzamento' ||
-      option.id.includes('pass') ||
-      option.id.includes('cross') ||
-      labelLower.includes('passe') ||
-      labelLower.includes('cruzamento') ||
-      labelLower.includes('enfiada') ||
-      labelLower.includes('inversão') ||
-      labelLower.includes('cavadinha')
-    ) {
+    } else if (isAssistOutcome) {
       impact = 'assist';
       title = '[ASSISTÊNCIA] ASSISTÊNCIA DE CRAQUE!';
       ratingDelta = 0.8;
@@ -2608,8 +2614,7 @@ export function resolveDecision(
       option.actionType === 'finalizacao' ||
       labelLower.includes('chute') ||
       labelLower.includes('voleio') ||
-      labelLower.includes('bomba') ||
-      labelLower.includes('cobrança')
+      labelLower.includes('bomba')
     ) {
       title = '[DEFESA] QUASE O GOL!';
       if (!text) {

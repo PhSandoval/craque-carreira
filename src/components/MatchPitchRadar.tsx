@@ -1,5 +1,6 @@
 import React from 'react';
 import { Position, TacticalFormation } from '../types';
+import type { MomentFieldContext, PitchKeyframe } from '../services/matchImmersionService';
 
 interface MatchPitchRadarProps {
   playerPosition: Position;
@@ -15,6 +16,9 @@ interface MatchPitchRadarProps {
   awayTeamName?: string;
   isUserOnBench?: boolean;
   starterNameInPosition?: string;
+  activeKeyframe?: PitchKeyframe | null;
+  liveCaption?: string | null;
+  fieldContext?: MomentFieldContext | null;
 }
 
 interface FormationSlot {
@@ -250,7 +254,10 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
   homeTeamName = 'Seu Time',
   awayTeamName = 'Adversário',
   isUserOnBench = false,
-  starterNameInPosition
+  starterNameInPosition,
+  activeKeyframe = null,
+  liveCaption = null,
+  fieldContext = null,
 }) => {
   // 1. Slots oficiais da formação do time da casa (11 vagas)
   const homeTemplate = FORMATION_TEMPLATES[homeFormation] || FORMATION_TEMPLATES['4-3-3'];
@@ -258,7 +265,21 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
   // 2. Encontra qual vaga é a SUA na formação do time
   const playerSlotIndex = matchPlayerSlotIndex(homeTemplate, playerPosition);
   const playerSlot = homeTemplate[playerSlotIndex];
-  const playerCoords = { x: playerSlot.x, y: playerSlot.y };
+  const basePlayerCoords = { x: playerSlot.x, y: playerSlot.y };
+  const playerCoords = activeKeyframe?.playerPos || fieldContext?.playerCoords || basePlayerCoords;
+  const effectiveBallCoords = activeKeyframe?.ball || (isBallWithPlayer ? playerCoords : ballCoords);
+
+  const focusedAlly = activeKeyframe?.allyPos || (fieldContext?.allyCoords ? { ...fieldContext.allyCoords } : null);
+  const focusedOpponent = activeKeyframe?.opponentPos || (fieldContext?.opponentCoords ? { ...fieldContext.opponentCoords } : null);
+
+  const trailStrokeColor =
+    activeKeyframe?.trailStyle === 'shot'
+      ? '#34d399'
+      : activeKeyframe?.trailStyle === 'tackle'
+      ? '#fb7185'
+      : activeKeyframe?.trailStyle === 'dribble'
+      ? '#fbbf24'
+      : '#38bdf8';
 
   // 3. Os companheiros são EXATAMENTE as outras 10 vagas do time (10 companheiros + 1 você = 11 jogadores!)
   const teammates = homeTemplate.filter((_, idx) => idx !== playerSlotIndex);
@@ -301,8 +322,50 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
       <div className="absolute top-1/2 left-2 -translate-y-1/2 w-6 sm:w-8 h-10 sm:h-12 border-r border-y border-emerald-500/40 pointer-events-none" />
 
       {/* Grande Área Ataque (Direita) */}
-      <div className="absolute top-1/2 right-2 -translate-y-1/2 w-12 sm:w-16 h-20 sm:h-24 border-l border-y border-emerald-500/40 pointer-events-none" />
+      <div className={`absolute top-1/2 right-2 -translate-y-1/2 w-12 sm:w-16 h-20 sm:h-24 border-l border-y pointer-events-none transition-colors duration-300 ${
+        activeKeyframe?.flash === 'goal' ? 'border-emerald-300 bg-emerald-500/15' : 'border-emerald-500/40'
+      }`} />
       <div className="absolute top-1/2 right-2 -translate-y-1/2 w-6 sm:w-8 h-10 sm:h-12 border-l border-y border-emerald-500/40 pointer-events-none" />
+
+      {/* Traves / Redes Esquerda e Direita */}
+      <div className="absolute top-1/2 left-0.5 -translate-y-1/2 w-2 h-8 sm:h-10 border-l-2 border-y-2 border-white/60 bg-white/5 pointer-events-none" />
+      <div className={`absolute top-1/2 right-0.5 -translate-y-1/2 w-2 h-8 sm:h-10 border-r-2 border-y-2 pointer-events-none transition-all duration-300 ${
+        activeKeyframe?.flash === 'goal'
+          ? 'border-emerald-300 bg-emerald-400/40 shadow-[0_0_18px_rgba(52,211,153,0.95)]'
+          : 'border-white/60 bg-white/5'
+      }`} />
+
+      {/* Camada SVG de Trajetória do Lance & Impacto */}
+      <svg
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        className="absolute inset-0 w-full h-full pointer-events-none z-10"
+      >
+        {activeKeyframe?.trailFrom && (
+          <>
+            <line
+              x1={activeKeyframe.trailFrom.x}
+              y1={activeKeyframe.trailFrom.y}
+              x2={effectiveBallCoords.x}
+              y2={effectiveBallCoords.y}
+              stroke={trailStrokeColor}
+              strokeWidth="1.6"
+              strokeDasharray="2.5 1.8"
+              strokeLinecap="round"
+              opacity="0.95"
+            />
+            <circle
+              cx={effectiveBallCoords.x}
+              cy={effectiveBallCoords.y}
+              r="3.2"
+              fill="none"
+              stroke={trailStrokeColor}
+              strokeWidth="1"
+              opacity="0.7"
+            />
+          </>
+        )}
+      </svg>
 
       {/* Confronto Tático em Tempo Real no Topo do Radar */}
       <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 flex items-center justify-center pointer-events-none max-w-[94%]">
@@ -400,23 +463,89 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
         </div>
       )}
 
+      {/* Companheiro & Marcador diretamente envolvidos no lance */}
+      {focusedAlly?.name && (
+        <div
+          className="absolute -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center pointer-events-none transition-all duration-500"
+          style={{ left: `${focusedAlly.x}%`, top: `${focusedAlly.y}%` }}
+        >
+          <div className="w-3.5 h-3.5 rounded-full bg-sky-400 border border-white shadow-[0_0_10px_rgba(56,189,248,0.8)]" />
+          <span className="text-[8px] font-bold text-sky-200 bg-black/85 px-1 rounded mt-0.5 border border-sky-400/40 whitespace-nowrap">
+            {focusedAlly.name}
+          </span>
+        </div>
+      )}
+
+      {focusedOpponent?.name && (
+        <div
+          className="absolute -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center pointer-events-none transition-all duration-500"
+          style={{ left: `${focusedOpponent.x}%`, top: `${focusedOpponent.y}%` }}
+        >
+          <div className="w-3.5 h-3.5 rounded-full bg-rose-500 border border-white shadow-[0_0_10px_rgba(244,63,94,0.8)]" />
+          <span className="text-[8px] font-bold text-rose-200 bg-black/85 px-1 rounded mt-0.5 border border-rose-400/40 whitespace-nowrap">
+            {focusedOpponent.name.split(' ').pop()}
+          </span>
+        </div>
+      )}
+
       {/* A BOLA DE FUTEBOL (Animada e com Efeito de Domínio) */}
       <div
-        className="absolute -translate-x-1/2 -translate-y-1/2 z-30 transition-all duration-400 ease-out pointer-events-none"
+        className="absolute -translate-x-1/2 -translate-y-1/2 z-30 transition-all duration-500 ease-out pointer-events-none"
         style={{ 
-          left: `${isBallWithPlayer ? playerCoords.x : ballCoords.x}%`, 
-          top: `${isBallWithPlayer ? playerCoords.y : ballCoords.y}%` 
+          left: `${effectiveBallCoords.x}%`, 
+          top: `${effectiveBallCoords.y}%` 
         }}
       >
         <div className="relative">
           <span className="text-base sm:text-lg block drop-shadow-[0_4px_6px_rgba(0,0,0,0.8)] animate-spin-slow">
             ⚽
           </span>
-          {isBallWithPlayer && (
+          {(isBallWithPlayer || activeKeyframe?.flash === 'goal') && (
             <div className="absolute inset-0 rounded-full border-2 border-amber-400 animate-ping opacity-80" />
           )}
         </div>
       </div>
+
+      {/* Banner de Impacto (GOOOOL! / DEFESA! / CARTÃO!) */}
+      {activeKeyframe?.flash && activeKeyframe.flash !== 'none' && (
+        <div className="absolute inset-x-0 top-9 z-30 flex justify-center pointer-events-none">
+          <span className={`px-3 py-0.5 rounded-full text-[11px] font-black tracking-wider uppercase shadow-xl border backdrop-blur-md ${
+            activeKeyframe.flash === 'goal'
+              ? 'bg-emerald-500/90 text-black border-emerald-200 animate-bounce'
+              : activeKeyframe.flash === 'save'
+              ? 'bg-sky-500/90 text-black border-sky-200'
+              : activeKeyframe.flash === 'card'
+              ? 'bg-amber-500/90 text-black border-amber-200'
+              : 'bg-slate-900/90 text-amber-300 border-amber-400/50'
+          }`}>
+            {activeKeyframe.flash === 'goal'
+              ? 'GOOOOL!'
+              : activeKeyframe.flash === 'save'
+              ? 'DEFESA!'
+              : activeKeyframe.flash === 'card'
+              ? 'CARTÃO!'
+              : activeKeyframe.flash === 'tackle'
+              ? 'DESARME!'
+              : 'LANCE TRAVADO'}
+          </span>
+        </div>
+      )}
+
+      {/* Ticker Ao Vivo da Jogada na Base do Gramado */}
+      {liveCaption && (
+        <div className="absolute bottom-1.5 inset-x-2 z-30 pointer-events-none flex justify-center">
+          <div className="bg-black/85 backdrop-blur-md border border-white/15 rounded-lg px-2.5 py-1 flex items-center gap-1.5 max-w-full shadow-lg">
+            {activeKeyframe?.phaseLabel && (
+              <span className="text-[9px] font-black uppercase text-emerald-400 shrink-0">
+                {activeKeyframe.phaseLabel}
+              </span>
+            )}
+            <span className="text-[10px] text-white font-medium truncate">
+              {liveCaption}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
