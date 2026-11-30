@@ -27,8 +27,11 @@ import {
   AmbientMatchEvent,
   generateTeamLineupAndBench,
   tickLineupStamina,
+  tickLineupLiveRatings,
   triggerTacticalSubstitution,
   updateRatingsOnGoal,
+  updateRatingsOnAmbientEvent,
+  updateRatingsOnDecisionDuel,
   evaluatePreMatchRest
 } from '../services/matchSimulator';
 import { evaluateInMatchInjuryRisk, createInjuryNewsArticle } from '../services/injuryAndMedicalService';
@@ -498,6 +501,21 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           setAwayLineup(updatedAway);
         }
 
+        // Evolução contínua das notas ao vivo em jogo aberto a cada 6 minutos
+        if (nextMin % 6 === 0 && nextMin < 90 && homeLineupRef.current.length > 0 && awayLineupRef.current.length > 0) {
+          const rated = tickLineupLiveRatings(homeLineupRef.current, awayLineupRef.current, {
+            minute: nextMin,
+            homeScore: playerScoreRef.current,
+            awayScore: opponentScoreRef.current,
+            pitchX: livePitchStateRef.current.x,
+            possession: livePitchStateRef.current.possession
+          });
+          homeLineupRef.current = rated.home;
+          awayLineupRef.current = rated.away;
+          setHomeLineup(rated.home);
+          setAwayLineup(rated.away);
+        }
+
         // Substituições Táticas / Cansaço Automáticas + Minutagem Dinâmica
         const allowGarbageTimeEntry =
           userRestModeRef.current === 'bench_unused' &&
@@ -744,6 +762,17 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             }
           } else {
             // Defesa milagrosa ou bola na trave
+            const ambRated = updateRatingsOnAmbientEvent(
+              homeLineupRef.current,
+              awayLineupRef.current,
+              ambientEvt.text,
+              ambientEvt.team
+            );
+            homeLineupRef.current = ambRated.home;
+            awayLineupRef.current = ambRated.away;
+            setHomeLineup(ambRated.home);
+            setAwayLineup(ambRated.away);
+
             setCommentaryFeed(feed => [
               ...feed,
               {
@@ -765,6 +794,18 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             `O técnico gesticula na beira do gramado cobrando mais compactação.`
           ];
           const text = ambientEventsList[Math.floor(Math.random() * ambientEventsList.length)];
+          const ambTeam: 'playerTeam' | 'opponentTeam' = text.includes(opponent.shortName) ? 'opponentTeam' : 'playerTeam';
+          const ambRated = updateRatingsOnAmbientEvent(
+            homeLineupRef.current,
+            awayLineupRef.current,
+            text,
+            ambTeam
+          );
+          homeLineupRef.current = ambRated.home;
+          awayLineupRef.current = ambRated.away;
+          setHomeLineup(ambRated.home);
+          setAwayLineup(ambRated.away);
+
           setCommentaryFeed(feed => [
             ...feed.slice(-8),
             {
@@ -1317,6 +1358,19 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     homeLineupRef.current = homeLineupRef.current.map(p => 
       p.isUserPlayer ? { ...p, rating: Math.min(10.0, Math.max(4.0, newRating)), goals: newGoals, assists: newAssists } : p
     );
+    if (result.impact !== 'goal' && result.impact !== 'assist') {
+      const duelRated = updateRatingsOnDecisionDuel(homeLineupRef.current, awayLineupRef.current, {
+        impact: result.impact,
+        success: result.success,
+        ratingDelta,
+        oppDefName: fieldCtx.opponentCoords.name,
+        oppGkName: fieldCtx.gkName,
+        allyName: fieldCtx.allyCoords.name
+      });
+      homeLineupRef.current = duelRated.home;
+      awayLineupRef.current = duelRated.away;
+      setAwayLineup(duelRated.away);
+    }
     setHomeLineup(homeLineupRef.current);
 
     // Impactos na relação com a torcida, técnico e diretoria baseados na decisão

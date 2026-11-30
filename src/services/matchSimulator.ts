@@ -1180,6 +1180,7 @@ export function updateRatingsOnGoal(
   assisterName?: string
 ): { scoring: MatchLineupPlayer[]; conceding: MatchLineupPlayer[] } {
   const scoring = scoringLineup.map(p => {
+    if (p.isSubstituted) return p;
     let delta = 0.1;
     let goals = p.goals;
     let assists = p.assists;
@@ -1201,6 +1202,7 @@ export function updateRatingsOnGoal(
   });
 
   const conceding = concedingLineup.map(p => {
+    if (p.isSubstituted) return p;
     let delta = -0.1;
     if (p.position === 'GOL' || p.position === 'ZAG') {
       delta = -0.3;
@@ -1212,6 +1214,229 @@ export function updateRatingsOnGoal(
   });
 
   return { scoring, conceding };
+}
+
+function clampRating(val: number): number {
+  return Math.min(10.0, Math.max(4.0, Number(val.toFixed(1))));
+}
+
+function getAverageActiveOvr(lineup: MatchLineupPlayer[]): number {
+  const active = lineup.filter(p => !p.isSubstituted);
+  if (active.length === 0) return 68;
+  return active.reduce((acc, p) => acc + p.ovr, 0) / active.length;
+}
+
+/**
+ * Evolui gradualmente as notas dos atletas em campo com base em desempenho técnico,
+ * desgaste físico, território/posse e solidez defensiva mesmo sem gols.
+ */
+export function tickLineupLiveRatings(
+  homeLineup: MatchLineupPlayer[],
+  awayLineup: MatchLineupPlayer[],
+  context: {
+    minute: number;
+    homeScore: number;
+    awayScore: number;
+    pitchX: number;
+    possession: 'home' | 'away';
+  }
+): { home: MatchLineupPlayer[]; away: MatchLineupPlayer[] } {
+  const homeAvgOvr = getAverageActiveOvr(homeLineup);
+  const awayAvgOvr = getAverageActiveOvr(awayLineup);
+
+  const updateTeam = (
+    lineup: MatchLineupPlayer[],
+    oppAvgOvr: number,
+    conceded: number,
+    isHomeTeam: boolean
+  ): MatchLineupPlayer[] => {
+    const teamHasPossession =
+      (isHomeTeam && context.possession === 'home') ||
+      (!isHomeTeam && context.possession === 'away');
+    const inAttackingHalf = isHomeTeam ? context.pitchX >= 55 : context.pitchX <= 45;
+    const pinnedDeep = isHomeTeam ? context.pitchX <= 28 : context.pitchX >= 72;
+
+    return lineup.map(p => {
+      if (p.isSubstituted || p.isUserPlayer) return p;
+
+      // ~45% dos titulares em campo oscilam em cada janela de 6 minutos
+      if (Math.random() > 0.45) return p;
+
+      const ovrEdge = Math.max(-0.18, Math.min(0.18, (p.ovr - oppAvgOvr) * 0.015));
+      const fatigueDrag = p.stamina < 40 ? -0.18 : p.stamina < 55 ? -0.1 : 0;
+
+      const isAttOrMid = ['CA', 'PE', 'PD', 'MEI', 'MC', 'VOL'].includes(p.position);
+      const isDefOrGk = ['GOL', 'ZAG', 'LE', 'LD'].includes(p.position);
+
+      let territoryBias = 0;
+      if (isAttOrMid) {
+        if (teamHasPossession && inAttackingHalf) territoryBias += 0.08;
+        else if (pinnedDeep) territoryBias -= 0.05;
+      }
+      if (isDefOrGk) {
+        if (conceded === 0 && context.minute >= 18) territoryBias += 0.08;
+        else if (pinnedDeep && !teamHasPossession) territoryBias -= 0.04;
+      }
+
+      const meanReversion = p.rating > 7.6 ? -0.12 : p.rating < 5.8 ? 0.1 : 0;
+      const totalBias = ovrEdge + fatigueDrag + territoryBias + meanReversion;
+
+      const stepMagnitude = Math.random() < 0.28 ? 0.2 : 0.1;
+      const positiveThreshold = Math.min(0.82, Math.max(0.18, 0.5 + totalBias));
+      const delta = Math.random() < positiveThreshold ? stepMagnitude : -stepMagnitude;
+
+      return {
+        ...p,
+        rating: clampRating(p.rating + delta)
+      };
+    });
+  };
+
+  return {
+    home: updateTeam(homeLineup, awayAvgOvr, context.awayScore, true),
+    away: updateTeam(awayLineup, homeAvgOvr, context.homeScore, false)
+  };
+}
+
+function applyDeltaToFirstMatchingPlayer(
+  lineup: MatchLineupPlayer[],
+  delta: number,
+  predicate: (p: MatchLineupPlayer) => boolean
+): MatchLineupPlayer[] {
+  const candidates = lineup.filter(p => !p.isSubstituted && !p.isUserPlayer && predicate(p));
+  if (candidates.length === 0) return lineup;
+  const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+  return lineup.map(p =>
+    p.id === chosen.id ? { ...p, rating: clampRating(p.rating + delta) } : p
+  );
+}
+
+/**
+ * Atualiza notas em lances ambientais sem gol (defesaça de goleiro, bola na trave, desarme, controle no meio).
+ */
+export function updateRatingsOnAmbientEvent(
+  homeLineup: MatchLineupPlayer[],
+  awayLineup: MatchLineupPlayer[],
+  eventText: string,
+  team: 'playerTeam' | 'opponentTeam'
+): { home: MatchLineupPlayer[]; away: MatchLineupPlayer[] } {
+  let home = homeLineup;
+  let away = awayLineup;
+
+  const attackingIsHome = team === 'playerTeam';
+  const attacking = attackingIsHome ? home : away;
+  const defending = attackingIsHome ? away : home;
+
+  let nextAttacking = attacking;
+  let nextDefending = defending;
+  const eventLower = eventText.toLowerCase();
+
+  if (/(defesa|espalma|milagre|ponta dos dedos|salva)/i.test(eventText)) {
+    const saveBoost = /(milagre|defesa[cç]a)/i.test(eventText) ? 0.4 : 0.3;
+    nextDefending = applyDeltaToFirstMatchingPlayer(nextDefending, saveBoost, p => p.position === 'GOL');
+    nextAttacking = nextAttacking.map(p => {
+      if (p.isSubstituted || p.isUserPlayer) return p;
+      return eventLower.includes(p.name.toLowerCase())
+        ? { ...p, rating: clampRating(p.rating + 0.1) }
+        : p;
+    });
+  } else if (/(trave|travess[aã]o|raspando|perigo|bomba)/i.test(eventText)) {
+    const hasNamed = nextAttacking.some(
+      p => !p.isSubstituted && !p.isUserPlayer && eventLower.includes(p.name.toLowerCase())
+    );
+    nextAttacking = applyDeltaToFirstMatchingPlayer(
+      nextAttacking,
+      0.2,
+      p =>
+        hasNamed
+          ? eventLower.includes(p.name.toLowerCase())
+          : ['CA', 'PE', 'PD', 'MEI', 'MC'].includes(p.position)
+    );
+    nextDefending = applyDeltaToFirstMatchingPlayer(nextDefending, -0.1, p => p.position === 'ZAG');
+  } else if (/(rebate firme|interceptada|corta|desarma|bloqueia)/i.test(eventText)) {
+    // Em texto como "O Rival tenta o cruzamento na área, mas a zaga rebate firme", quem defende é o outro time
+    const defenderTeamIsHome = /zaga rebate firme/i.test(eventText) ? !attackingIsHome : !attackingIsHome;
+    if (defenderTeamIsHome) {
+      home = applyDeltaToFirstMatchingPlayer(home, 0.2, p =>
+        ['ZAG', 'VOL', 'LE', 'LD'].includes(p.position)
+      );
+      return { home, away };
+    }
+    away = applyDeltaToFirstMatchingPlayer(away, 0.2, p =>
+      ['ZAG', 'VOL', 'LE', 'LD'].includes(p.position)
+    );
+    return { home, away };
+  } else if (/(troca de passes|posse|meio-campo|invers[aã]o)/i.test(eventText)) {
+    nextAttacking = applyDeltaToFirstMatchingPlayer(nextAttacking, 0.1, p =>
+      ['VOL', 'MC', 'MEI'].includes(p.position)
+    );
+  }
+
+  return attackingIsHome
+    ? { home: nextAttacking, away: nextDefending }
+    : { home: nextDefending, away: nextAttacking };
+}
+
+/**
+ * Atualiza notas de goleiro, marcador e companheiro diretamente envolvidos em duelos de decisão do jogador.
+ */
+export function updateRatingsOnDecisionDuel(
+  homeLineup: MatchLineupPlayer[],
+  awayLineup: MatchLineupPlayer[],
+  params: {
+    impact: DecisionResolutionResult['impact'];
+    success: boolean;
+    ratingDelta?: number;
+    oppDefName?: string;
+    oppGkName?: string;
+    allyName?: string;
+  }
+): { home: MatchLineupPlayer[]; away: MatchLineupPlayer[] } {
+  if (params.impact === 'goal' || params.impact === 'assist') {
+    return { home: homeLineup, away: awayLineup };
+  }
+
+  let nextHome = homeLineup;
+  let nextAway = awayLineup;
+
+  const defNeedle = params.oppDefName?.trim().toLowerCase() || '';
+  const gkNeedle = params.oppGkName?.trim().toLowerCase() || '';
+  const allyNeedle = params.allyName?.trim().toLowerCase() || '';
+
+  if (!params.success && params.impact === 'neutral') {
+    // Quase gol / defesa difícil valoriza o goleiro adversário ativo
+    const matchedGk = nextAway.some(
+      p => !p.isSubstituted && !p.isUserPlayer && p.position === 'GOL' && (!gkNeedle || p.name.toLowerCase().includes(gkNeedle) || gkNeedle.includes(p.name.toLowerCase()))
+    );
+    nextAway = applyDeltaToFirstMatchingPlayer(nextAway, 0.3, p =>
+      matchedGk
+        ? p.position === 'GOL' && (!gkNeedle || p.name.toLowerCase().includes(gkNeedle) || gkNeedle.includes(p.name.toLowerCase()))
+        : p.position === 'GOL'
+    );
+  } else if (params.success && params.impact === 'great_play') {
+    if (defNeedle) {
+      nextAway = applyDeltaToFirstMatchingPlayer(
+        nextAway,
+        -0.2,
+        p => p.name.toLowerCase().includes(defNeedle) || defNeedle.includes(p.name.toLowerCase())
+      );
+    }
+    if (allyNeedle) {
+      nextHome = applyDeltaToFirstMatchingPlayer(
+        nextHome,
+        0.1,
+        p => p.name.toLowerCase().includes(allyNeedle) || allyNeedle.includes(p.name.toLowerCase())
+      );
+    }
+  } else if (!params.success && params.impact === 'turnover' && defNeedle) {
+    nextAway = applyDeltaToFirstMatchingPlayer(
+      nextAway,
+      0.2,
+      p => p.name.toLowerCase().includes(defNeedle) || defNeedle.includes(p.name.toLowerCase())
+    );
+  }
+
+  return { home: nextHome, away: nextAway };
 }
 
 /**
