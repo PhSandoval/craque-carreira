@@ -191,6 +191,22 @@ export function evaluateOptionSuitability(
     actionCategoryLabel = 'Raça & Combate';
   }
 
+  if (player.position === 'GOL') {
+    if (pStatKey === 'reflexes' || pStatKey === 'handling' || pStatKey === 'agility') {
+      actionCategory = 'tatica';
+      actionCategoryLabel = 'Defesa de Gol';
+    } else if (pStatKey === 'oneOnOne' || pStatKey === 'aerialReach' || pStatKey === 'bravery') {
+      actionCategory = 'raca';
+      actionCategoryLabel = 'Saída do Gol';
+    } else if (option.actionType === 'passe' || option.actionType === 'retencao') {
+      actionCategory = 'passe';
+      actionCategoryLabel = 'Reposição / Pés';
+    } else if (option.actionType === 'posicionamento') {
+      actionCategory = 'tatica';
+      actionCategoryLabel = 'Posicionamento';
+    }
+  }
+
   let styleSynergyTag: string | undefined = undefined;
   if (hasStyleSynergy) {
     styleSynergyTag = `Alinhado ao seu estilo`;
@@ -1055,7 +1071,7 @@ export function triggerTacticalSubstitution(
     isPlayerTeam &&
     userRestMode === 'bench_unused' &&
     allowGarbageTimeEntry &&
-    minute === 80;
+    (minute === 80 || (minute === 65 && bench.some(b => b.isUserPlayer && b.position === 'GOL')));
 
   if (shouldEnterPlanned || shouldEnterGarbageTime) {
     const userInBench = bench.find(b => b.isUserPlayer);
@@ -1766,6 +1782,69 @@ export function resolveDecision(
       fansBonus: 4,
       ratingDelta: +0.4,
       tagSummary: ['Espírito de Liderança (+9% Treinador)', 'Respeito do Vestiário (+12%)'],
+      evaluation
+    };
+  }
+
+  // ----------------------------------------------------
+  // TRATAMENTO EXCLUSIVO DO GOLEIRO (DEFESAS, PÊNALTIS, SAÍDAS E GOLS SOFRIDOS)
+  // ----------------------------------------------------
+  const isGkDefensiveStat = ['reflexes', 'oneOnOne', 'handling', 'aerialReach', 'positioning', 'anticipation', 'agility', 'bravery', 'concentration'].includes(
+    option.primaryStat || ''
+  );
+  const isGkDefensivePlay =
+    player.position === 'GOL' &&
+    (isGkDefensiveStat || (moment?.possession === 'away' && option.actionType !== 'passe' && option.actionType !== 'retencao'));
+
+  if (isGkDefensivePlay) {
+    const isPenaltyMoment = /p[eê]nalti|marca da cal/i.test(`${moment?.contextTitle || ''} ${moment?.situationText || ''}`);
+    if (isSuccess) {
+      return {
+        success: true,
+        impact: 'great_play',
+        title: isPenaltyMoment ? '[MILAGRE!] PÊNALTI DEFENDIDO!' : '[DEFESAÇA!] MILAGRE DEBAIXO DAS TRAVES!',
+        text:
+          option.successNarrative ||
+          (isPenaltyMoment
+            ? `MILAGRE HISTÓRICO! Você acertou o canto da cobrança e segurou o pênalti pelo ${player.currentClub}!`
+            : `DEFESA MONUMENTAL! Com ${statText} (${evaluation.effectiveStat}), você evitou o gol certo do ${oppName}!`),
+        cardType: 'none',
+        fansBonus: isPenaltyMoment ? 16 : 8,
+        coachBonus: isPenaltyMoment ? 10 : 6,
+        lockerRoomBonus: isPenaltyMoment ? 8 : 3,
+        ratingDelta: isPenaltyMoment ? 1.0 : 0.55,
+        evaluation
+      };
+    }
+
+    const gkMissMargin = roll - evaluation.totalChance;
+    if (gkMissMargin < 12) {
+      return {
+        success: false,
+        impact: 'neutral',
+        title: '[NA TRAVE!] SALVO PELO TRAVESSÃO!',
+        text: `Por centímetros! Você fechou o ângulo do ataque do ${oppName} e a finalização explodiu no travessão saindo pela linha de fundo!`,
+        cardType: 'none',
+        fansBonus: 1,
+        coachBonus: 0,
+        lockerRoomBonus: 0,
+        ratingDelta: 0.0,
+        evaluation
+      };
+    }
+
+    return {
+      success: false,
+      impact: 'turnover',
+      title: '[GOL SOFRIDO] BOLA NO FUNDO DA REDE!',
+      text:
+        option.failureNarrative ||
+        `Apesar da tentativa de defesa, o ataque do ${oppName} finalizou no canto sem alcance e ampliou no placar.`,
+      cardType: 'none',
+      fansBonus: -2,
+      coachBonus: -2,
+      lockerRoomBonus: 0,
+      ratingDelta: -0.4,
       evaluation
     };
   }

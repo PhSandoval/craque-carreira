@@ -42,6 +42,89 @@ export interface TrainingFocusOption {
  * Retorna os 6 grandes focos de treinamento tático disponíveis para o jogador
  */
 export function getTrainingFocusOptions(player: PlayerProfile): TrainingFocusOption[] {
+  if (player.position === 'GOL') {
+    return [
+      {
+        id: 'focus_gk_reflexes',
+        title: 'Reflexos à Queima-Roupa & Quedas Laterais',
+        subtitle: 'Tempo de reação instantâneo e explosão sob a trave',
+        iconType: 'zap',
+        description: 'Baterias curtas com máquina de chutes e desvios à queima-roupa para afiar o reflexo e a queda no canto.',
+        primaryStat: 'reflexes',
+        primaryStatLabel: 'Reflexos',
+        secondaryStat: 'agility',
+        secondaryStatLabel: 'Agilidade',
+        energyCost: 9,
+        riskNote: 'Exige agilidade lateral e recuperação muscular entre séries'
+      },
+      {
+        id: 'focus_gk_one_on_one',
+        title: 'Saída nos Pés, 1x1 & Fechamento de Ângulo',
+        subtitle: 'Coragem no mano a mano e leitura de infiltração adversária',
+        iconType: 'shield',
+        description: 'Simulações reais contra atacantes em velocidade para fechar o ângulo sem cometer pênalti.',
+        primaryStat: 'oneOnOne',
+        primaryStatLabel: 'Um Contra Um',
+        secondaryStat: 'bravery',
+        secondaryStatLabel: 'Bravura / Divididas',
+        energyCost: 9,
+        riskNote: 'Risco moderado de choque físico se estiver desgastado'
+      },
+      {
+        id: 'focus_gk_handling',
+        title: 'Segurança de Mãos, Encaixe & Defesa de Pênaltis',
+        subtitle: 'Firmeza na pegada sem dar rebotes na pequena área',
+        iconType: 'award',
+        description: 'Repetição de chutes fortes com efeito, encaixes seguros e leitura de batedores na marca da cal.',
+        primaryStat: 'handling',
+        primaryStatLabel: 'Segurança / Jogo de Mãos',
+        secondaryStat: 'concentration',
+        secondaryStatLabel: 'Concentração',
+        energyCost: 7,
+        riskNote: 'Exige foco mental máximo durante os 90 minutos'
+      },
+      {
+        id: 'focus_gk_aerial',
+        title: 'Domínio da Área, Saídas pelo Alto & Impulsão',
+        subtitle: 'Soberania nos escanteios e bolas alçadas no segundo pau',
+        iconType: 'dumbbell',
+        description: 'Saídas de soco e encaixe no alto entre zagueiros e centroavantes na pequena área.',
+        primaryStat: 'aerialReach',
+        primaryStatLabel: 'Alcance Aéreo',
+        secondaryStat: 'jumping',
+        secondaryStatLabel: 'Impulsão Aérea',
+        energyCost: 8,
+        riskNote: 'Exige impulsão vertical limpa e proteção aérea'
+      },
+      {
+        id: 'focus_gk_distribution',
+        title: 'Jogo com os Pés, Saída sob Pressão & Reposição Longa',
+        subtitle: 'Construção moderna com a zaga e lançamentos para contra-ataque',
+        iconType: 'compass',
+        description: 'Passes curtos sob pressão alta do centroavante rival e reposições precisas para acelerar pelas pontas.',
+        primaryStat: 'passing',
+        primaryStatLabel: 'Reposição / Passe',
+        secondaryStat: 'vision',
+        secondaryStatLabel: 'Visão de Jogo',
+        energyCost: 7,
+        riskNote: 'Exige calma e precisão com os pés sob pressão'
+      },
+      {
+        id: 'focus_gk_positioning',
+        title: 'Posicionamento sob as Traves & Comando de Zaga',
+        subtitle: 'Ajuste de barreira, leitura de ângulos e liderança defensiva',
+        iconType: 'target',
+        description: 'Correção de passada lateral para cobrir o gol, ajuste de barreira em faltas frontais e comando da linha de zaga.',
+        primaryStat: 'positioning',
+        primaryStatLabel: 'Posicionamento Tático',
+        secondaryStat: 'composure',
+        secondaryStatLabel: 'Compostura / Frieza',
+        energyCost: 7,
+        riskNote: 'Disciplina posicional evita gols defensáveis de longa distância'
+      }
+    ];
+  }
+
   return [
     {
       id: 'focus_finishing',
@@ -223,39 +306,53 @@ export function executeWeeklyTrainingFocus(
   const gamesPlayed = player.careerTotals?.games || 0;
   const isPromotedToStarter = !isRookieInGiant || player.ovr >= 76 || (gamesPlayed >= 5 && player.relationships.coach >= 80);
 
+  const isGK = player.position === 'GOL';
+
   if (outcomeType === 'crit_success') {
     primaryDelta = player.age <= 18 && primaryVal < 75 ? 2 : 1;
     secondaryDelta = 1;
     ovrDelta = 0.4;
     coachTrustDelta = +6;
-    earnedRole = isPromotedToStarter ? 'start' : 'sub_60';
-    earnedRoleLabel = isPromotedToStarter 
-      ? 'Titular Conquistado no Treino' 
+    earnedRole = isPromotedToStarter ? 'start' : isGK ? 'bench_unused' : 'sub_60';
+    earnedRoleLabel = isPromotedToStarter
+      ? isGK
+        ? 'Goleiro Titular Conquistado no Treino'
+        : 'Titular Conquistado no Treino'
+      : isGK
+      ? 'Goleiro Reserva (Banco)'
       : '12º Jogador de Impacto (Entrará aos 60\')';
     outcomeTitle = 'Sessão de Destaque Absoluto (+)';
     outcomeDescription = `Atuação primorosa no CT do ${player.currentClub}. O atleta dominou os fundamentos de ${focus.primaryStatLabel.toLowerCase()}, mostrando maturidade, técnica refinada e intensidade de alto nível.`;
     coachFeedback = isPromotedToStarter
       ? `"${coachName}: 'Treino brilhante essa semana! Você mostrou uma precisão impressionante em ${focus.primaryStatLabel.toLowerCase()} e entendeu exatamente o que a equipe precisa. Vai para o jogo como peça titular!' "`
+      : isGK
+      ? `"${coachName}: 'Treino de altíssimo nível embaixo das traves! A disputa pela camisa 1 segue aberta, mantenha esse ritmo no CT que a sua chance como titular vai chegar.' "`
       : `"${coachName}: 'Treino de gala, garoto! Sua precisão em ${focus.primaryStatLabel.toLowerCase()} foi espetacular. Mas aqui no ${player.currentClub} temos hierarquia de vestiário. Você é meu 12º jogador e entra aos 60 minutos para botar fogo na partida!' "`;
   } else if (outcomeType === 'success') {
     primaryDelta = 1;
     secondaryDelta = 0;
     ovrDelta = 0.2;
     coachTrustDelta = +3;
-    earnedRole = (isPromotedToStarter && player.relationships.coach >= 65) ? 'start' : 'sub_60';
-    earnedRoleLabel = earnedRole === 'start' ? 'Titular Confirmado' : 'Opção Imediata no Banco (Entra aos 60\')';
+    earnedRole = (isPromotedToStarter && player.relationships.coach >= 65) ? 'start' : isGK ? 'bench_unused' : 'sub_60';
+    earnedRoleLabel = earnedRole === 'start'
+      ? 'Titular Confirmado'
+      : isGK
+      ? 'Goleiro Reserva (Banco)'
+      : 'Opção Imediata no Banco (Entra aos 60\')';
     outcomeTitle = 'Evolução Sólida Aprovada (+)';
     outcomeDescription = `Treino consistente e produtivo. A comissão técnica aprovou sua dedicação em ${focus.primaryStatLabel.toLowerCase()}, gerando aprimoramento técnico perceptível.`;
     coachFeedback = earnedRole === 'start'
       ? `"${coachName}: 'Boa sessão de treinamento. Você cumpriu a rotina com disciplina e a evolução em ${focus.primaryStatLabel.toLowerCase()} é nítida. Vai para o 11 inicial!' "`
+      : isGK
+      ? `"${coachName}: 'Boa semana de treinos no gol! Você segue evoluindo em ${focus.primaryStatLabel.toLowerCase()} e fica como opção imediata no banco para a posição.' "`
       : `"${coachName}: 'Boa sessão de treinamento. A evolução em ${focus.primaryStatLabel.toLowerCase()} é nítida. Siga concentrado no banco que aos 60 minutos você entra para decidir.' "`;
   } else if (outcomeType === 'neutral') {
     primaryDelta = 0;
     secondaryDelta = 0;
     ovrDelta = 0;
     coachTrustDelta = +1;
-    earnedRole = 'sub_60';
-    earnedRoleLabel = 'Banco de Reservas';
+    earnedRole = isGK ? 'bench_unused' : 'sub_60';
+    earnedRoleLabel = isGK ? 'Goleiro Reserva (Banco)' : 'Banco de Reservas';
     outcomeTitle = 'Sessão Estável de Manutenção (=)';
     outcomeDescription = `O atleta cumpriu a carga física e tática estabelecida, mas sem saltos qualitativos imediatos. No futebol profissional, a evolução de fundamentos consolidados exige semanas contínuas de repetição.`;
     coachFeedback = `"${coachName}: 'Treino regular. Cumpriu o cronograma da semana, mas na próxima rodada quero ver mais sangue nos olhos e intensidade máxima.' "`;
@@ -288,6 +385,16 @@ export function executeWeeklyTrainingFocus(
   if (focus.primaryStat === 'dribbling') newAttributes.dribbling = newAttributes.dribbling;
   if (focus.primaryStat === 'physical') newAttributes.physical = newAttributes.physical;
   if (focus.primaryStat === 'tackling') newAttributes.defense = newAttributes.tackling;
+  if (player.position === 'GOL' && ['reflexes', 'oneOnOne', 'handling', 'aerialReach'].includes(focus.primaryStat)) {
+    const gkAvg = Math.round(
+      ((newAttributes.reflexes ?? 65) +
+        (newAttributes.oneOnOne ?? 64) +
+        (newAttributes.handling ?? 65) +
+        (newAttributes.aerialReach ?? 64)) /
+        4
+    );
+    newAttributes.defense = Math.min(99, Math.max(newAttributes.defense, gkAvg));
+  }
 
   const statChanges: TrainingStatChange[] = [
     {

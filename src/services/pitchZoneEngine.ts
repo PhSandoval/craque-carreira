@@ -293,6 +293,7 @@ interface ZoneScenarioBlueprint {
   possessions: ('home' | 'away')[];
   preferredPositions?: Position[];
   excludePositions?: Position[];
+  onlyPositions?: Position[];
   canTrigger?: (ctx: { minute: number; player: PlayerProfile; scoreBefore: { home: number; away: number } }) => boolean;
   build: (ctx: {
     player: PlayerProfile;
@@ -1844,6 +1845,432 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
         }
       ]
     })
+  },
+
+  // ======================== 11. CENÁRIOS EXCLUSIVOS DE GOLEIRO (GOL) ========================
+  {
+    key: 'gk_penalty_kick_duel',
+    zones: ['defensive_box'],
+    possessions: ['away'],
+    onlyPositions: ['GOL'],
+    canTrigger: () => Math.random() < 0.28,
+    build: ({ opponent, keyOppName }) => ({
+      contextTitle: `Pênalti Contra o ${opponent.shortName} · Marca da Cal!`,
+      situationText: `O árbitro aponta a marca da cal para o ${opponent.shortName}! ${keyOppName} ajeita a bola sob pressão ensurdecedora no estádio. Todo o jogo passa pelas suas luvas agora!`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Ler a passada do batedor e saltar explosivo no canto direito!',
+          description: 'Esperar a definição do pé de apoio e reagir no reflexo puro.',
+          actionType: 'posicionamento',
+          primaryStat: 'reflexes',
+          secondaryStat: 'composure',
+          risk: 'alto',
+          contextFit: 'ideal',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Leitura do pé de apoio somada ao reflexo decide defesas de pênalti.',
+          successImpact: 'great_play',
+          successNarrative: `MILAGRE NA MARCA DA CAL! Você adivinhou o canto de ${keyOppName} e espalmou a cobrança de pênalti!`,
+          failureNarrative: `${keyOppName} deslocou você com frieza na cobrança e balançou a rede!`
+        },
+        {
+          id: 'opt2',
+          label: 'Ficar firme até o último segundo e reagir no meio/canto esquerdo',
+          description: 'Segurar o centro de gravidade para não cair antes da hora.',
+          actionType: 'posicionamento',
+          primaryStat: 'composure',
+          secondaryStat: 'reflexes',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Compostura evita ser enganado por paradinhas ou batidas no meio.',
+          successImpact: 'great_play',
+          successNarrative: `FRIEZA ABSURDA! Você não caiu antes da batida e segurou o pênalti de ${keyOppName}!`,
+          failureNarrative: `A batida forte de ${keyOppName} entrou colada na trave sem chance de alcance!`
+        },
+        {
+          id: 'opt3',
+          label: 'Fazer jogo psicológico, apontar o canto e crescer debaixo da trave!',
+          description: 'Desestabilizar emocionalmente o cobrador rival antes do apito.',
+          actionType: 'posicionamento',
+          primaryStat: 'oneOnOne',
+          secondaryStat: 'composure',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Pressão mental pode forçar o erro ou entrega do cobrador.',
+          successImpact: 'great_play',
+          successNarrative: `DEIXOU O BATEDOR NERVOSO! ${keyOppName} telegrafou o canto e você salvou o pênalti!`,
+          failureNarrative: `${keyOppName} ignorou a provocação e bateu firme no ângulo superior!`
+        },
+        {
+          id: 'opt4',
+          label: 'Saltar rasante bem esticado no pé da trave para fechar o chute rasteiro',
+          description: 'Explosão lateral rente à grama buscando o canto baixo.',
+          actionType: 'posicionamento',
+          primaryStat: 'agility',
+          secondaryStat: 'reflexes',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Agilidade na queda baixa chega nas bolas mais difíceis junto à trave.',
+          successImpact: 'great_play',
+          successNarrative: `ELÁSTICO NO CANTINHO! Ponta dos dedos para tirar o pênalti de ${keyOppName} da rede!`,
+          failureNarrative: 'A cobrança foi alta no ângulo, fora do alcance da queda baixa!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'gk_1v1_breakaway',
+    zones: ['defensive_box'],
+    possessions: ['away'],
+    onlyPositions: ['GOL'],
+    build: ({ opponent, keyOppName }) => ({
+      contextTitle: 'Mano a Mano Mortal · Atacante Cara a Cara!',
+      situationText: `A linha de zaga furou! ${keyOppName}, do ${opponent.shortName}, invade a sua grande área completamente livre e acelera cara a cara com você! Decisão de milésimos de segundo!`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Sair abafando rápido em X nos pés de ${keyOppName}!`,
+          description: 'Encolher o ângulo de finalização atacando a bola no mano a mano.',
+          actionType: 'posicionamento',
+          primaryStat: 'oneOnOne',
+          secondaryStat: 'bravery',
+          risk: 'alto',
+          contextFit: 'ideal',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Sair no timing exato fecha 80% do gol no mano a mano.',
+          successImpact: 'great_play',
+          successNarrative: `PAREDÃO NO MANO A MANO! Você saiu gigante em X nos pés de ${keyOppName} e abafou o gol feito!`,
+          failureNarrative: `${keyOppName} deu um toque sutil na saída e tirou da sua luva para marcar!`
+        },
+        {
+          id: 'opt2',
+          label: 'Aguardar no risco da pequena área e reagir na batida à queima-roupa',
+          description: 'Não dar o bote antes da hora e confiar no reflexo puro.',
+          actionType: 'posicionamento',
+          primaryStat: 'reflexes',
+          secondaryStat: 'positioning',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Manter a base equilibrada evita tomar cobertura.',
+          successImpact: 'great_play',
+          successNarrative: `REFLEXO DE GATO! À queima-roupa, você espalmou a bomba de ${keyOppName} para escanteio!`,
+          failureNarrative: `${keyOppName} soltou uma bomba seca no canto sem chance de defesa!`
+        },
+        {
+          id: 'opt3',
+          label: 'Dar dois passos à frente fintando o mergulho para forçar erro no ângulo',
+          description: 'Induzir o atacante a chutar para o lado já coberto pelo seu corpo.',
+          actionType: 'posicionamento',
+          primaryStat: 'positioning',
+          secondaryStat: 'oneOnOne',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Posicionamento fechado obriga o atacante a arriscar o ângulo mínimo.',
+          successImpact: 'great_play',
+          successNarrative: `LEITURA DE GIGANTE! ${keyOppName} perdeu o ângulo e parou em você na pequena área!`,
+          failureNarrative: `${keyOppName} encontrou uma brecha mínima no canto oposto e converteu!`
+        },
+        {
+          id: 'opt4',
+          label: 'Atirar o corpo de cabeça na trava da bola dividida!',
+          description: 'Bravura máxima para abafar antes que o pé arme o chute.',
+          actionType: 'posicionamento',
+          primaryStat: 'bravery',
+          secondaryStat: 'oneOnOne',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Sacrifício corajoso desarma atacantes que adiantam demais a passada.',
+          successImpact: 'great_play',
+          successNarrative: `CORAGEM ABSURDA! Você mergulhou nos pés de ${keyOppName} e travou a bola com segurança!`,
+          failureNarrative: `${keyOppName} antecipou a cavadinha por cima do seu mergulho e marcou!`
+        }
+      ]
+    })
+  },
+  {
+    key: 'gk_long_range_top_corner',
+    zones: ['defensive_box'],
+    possessions: ['away'],
+    onlyPositions: ['GOL'],
+    build: ({ opponent, keyOppName }) => ({
+      contextTitle: 'Bomba de Fora da Área · Chute Venenoso no Ângulo',
+      situationText: `${keyOppName} limpa o volante na intermediária e solta um foguete de rara felicidade buscando o seu ângulo superior! A bola faz curva fechada em alta velocidade!`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Saltar de mão trocada buscando a bola exatamente na forquilha!',
+          description: 'Voo plástico e alcance máximo no canto alto do gol.',
+          actionType: 'posicionamento',
+          primaryStat: 'reflexes',
+          secondaryStat: 'aerialReach',
+          risk: 'alto',
+          contextFit: 'ideal',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Mão trocada amplia o alcance nos chutes colocados no ângulo.',
+          successImpact: 'great_play',
+          successNarrative: `DEFESA DE PLACA NO ÂNGULO! Mão trocada cirúrgica para tirar o golaço de ${keyOppName}!`,
+          failureNarrative: `A bola foi exatamente na gaveta de ${opponent.shortName}, impossível de alcançar!`
+        },
+        {
+          id: 'opt2',
+          label: 'Ajustar a passada lateral rápida e encaixar firme no peito!',
+          description: 'Privilegiar o encaixe seguro para não dar rebote dentro da área.',
+          actionType: 'posicionamento',
+          primaryStat: 'handling',
+          secondaryStat: 'positioning',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Encaixe limpo mata o ataque e impede segundo chute no rebote.',
+          successImpact: 'great_play',
+          successNarrative: `SEGURANÇA DE MONSTRO! Você acompanhou a curva e encaixou o foguete de ${keyOppName} sem dar rebote!`,
+          failureNarrative: 'A bola desviou no último segundo na grama e morreu no fundo da rede!'
+        },
+        {
+          id: 'opt3',
+          label: 'Espalmar forte para a linha lateral longe da zona do centroavante',
+          description: 'Desviar lateralmente com precisão em bola que quica na frente.',
+          actionType: 'posicionamento',
+          primaryStat: 'agility',
+          secondaryStat: 'handling',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Espalmar para o lado evita rebotes mortais na boca da pequena área.',
+          successImpact: 'great_play',
+          successNarrative: `ESCOLA DE GOLEIROS! Salto ágil e tapa firme jogando o perigo bem longe da pequena área!`,
+          failureNarrative: 'O chute entrou rápido rente à trave antes que você completasse o salto!'
+        },
+        {
+          id: 'opt4',
+          label: 'Antecipar o ângulo fechado e cobrir o canto curto do goleiro',
+          description: 'Leitura tática da perna dominante para não tomar gol defensável.',
+          actionType: 'posicionamento',
+          primaryStat: 'positioning',
+          secondaryStat: 'reflexes',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Posicionamento corrige a necessidade de milagres em bolas defensáveis.',
+          successImpact: 'great_play',
+          successNarrative: `FECHOU O GOL! Já estava posicionado no canto exato e segurou firme a batida de ${keyOppName}!`,
+          failureNarrative: `${keyOppName} acertou o canto oposto com efeito impossível!`
+        }
+      ]
+    })
+  },
+  {
+    key: 'gk_corner_aerial_command',
+    zones: ['defensive_box'],
+    possessions: ['away'],
+    onlyPositions: ['GOL'],
+    build: ({ opponent, keyOppName }) => ({
+      contextTitle: 'Blitz Aérea na Pequena Área · Escanteio Fechado',
+      situationText: `Escanteio venenoso cobrado fechado no coração da sua pequena área pelo ${opponent.shortName}! Três zagueiros rivais e ${keyOppName} sobem no bolo buscando o desvio mortal!`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Sair dominante no ponto mais alto e encaixar a bola no ar!',
+          description: 'Cortar o cruzamento no tempo exato gritando "Minha!" para a zaga.',
+          actionType: 'posicionamento',
+          primaryStat: 'aerialReach',
+          secondaryStat: 'handling',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Goleiro que domina a pequena área desarma metade das bolas paradas rivais.',
+          successImpact: 'great_play',
+          successNarrative: `SOBERANO PELO ALTO! Você subiu acima de todo mundo e encaixou a bola com autoridade de xerife!`,
+          failureNarrative: `O cruzamento passou pela ponta dos seus dedos e ${keyOppName} testou para o gol!`
+        },
+        {
+          id: 'opt2',
+          label: 'Sair de soco firme afastando o perigo da pequena área!',
+          description: 'Decisão segura no meio do bolo congestionado com chuva/contato.',
+          actionType: 'posicionamento',
+          primaryStat: 'aerialReach',
+          secondaryStat: 'bravery',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'No tráfego pesado da pequena área, o soco firme evita soltar a bola.',
+          successImpact: 'great_play',
+          successNarrative: `SOCO DE AÇO! Você cortou a pequena área e tirou a bola da zona mortal sob aplausos!`,
+          failureNarrative: `${keyOppName} ganhou a disputa na frente do bolo e desviou para a rede!`
+        },
+        {
+          id: 'opt3',
+          label: 'Ficar sob a trave esperando a cabeçada à queima-roupa para espalmar',
+          description: 'Se não dá para sair no bolo, proteger a linha do gol no reflexo puro.',
+          actionType: 'posicionamento',
+          primaryStat: 'reflexes',
+          secondaryStat: 'positioning',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Permanecer na linha permite reagir às cabeçadas desviadas no primeiro pau.',
+          successImpact: 'great_play',
+          successNarrative: `QUE DEFESA À QUEIMA-ROUPA! ${keyOppName} testou forte no canto e você tirou em cima da linha!`,
+          failureNarrative: 'A cabeçada picada no chão morreu no cantinho sem tempo de recuperação!'
+        },
+        {
+          id: 'opt4',
+          label: `Organizar os encaixes da marcação e cobrir a segunda trave`,
+          description: 'Ajustar os zagueiros pelo grito para matar o lance antes do chute.',
+          actionType: 'posicionamento',
+          primaryStat: 'positioning',
+          secondaryStat: 'concentration',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Comando vocal organiza as coberturas da bola parada defensiva.',
+          successImpact: 'great_play',
+          successNarrative: `COMANDO DE ÁREA! Seu grito ajustou a marcação no primeiro pau e o perigo foi neutralizado!`,
+          failureNarrative: 'A zaga vacilou na cobertura da segunda trave e o lance acabou em gol rival!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'gk_free_kick_wall_save',
+    zones: ['defensive_box'],
+    possessions: ['away'],
+    onlyPositions: ['GOL'],
+    build: ({ opponent, keyOppName }) => ({
+      contextTitle: 'Falta Perigosa Contra · Barreira Montada na Meia-Lua',
+      situationText: `Falta perigosíssima na meia-lua para o ${opponent.shortName}! ${keyOppName} respira fundo com a bola a poucos passos da área. Você alinha a barreira e se prepara para o veneno!`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Deixar a barreira cobrindo o canto curto e voar no canto do goleiro!',
+          description: 'Leitura posicional exata para não tomar gol no seu próprio canto.',
+          actionType: 'posicionamento',
+          primaryStat: 'positioning',
+          secondaryStat: 'reflexes',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Acertar a barreira evita dar passo falso e permite chegar nos chutes por cima.',
+          successImpact: 'great_play',
+          successNarrative: `VOO ESPETACULAR! ${keyOppName} bateu com veneno por cima da barreira e você buscou no ângulo!`,
+          failureNarrative: `${keyOppName} acertou curva cirúrgica na gaveta sem chance de defesa!`
+        },
+        {
+          id: 'opt2',
+          label: 'Ler a batida colocada e buscar na extensão máxima no ângulo oposto!',
+          description: 'Impulso explosivo e alcance aéreo sobre a barreira.',
+          actionType: 'posicionamento',
+          primaryStat: 'aerialReach',
+          secondaryStat: 'reflexes',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Alcance aéreo é decisivo nas cobranças com curva sobre a barreira.',
+          successImpact: 'great_play',
+          successNarrative: `PONTA DOS DEDOS MILAGROSA! Você voou inteiro para tirar a cobrança do ângulo!`,
+          failureNarrative: 'A bola tocou na rede exatamente onde a coruja dorme!'
+        },
+        {
+          id: 'opt3',
+          label: 'Ficar alerta para chute forte rasteiro se a barreira abrir!',
+          description: 'Reflexo baixo e concentração contra desvios no meio da barreira.',
+          actionType: 'posicionamento',
+          primaryStat: 'anticipation',
+          secondaryStat: 'reflexes',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Antecipação evita ser surpreendido por cobrança rasteira sob o salto.',
+          successImpact: 'great_play',
+          successNarrative: `OLHO DE ÁGUIA! Você leu o chute rasteiro por baixo da barreira e encaixou no chão!`,
+          failureNarrative: 'O desvio no meio da barreira matou sua passada e a bola entrou no cantinho!'
+        },
+        {
+          id: 'opt4',
+          label: 'Cobrar firme mais um homem na barreira antes do apito!',
+          description: 'Comandar o posicionamento defensivo para fechar completamente o ângulo.',
+          actionType: 'lideranca',
+          primaryStat: 'concentration',
+          secondaryStat: 'positioning',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Barreira bem montada reduz drasticamente o alvo do cobrador.',
+          successImpact: 'great_play',
+          successNarrative: `MURALHA MONTADA! A falta explodiu direto na barreira que você posicionou!`,
+          failureNarrative: `${keyOppName} achou brecha mínima entre os ombros da barreira e converteu!`
+        }
+      ]
+    })
+  },
+  {
+    key: 'gk_buildup_counter_launch',
+    zones: ['defensive_box'],
+    possessions: ['home'],
+    onlyPositions: ['GOL'],
+    build: ({ opponent, keyOppName, strikerName, keyMateName }) => ({
+      contextTitle: 'Saída de Gol & Reposição Rápida · Pressão Rival',
+      situationText: `Você acabou de encaixar a bola na sua área com o ${opponent.shortName} todo adiantado! ${strikerName} dispara livre no meio-campo pedindo o lançamento longo enquanto ${keyOppName} aperta sua saída.`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Lançamento longo cirúrgico em profundidade para ${strikerName}!`,
+          description: 'Reposição de primeira de goleiro-líbero puxando o contra-ataque mortal!',
+          actionType: 'passe',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'alto',
+          contextFit: 'ideal',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Reposição rápida pega toda a linha defensiva adversária fora do lugar.',
+          successImpact: 'assist',
+          successNarrative: `ASSISTÊNCIA DE GOLEIRO-LÍBERO! Lançamento milimétrico nas costas da zaga deixando ${strikerName} na cara do gol!`,
+          failureNarrative: 'O lançamento saiu um pouco comprido e o goleiro rival chegou antes para cortar!'
+        },
+        {
+          id: 'opt2',
+          label: `Passe curto frio com os pés para ${keyMateName} quebrar a pressão`,
+          description: 'Qualidade na saída de bola sob marcação alta do centroavante.',
+          actionType: 'passe',
+          primaryStat: 'firstTouch',
+          secondaryStat: 'passing',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Atrair o atacante antes do passe curto libera todo o corredor do meio.',
+          successImpact: 'great_play',
+          successNarrative: `CLASSE DE GOLEIRO MODERNO! Você limpou a pressão de ${keyOppName} e ligou ${keyMateName} limpo!`,
+          failureNarrative: `${keyOppName} fechou o ângulo do passe curto e forçou o chutão para a lateral!`
+        },
+        {
+          id: 'opt3',
+          label: 'Segurar a bola nos braços, acalmar o time e organizar a respiração',
+          description: 'Esfriar a pressão adversária quando o time precisa de fôlego.',
+          actionType: 'retencao',
+          primaryStat: 'composure',
+          secondaryStat: 'concentration',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          synergyArchetypes: ['all'],
+          tacticalInsight: 'Controle emocional do goleiro dita o ritmo da equipe nos momentos quentes.',
+          successImpact: 'great_play',
+          successNarrative: 'Cabeça fria de camisa 1! Você esfriou a blitz rival e devolveu calma à defesa!',
+          failureNarrative: 'O árbitro cobrou pressa na reposição e o time saiu um pouco travado!'
+        },
+        {
+          id: 'opt4',
+          label: 'Fazer cera inteligente protegendo a área após queda segura',
+          description: 'Ganhar segundos preciosos e quebrar o embalo ofensivo do rival.',
+          actionType: 'catimba',
+          primaryStat: 'composure',
+          secondaryStat: 'physical',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Gerir o relógio debaixo das traves desarma a pressão psicológica rival.',
+          successImpact: 'great_play',
+          successNarrative: 'Malandragem pura na meta! Você esfriou o jogo e tirou o ímpeto do adversário!',
+          failureNarrative: 'O árbitro deu advertência verbal exigindo reposição imediata!'
+        }
+      ]
+    })
   }
 ];
 
@@ -1857,7 +2284,9 @@ function selectScenario(
 ): ZoneScenarioBlueprint {
   const passesTrigger = (s: ZoneScenarioBlueprint) =>
     (!s.canTrigger || s.canTrigger(triggerCtx)) &&
-    !s.excludePositions?.includes(playerPos);
+    !s.excludePositions?.includes(playerPos) &&
+    (!s.onlyPositions || s.onlyPositions.includes(playerPos)) &&
+    (playerPos !== 'GOL' || Boolean(s.onlyPositions?.includes('GOL')));
 
   const exactZonePoss = ZONE_SCENARIOS.filter(
     s => s.zones.includes(zoneId) && s.possessions.includes(possession) && passesTrigger(s)

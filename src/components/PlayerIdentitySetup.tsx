@@ -131,6 +131,11 @@ export const PlayerIdentitySetup: React.FC<PlayerIdentitySetupProps> = ({
   const handlePositionChange = (pos: Position) => {
     triggerHaptic('tap');
     setSelectedPosition(pos);
+    if (pos === 'GOL' && number === 10) {
+      setNumber(1);
+    } else if (pos !== 'GOL' && number === 1) {
+      setNumber(10);
+    }
     const archs = getArchetypesForPosition(pos);
     setAllocatedPoints(getSuggestedPointsForArchetype(pos, archs[0], CREATION_POINTS_TOTAL));
   };

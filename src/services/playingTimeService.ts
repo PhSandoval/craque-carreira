@@ -259,7 +259,27 @@ export function calculateDynamicPlayingTime(params: {
 
   const oppName = opponent?.shortName || 'o adversário';
 
-  if (finalScore >= 66 && energy >= 62) {
+  if (player.position === 'GOL') {
+    const isCupOrRotation =
+      isEasyRotation ||
+      fixture?.competitionType === 'national_cup' ||
+      fixture?.competitionType === 'state_cup';
+    const startThreshold = isCupOrRotation ? 52 : 64;
+
+    if (finalScore >= startThreshold && energy >= 60) {
+      role = 'start';
+      entryMinute = 0;
+      roleLabel = 'Goleiro Titular (90 min)';
+      coachQuote = isCupOrRotation
+        ? `"${coachName}: 'Vou rodar a meta contra o ${oppName} e a camisa 1 é sua hoje! Segurança absoluta debaixo das traves desde o início.'"`
+        : `"${coachName}: 'Você assumiu a titularidade no gol contra o ${oppName}. Comande a defesa pelos 90 minutos!'"`;
+    } else {
+      role = 'bench_unused';
+      entryMinute = 90;
+      roleLabel = 'Goleiro Reserva · Banco (0 min)';
+      coachQuote = `"${coachName}: '${topCompetitor.name} (${topCompetitor.ovr} OVR) começa com a camisa 1 contra o ${oppName}. Goleiro só entra no meio do jogo em caso de emergência, então mantenha o foco no CT para ganhar a titularidade nas copas e jogos seguintes.'"`;
+    }
+  } else if (finalScore >= 66 && energy >= 62) {
     role = 'start';
     entryMinute = 0;
     roleLabel = 'Titular no 11 Inicial';

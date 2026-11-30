@@ -31,6 +31,16 @@ export const FM_TECHNICAL_ATTRIBUTES: FMAttributeMeta[] = [
   { key: 'penalties', label: 'Pênaltis', shortLabel: 'Pên', category: 'technical', description: 'Frieza e categoria na marca da cal.' }
 ];
 
+export const FM_GOALKEEPER_ATTRIBUTES: FMAttributeMeta[] = [
+  { key: 'reflexes', label: 'Reflexos', shortLabel: 'Ref', category: 'technical', description: 'Tempo de reação instantâneo em chutes à queima-roupa e desvios.' },
+  { key: 'oneOnOne', label: 'Um Contra Um', shortLabel: '1x1', category: 'technical', description: 'Coragem e leitura ao sair nos pés do atacante no mano a mano.' },
+  { key: 'handling', label: 'Segurança / Jogo de Mãos', shortLabel: 'Mão', category: 'technical', description: 'Firmeza para encaixar a bola sem soltar rebotes perigosos.' },
+  { key: 'aerialReach', label: 'Alcance Aéreo', shortLabel: 'Aér', category: 'technical', description: 'Envergadura e domínio em cruzamentos, escanteios e bolas no ângulo.' },
+  { key: 'passing', label: 'Reposição / Jogo com os Pés', shortLabel: 'Rep', category: 'technical', description: 'Precisão em passes sob pressão e ligações diretas para contra-ataque.' },
+  { key: 'firstTouch', label: 'Domínio sob Pressão', shortLabel: 'Dom', category: 'technical', description: 'Controle limpo de recuos da defesa sob marcação alta.' },
+  { key: 'freeKicks', label: 'Tiro de Meta / Lançamento', shortLabel: 'Lan', category: 'technical', description: 'Força e direção para encontrar pontas e atacantes em profundidade.' }
+];
+
 export const FM_MENTAL_ATTRIBUTES: FMAttributeMeta[] = [
   { key: 'vision', label: 'Visão de Jogo', shortLabel: 'Vis', category: 'mental', description: 'Capacidade de enxergar linhas de passe e opções que outros não veem.' },
   { key: 'composure', label: 'Compostura / Frieza', shortLabel: 'Fri', category: 'mental', description: 'Serenidade mental sob marcação pesada e em momentos decisivos.' },
@@ -71,6 +81,7 @@ export function hydrateFMAttributes(
   const baseVision = rawAttrs.vision ?? 66;
 
   // Ajustes de posição
+  const isGK = position === 'GOL';
   const isDefender = ['ZAG', 'LE', 'LD'].includes(position);
   const isMidfielder = ['VOL', 'MC', 'MEI', 'ME', 'MD'].includes(position);
   const isAttacker = ['CA', 'PE', 'PD'].includes(position);
@@ -85,6 +96,12 @@ export function hydrateFMAttributes(
     defense: baseDefense,
     physical: basePhysical,
     vision: baseVision,
+
+    // Goleiros (específicos)
+    reflexes: rawAttrs.reflexes ?? (isGK ? Math.min(99, Math.max(58, Math.round((baseDefense + basePace) / 2) + 8)) : 30),
+    oneOnOne: rawAttrs.oneOnOne ?? (isGK ? Math.min(99, Math.max(56, Math.round((baseDefense + basePhysical) / 2) + 6)) : 30),
+    handling: rawAttrs.handling ?? (isGK ? Math.min(99, Math.max(58, Math.round((baseDefense + baseVision) / 2) + 7)) : 30),
+    aerialReach: rawAttrs.aerialReach ?? (isGK ? Math.min(99, Math.max(56, Math.round((basePhysical + baseDefense) / 2) + 6)) : 30),
 
     // Técnicos
     finishing: rawAttrs.finishing ?? (isAttacker ? baseFinalization : Math.max(45, baseFinalization - 4)),
@@ -101,20 +118,20 @@ export function hydrateFMAttributes(
     composure: rawAttrs.composure ?? baseVision,
     decisions: rawAttrs.decisions ?? baseVision,
     offTheBall: rawAttrs.offTheBall ?? (isAttacker ? Math.min(99, baseDribbling + 5) : baseVision),
-    positioning: rawAttrs.positioning ?? (isDefender ? Math.min(99, baseDefense + 6) : baseVision),
+    positioning: rawAttrs.positioning ?? (isGK ? Math.min(99, Math.max(60, baseDefense + 8)) : isDefender ? Math.min(99, baseDefense + 6) : baseVision),
     determination: rawAttrs.determination ?? 76,
-    bravery: rawAttrs.bravery ?? basePhysical,
+    bravery: rawAttrs.bravery ?? (isGK ? Math.min(99, Math.max(58, basePhysical + 4)) : basePhysical),
     teamwork: rawAttrs.teamwork ?? basePassing,
     anticipation: rawAttrs.anticipation ?? baseVision,
-    concentration: rawAttrs.concentration ?? (isDefender ? 74 : 70),
+    concentration: rawAttrs.concentration ?? (isGK ? 76 : isDefender ? 74 : 70),
 
     // Físicos
     acceleration: rawAttrs.acceleration ?? (isFlank ? Math.min(99, basePace + 4) : basePace),
     stamina: rawAttrs.stamina ?? basePhysical,
     strength: rawAttrs.strength ?? (position === 'ZAG' || position === 'CA' ? Math.min(99, basePhysical + 6) : basePhysical),
-    agility: rawAttrs.agility ?? baseDribbling,
+    agility: rawAttrs.agility ?? (isGK ? Math.min(99, Math.max(58, Math.round((baseDribbling + basePace) / 2) + 6)) : baseDribbling),
     balance: rawAttrs.balance ?? Math.round((basePhysical + baseDribbling) / 2),
-    jumping: rawAttrs.jumping ?? (position === 'ZAG' || position === 'CA' ? Math.min(99, basePhysical + 5) : Math.max(45, basePhysical - 4))
+    jumping: rawAttrs.jumping ?? (isGK ? Math.min(99, Math.max(58, basePhysical + 6)) : position === 'ZAG' || position === 'CA' ? Math.min(99, basePhysical + 5) : Math.max(45, basePhysical - 4))
   };
 
   return hydrated;

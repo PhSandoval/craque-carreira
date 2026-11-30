@@ -531,9 +531,15 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
         // Substituições Táticas / Cansaço Automáticas + Minutagem Dinâmica
         const allowGarbageTimeEntry =
+          player.position !== 'GOL' &&
           userRestModeRef.current === 'bench_unused' &&
           nextMin === 80 &&
           playerScoreRef.current - opponentScoreRef.current >= 2;
+        const allowEmergencyGkEntry =
+          player.position === 'GOL' &&
+          userRestModeRef.current === 'bench_unused' &&
+          nextMin === 65 &&
+          Math.random() < 0.04;
 
         if ([56, 60, 65, 70, 74, 79, 80, 84, plannedEntryMinute].includes(nextMin)) {
           // Substituição Mandante
@@ -545,7 +551,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             true,
             userRestModeRef.current,
             plannedEntryMinute,
-            allowGarbageTimeEntry
+            allowGarbageTimeEntry || allowEmergencyGkEntry
           );
           if (hSub.subEvent) {
             homeLineupRef.current = hSub.updatedLineup;
@@ -561,9 +567,10 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               hasSubbedInRef.current = true;
               setActualEntryMinute(nextMin);
               actualEntryMinuteRef.current = nextMin;
-              if (allowGarbageTimeEntry && momentMinutesRef.current.length === 0) {
-                momentMinutesRef.current = [85];
-                setMomentMinutes([85]);
+              if ((allowGarbageTimeEntry || allowEmergencyGkEntry) && momentMinutesRef.current.length === 0) {
+                const extraMin = allowEmergencyGkEntry ? 78 : 85;
+                momentMinutesRef.current = [extraMin];
+                setMomentMinutes([extraMin]);
               }
               setIsPaused(true);
               setShowSuperSubModal(true);
@@ -573,8 +580,10 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               {
                 id: 'sub_h_' + nextMin,
                 minute: nextMin,
-                text: isUserIn 
-                  ? `O PROFESSOR CHAMA! ${player.surname} (#${player.number}) entra no jogo aos ${nextMin}' para mudar o rumo da partida!`
+                text: isUserIn
+                  ? allowEmergencyGkEntry
+                    ? `EMERGÊNCIA NO GOL (${nextMin}')! ${hSub.subEvent!.playerOut.name} sentiu lesão na queda — você entra debaixo das traves pelo ${playerClub.shortName}!`
+                    : `O PROFESSOR CHAMA! ${player.surname} (#${player.number}) entra no jogo aos ${nextMin}' para mudar o rumo da partida!`
                   : `NO ${playerClub.shortName} (${nextMin}'): Sai ${hSub.subEvent.playerOut.name} (${hSub.subEvent.playerOut.position}), entra ${hSub.subEvent.playerIn.name}. ${hSub.subEvent.reason === 'cansaco' ? 'Atleta exausto em campo.' : 'Ajuste tático.'}`,
                 type: isUserIn ? 'decision' : 'whistle'
               }
@@ -1318,6 +1327,31 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       awayLineupRef.current = updated.conceding;
       setHomeLineup(updated.scoring);
       setAwayLineup(updated.conceding);
+    } else if (player.position === 'GOL' && result.title.includes('GOL SOFRIDO')) {
+      opponentScoreRef.current += 1;
+      setOpponentScore(opponentScoreRef.current);
+
+      const outfieldAway = awayLineupRef.current.filter(p => !p.isSubstituted && p.position !== 'GOL');
+      const oppScorer = outfieldAway.find(p => ['CA', 'PE', 'PD', 'MEI'].includes(p.position)) || outfieldAway[0];
+      const oppScorerName = oppScorer?.name || fieldCtx.opponentCoords.name || opponent.shortName;
+
+      setMatchGoalEvents(prev => [
+        ...prev,
+        {
+          id: `goal_conceded_${activeMoment.minute}_${Date.now()}`,
+          minute: activeMoment.minute,
+          scorerName: oppScorerName,
+          team: 'away',
+          clubId: opponent.id,
+          clubName: opponent.shortName
+        }
+      ]);
+
+      const updated = updateRatingsOnGoal(awayLineupRef.current, homeLineupRef.current, oppScorerName);
+      awayLineupRef.current = updated.scoring;
+      homeLineupRef.current = updated.conceding;
+      setAwayLineup(updated.scoring);
+      setHomeLineup(updated.conceding);
     }
 
     const breakdown = buildImmersivePlayBreakdown({
@@ -2460,9 +2494,17 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 bg-white/[0.02] border border-white/[0.06] rounded-lg px-3 py-1.5">
                       <span>Zona: <strong className="text-white">{activeFieldContext.zoneLabel}</strong></span>
                       <span>·</span>
-                      <span>Marcador: <strong className="text-rose-300">{activeFieldContext.opponentCoords.name}</strong></span>
+                      <span>
+                        {player.position === 'GOL' ? 'Atacante Rival:' : 'Marcador:'}{' '}
+                        <strong className="text-rose-300">{activeFieldContext.opponentCoords.name}</strong>
+                      </span>
                       <span>·</span>
-                      <span>Goleiro: <strong className="text-slate-200">{activeFieldContext.gkName}</strong></span>
+                      <span>
+                        {player.position === 'GOL' ? 'Sua Meta:' : 'Goleiro:'}{' '}
+                        <strong className="text-slate-200">
+                          {player.position === 'GOL' ? `${player.surname} (#${player.number})` : activeFieldContext.gkName}
+                        </strong>
+                      </span>
                       <span className="text-amber-300/90 ml-auto hidden sm:inline">{activeFieldContext.atmosphere}</span>
                     </div>
                   )}

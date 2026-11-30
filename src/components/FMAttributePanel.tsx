@@ -3,6 +3,7 @@ import { PlayerAttributes, Position } from '../types';
 import { 
   hydrateFMAttributes, 
   FM_TECHNICAL_ATTRIBUTES, 
+  FM_GOALKEEPER_ATTRIBUTES,
   FM_MENTAL_ATTRIBUTES, 
   FM_PHYSICAL_ATTRIBUTES,
   getFMAttributeBadge,
@@ -41,15 +42,18 @@ export const FMAttributePanel: React.FC<FMAttributePanelProps> = React.memo(({
   const [activeTab, setActiveTab] = useState<'all' | 'technical' | 'mental' | 'physical'>('all');
   const [hoveredAttr, setHoveredAttr] = useState<FMAttributeMeta | null>(null);
 
+  const isGK = position === 'GOL';
+  const technicalAttrs = isGK ? FM_GOALKEEPER_ATTRIBUTES : FM_TECHNICAL_ATTRIBUTES;
+
   // Memoiza os atributos hidratados para evitar recálculo a cada frame/render
   const hydrated = useMemo(() => {
     return hydrateFMAttributes(attributes, position);
   }, [attributes, position]);
 
   const techAvg = useMemo(() => {
-    const sum = FM_TECHNICAL_ATTRIBUTES.reduce((acc, m) => acc + ((hydrated as any)[m.key] ?? 65), 0);
-    return Math.round(sum / FM_TECHNICAL_ATTRIBUTES.length);
-  }, [hydrated]);
+    const sum = technicalAttrs.reduce((acc, m) => acc + ((hydrated as any)[m.key] ?? 65), 0);
+    return Math.round(sum / technicalAttrs.length);
+  }, [hydrated, technicalAttrs]);
 
   const mentalAvg = useMemo(() => {
     const sum = FM_MENTAL_ATTRIBUTES.reduce((acc, m) => acc + ((hydrated as any)[m.key] ?? 65), 0);
@@ -65,12 +69,23 @@ export const FMAttributePanel: React.FC<FMAttributePanelProps> = React.memo(({
   const radarMetrics = useMemo<RadarMetric[]>(() => {
     const h = hydrated as any;
 
-    const vel = Math.round(((h.aceleracao || 65) + (h.velocidade_ponta || 65) + (h.agilidade || 65)) / 3);
-    const fin = Math.round(((h.finalizacao || 60) + (h.chutes_longe || 60) + (h.compostura || 65) + (h.cabeceio || 55)) / 4);
-    const cri = Math.round(((h.visao_jogo || 65) + (h.passe || 65) + (h.cruzamentos || 60) + (h.bolas_paradas || 60)) / 4);
-    const tec = Math.round(((h.drible || 65) + (h.primeiro_toque || 65) + (h.agilidade || 65)) / 3);
-    const def = Math.round(((h.desarme || 40) + (h.marcacao || 40) + (h.posicionamento || 60) + (h.antecipacao || 60)) / 4);
-    const fis = Math.round(((h.forca || 60) + (h.resistencia || 65) + (h.determinacao || 70) + (h.bravura || 60)) / 4);
+    if (isGK) {
+      return [
+        { label: 'Reflexos', key: 'ref', value: Math.round(((h.reflexes || 65) + (h.agility || 62)) / 2) },
+        { label: '1 contra 1', key: 'one', value: Math.round(((h.oneOnOne || 64) + (h.bravery || 62)) / 2) },
+        { label: 'Jogo Aéreo', key: 'aer', value: Math.round(((h.aerialReach || 64) + (h.jumping || 62)) / 2) },
+        { label: 'Segurança', key: 'seg', value: Math.round(((h.handling || 65) + (h.concentration || 64)) / 2) },
+        { label: 'Jogo c/ Pés', key: 'pes', value: Math.round(((h.passing || 58) + (h.firstTouch || 58) + (h.vision || 58)) / 3) },
+        { label: 'Mental', key: 'men', value: Math.round(((h.positioning || 64) + (h.composure || 64) + (h.anticipation || 64)) / 3) }
+      ];
+    }
+
+    const vel = Math.round(((h.aceleracao || h.acceleration || 65) + (h.velocidade_ponta || h.pace || 65) + (h.agility || 65)) / 3);
+    const fin = Math.round(((h.finalizacao || h.finishing || 60) + (h.chutes_longe || h.longShots || 60) + (h.composure || 65) + (h.heading || 55)) / 4);
+    const cri = Math.round(((h.vision || 65) + (h.passing || 65) + (h.crossing || 60) + (h.freeKicks || 60)) / 4);
+    const tec = Math.round(((h.dribbling || 65) + (h.firstTouch || 65) + (h.agility || 65)) / 3);
+    const def = Math.round(((h.tackling || 40) + (h.marking || 40) + (h.positioning || 60) + (h.anticipation || 60)) / 4);
+    const fis = Math.round(((h.strength || 60) + (h.stamina || 65) + (h.determination || 70) + (h.bravery || 60)) / 4);
 
     return [
       { label: 'Velocidade', key: 'vel', value: vel },
@@ -80,7 +95,7 @@ export const FMAttributePanel: React.FC<FMAttributePanelProps> = React.memo(({
       { label: 'Defesa', key: 'def', value: def },
       { label: 'Físico / Mental', key: 'fis', value: fis }
     ];
-  }, [hydrated]);
+  }, [hydrated, isGK]);
 
   // Função recomendada e análise do olheiro / adjunto
   const scoutReport = useMemo(() => {
@@ -88,7 +103,7 @@ export const FMAttributePanel: React.FC<FMAttributePanelProps> = React.memo(({
 
     // Detecta pontos mais fortes (top 2 atributos com maior nota)
     const allAttrEntries = [
-      ...FM_TECHNICAL_ATTRIBUTES,
+      ...technicalAttrs,
       ...FM_MENTAL_ATTRIBUTES,
       ...FM_PHYSICAL_ATTRIBUTES
     ].map(meta => ({
@@ -101,21 +116,27 @@ export const FMAttributePanel: React.FC<FMAttributePanelProps> = React.memo(({
     const bottomCons = allAttrEntries.slice(-2);
 
     let bestRole = 'Meia Articulador';
-    if (position === 'CA') bestRole = h.finalizacao >= 72 ? 'Atacante Avançado (Matador)' : 'Pivô de Referência';
-    else if (position === 'PD' || position === 'PE') bestRole = h.drible >= 72 ? 'Extremo Invertido Incisivo' : 'Ponta Agudo de Linha de Fundo';
-    else if (position === 'MEI') bestRole = h.visao_jogo >= 72 ? 'Camisa 10 Clássico (Maestro)' : 'Meia-Atacante Infiltrador';
-    else if (position === 'MC') bestRole = h.passe >= 72 ? 'Construtor de Jogo Recuado (Regista)' : 'Médio Centro Completo';
-    else if (position === 'VOL') bestRole = h.desarme >= 70 ? 'Primeiro Volante Destruidor' : 'Volante Construtor Moderno';
-    else if (position === 'LD' || position === 'LE') bestRole = h.cruzamentos >= 68 ? 'Lateral Ofensivo Apoiador' : 'Lateral Defensivo Posicional';
-    else if (position === 'ZAG') bestRole = h.antecipacao >= 70 ? 'Zagueiro Construtor de Saída' : 'Zagueiro Central Rebatedor';
-    else if (position === 'GOL') bestRole = 'Goleiro Clássico Sob a Trave';
+    if (position === 'CA') bestRole = h.finishing >= 72 ? 'Atacante Avançado (Matador)' : 'Pivô de Referência';
+    else if (position === 'PD' || position === 'PE') bestRole = h.dribbling >= 72 ? 'Extremo Invertido Incisivo' : 'Ponta Agudo de Linha de Fundo';
+    else if (position === 'MEI') bestRole = h.vision >= 72 ? 'Camisa 10 Clássico (Maestro)' : 'Meia-Atacante Infiltrador';
+    else if (position === 'MC') bestRole = h.passing >= 72 ? 'Construtor de Jogo Recuado (Regista)' : 'Médio Centro Completo';
+    else if (position === 'VOL') bestRole = h.tackling >= 70 ? 'Primeiro Volante Destruidor' : 'Volante Construtor Moderno';
+    else if (position === 'LD' || position === 'LE') bestRole = h.crossing >= 68 ? 'Lateral Ofensivo Apoiador' : 'Lateral Defensivo Posicional';
+    else if (position === 'ZAG') bestRole = h.anticipation >= 70 ? 'Zagueiro Construtor de Saída' : 'Zagueiro Central Rebatedor';
+    else if (position === 'GOL') {
+      bestRole = (h.passing ?? 55) >= 70
+        ? 'Goleiro-Líbero (Jogo com os Pés)'
+        : (h.oneOnOne ?? 60) >= 74
+        ? 'Goleiro Arrojado Especialista em 1x1'
+        : 'Goleiro Paredão (Debaixo das Traves)';
+    }
 
     return {
       bestRole,
       topPros,
       bottomCons
     };
-  }, [hydrated, position]);
+  }, [hydrated, position, technicalAttrs]);
 
   const renderAttributeRow = (meta: FMAttributeMeta) => {
     const val = (hydrated as any)[meta.key] ?? 65;
@@ -322,18 +343,18 @@ export const FMAttributePanel: React.FC<FMAttributePanelProps> = React.memo(({
         <div className="lg:col-span-7 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             
-            {/* Coluna 1: TÉCNICOS */}
+            {/* Coluna 1: TÉCNICOS / GOLEIRO */}
             {(activeTab === 'all' || activeTab === 'technical') && (
               <div className="bg-[#10131a] p-3.5 rounded-2xl border border-slate-800/80 space-y-2">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-800">
                   <span className="text-xs font-black text-purple-400 flex items-center gap-1.5 uppercase tracking-wider">
                     <Target className="w-3.5 h-3.5" />
-                    Técnicos
+                    {isGK ? 'Goleiro' : 'Técnicos'}
                   </span>
-                  <span className="text-[10px] text-slate-500 font-mono font-bold">11 atributos</span>
+                  <span className="text-[10px] text-slate-500 font-mono font-bold">{technicalAttrs.length} atributos</span>
                 </div>
                 <div className="space-y-1.5">
-                  {FM_TECHNICAL_ATTRIBUTES.map(renderAttributeRow)}
+                  {technicalAttrs.map(renderAttributeRow)}
                 </div>
               </div>
             )}

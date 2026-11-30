@@ -96,7 +96,7 @@ ESCALAÇÕES EM CAMPO AGORA (USE NOMES REAIS):
     player.position === 'ZAG'
       ? `\nREGRA ESTRITA DE ZAGUEIRO (ZAG): Crie EXCLUSIVAMENTE lances reais de zagueiro — marcação 1x1 contra atacante rival, corte aéreo/escanteio defensivo, bloqueio de chute, saída de bola sob pressão ou (APENAS em escanteio/falta lateral ofensiva) cabeceio na área rival. É PROIBIDO criar contra-ataque em velocidade no ataque, drible na área rival, cobrança de falta frontal ou cavar falta no ataque para um zagueiro!`
       : player.position === 'GOL'
-      ? `\nREGRA ESTRITA DE GOLEIRO (GOL): Crie EXCLUSIVAMENTE lances reais de goleiro — defesa difícil, 1x1 contra atacante, saída pelo alto em cruzamento, pênalti ou saída de bola com os pés.`
+      ? `\nREGRA ESTRITA DE GOLEIRO (GOL): Crie EXCLUSIVAMENTE lances reais de goleiro na SUA GRANDE ÁREA — defesa difícil no ângulo, pênalti contra, mano a mano (1x1) nos pés do atacante, saída pelo alto em escanteio/cruzamento, defesa em falta frontal ou reposição/saída de bola com os pés. É PROIBIDO criar lateral na bandeirinha rival, chamar torcida na linha lateral, drible no ataque, cobrança de falta ofensiva ou chute a gol adversário!`
       : '';
 
   const zoneBlock = pz
@@ -117,8 +117,10 @@ PERFIL DO JOGADOR:
 - Posição: ${player.position} (${getPositionDisplayLabel(player.position)})
 - Estilo/Arquétipo: ${player.playStyleName || getPositionDisplayLabel(player.position)}
 - Idade: ${player.age} anos | OVR: ${player.ovr}
-- Atributos principais: Finalização ${player.attributes.finalization}, Passe ${player.attributes.passing}, Drible ${player.attributes.dribbling}, Visão ${player.attributes.vision}, Físico ${player.attributes.physical}, Velocidade ${player.attributes.pace}, Defesa ${player.attributes.defense}.
-- Especialidades técnicas: Bolas Paradas ${fmAttrs.freeKicks}, Pênaltis ${fmAttrs.penalties}, Cruzamentos ${fmAttrs.crossing}, Chutes de Longe ${fmAttrs.longShots}, Cabeceio ${fmAttrs.heading}, Desarme ${fmAttrs.tackling}.
+- Atributos principais: ${player.position === 'GOL'
+  ? `Reflexos ${fmAttrs.reflexes}, Um Contra Um ${fmAttrs.oneOnOne}, Jogo de Mãos ${fmAttrs.handling}, Alcance Aéreo ${fmAttrs.aerialReach}, Posicionamento ${fmAttrs.positioning}, Compostura ${fmAttrs.composure}, Reposição/Passe ${fmAttrs.passing}, Agilidade ${fmAttrs.agility}.`
+  : `Finalização ${player.attributes.finalization}, Passe ${player.attributes.passing}, Drible ${player.attributes.dribbling}, Visão ${player.attributes.vision}, Físico ${player.attributes.physical}, Velocidade ${player.attributes.pace}, Defesa ${player.attributes.defense}.
+- Especialidades técnicas: Bolas Paradas ${fmAttrs.freeKicks}, Pênaltis ${fmAttrs.penalties}, Cruzamentos ${fmAttrs.crossing}, Chutes de Longe ${fmAttrs.longShots}, Cabeceio ${fmAttrs.heading}, Desarme ${fmAttrs.tackling}.`}
 ${lineupBlock}${zoneBlock}
 
 ${dossier}
@@ -145,8 +147,8 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
       "id": "opt_1",
       "label": "Nome curto da jogada",
       "description": "Detalhe técnico e corporal da execução",
-      "primaryStat": "finalizacao" | "passe" | "drible" | "visao" | "fisico" | "velocidade" | "defesa" | "bolas_paradas" | "penaltis" | "cruzamento" | "chute_longe" | "cabeceio" | "desarme",
-      "secondaryStat": "finalizacao" | "passe" | "drible" | "visao" | "fisico" | "velocidade" | "defesa" | "bolas_paradas" | "penaltis" | "cruzamento" | "chute_longe" | "cabeceio" | "desarme" | "compostura",
+      "primaryStat": "finalizacao" | "passe" | "drible" | "visao" | "fisico" | "velocidade" | "defesa" | "bolas_paradas" | "penaltis" | "cruzamento" | "chute_longe" | "cabeceio" | "desarme" | "reflexos" | "um_contra_um" | "jogo_de_maos" | "alcance_aereo" | "posicionamento" | "agilidade",
+      "secondaryStat": "finalizacao" | "passe" | "drible" | "visao" | "fisico" | "velocidade" | "defesa" | "bolas_paradas" | "penaltis" | "cruzamento" | "chute_longe" | "cabeceio" | "desarme" | "compostura" | "reflexos" | "um_contra_um" | "jogo_de_maos" | "alcance_aereo" | "posicionamento" | "agilidade",
       "risk": "baixo" | "medio" | "alto",
       "actionType": "finalizacao" | "passe" | "cruzamento" | "drible" | "desarme" | "posicionamento" | "retencao" | "malandragem" | "briga" | "lideranca" | "catimba",
       "successImpact": "goal" | "assist" | "great_play",
@@ -210,7 +212,29 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
       desarme: 'tackling',
       tackling: 'tackling',
       compostura: 'composure',
-      composure: 'composure'
+      composure: 'composure',
+      reflexos: 'reflexes',
+      reflexes: 'reflexes',
+      um_contra_um: 'oneOnOne',
+      oneonone: 'oneOnOne',
+      one_on_one: 'oneOnOne',
+      jogo_de_maos: 'handling',
+      seguranca: 'handling',
+      handling: 'handling',
+      alcance_aereo: 'aerialReach',
+      jogo_aereo: 'aerialReach',
+      aerialreach: 'aerialReach',
+      aerial_reach: 'aerialReach',
+      posicionamento: 'positioning',
+      positioning: 'positioning',
+      agilidade: 'agility',
+      agility: 'agility',
+      impulsao: 'jumping',
+      jumping: 'jumping',
+      antecipacao: 'anticipation',
+      anticipation: 'anticipation',
+      concentracao: 'concentration',
+      concentration: 'concentration'
     };
 
     const sanitizeNarrativeText = (rawText: string) => {
@@ -244,6 +268,38 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
         combinedAiText
       );
       if (isInvalidForZag && !isOffensiveHeader) {
+        return createContextualMoment(
+          player,
+          opponent,
+          minute,
+          score,
+          usedScenarioKeys,
+          pz
+            ? {
+                x: pz.x,
+                y: pz.y,
+                possession: pz.possession,
+                zoneId: (pz.zoneId as any) || 'defensive_box',
+                zoneLabel: pz.zoneLabel
+              }
+            : undefined
+        );
+      }
+    }
+
+    if (player.position === 'GOL') {
+      const optCombined = parsed.options
+        .slice(0, 4)
+        .map((o: any) => `${o.label || ''} ${o.description || ''}`)
+        .join(' ');
+      const combinedAiText = `${sanitizedTitle} ${sanitizedSituation} ${optCombined}`;
+      const hasAnyOutfieldAction = parsed.options.slice(0, 4).some((o: any) => o.successImpact === 'goal' || o.actionType === 'torcida');
+      const isInvalidForGk =
+        hasAnyOutfieldAction ||
+        /(linha lateral|bandeirinha|bater no escudo|arquibancada|finaliza[cç][ãa]o no ataque|cruzamento na pequena [áa]rea rival|cavar falta)/i.test(
+          combinedAiText
+        );
+      if (isInvalidForGk) {
         return createContextualMoment(
           player,
           opponent,

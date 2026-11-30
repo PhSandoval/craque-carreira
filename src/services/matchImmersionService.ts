@@ -131,12 +131,23 @@ export function getMomentFieldContext(
 
   const rivals = awayLineup.filter(p => !p.isSubstituted && p.position !== 'GOL');
   const marker =
-    rivals.find(p => ['ZAG', 'VOL', 'LD', 'LE'].includes(p.position)) ||
-    rivals[0];
+    player.position === 'GOL'
+      ? rivals.find(p => ['CA', 'PE', 'PD', 'MEI'].includes(p.position)) || rivals[0]
+      : rivals.find(p => ['ZAG', 'VOL', 'LD', 'LE'].includes(p.position)) || rivals[0];
   const oppGk =
     awayLineup.find(p => !p.isSubstituted && p.position === 'GOL') ||
     awayLineup.find(p => p.position === 'GOL') ||
     opponent.squad?.find(p => p.position === 'GOL');
+
+  if (player.position === 'GOL') {
+    zoneLabel =
+      moment.possession === 'home'
+        ? 'Sua Área · Reposição e Saída com os Pés'
+        : 'Sua Grande Área · Debaixo das Traves';
+    playerCoords = { x: 11, y: 50 };
+    oppCoordsBase = { x: 24, y: 48 };
+    allyCoordsBase = { x: 20, y: 34 };
+  }
 
   const stadium = playerClub.stadium || 'Estádio';
   const diff = score.home - score.away;
@@ -347,9 +358,13 @@ export function buildImmersivePlayBreakdown(params: {
   if (!result.success || result.cardType === 'yellow' || result.cardType === 'red') {
     const isRed = result.cardType === 'red' || result.impact === 'red_card';
     const isYellow = result.cardType === 'yellow' || result.impact === 'yellow_card';
+    const isGkConceded = player.position === 'GOL' && result.title.includes('GOL SOFRIDO');
+    const isGkPostSaved = player.position === 'GOL' && result.title.includes('NA TRAVE');
     const isShotFail =
-      option.actionType === 'finalizacao' ||
-      /chute|voleio|bomba|cobertura|cobran[cç]a/i.test(option.label);
+      !isGkConceded &&
+      !isGkPostSaved &&
+      (option.actionType === 'finalizacao' ||
+        /chute|voleio|bomba|cobertura|cobran[cç]a/i.test(option.label));
     const isNearMiss =
       isShotFail &&
       ((result.ratingDelta !== undefined && result.ratingDelta >= 0) ||
@@ -360,6 +375,10 @@ export function buildImmersivePlayBreakdown(params: {
       ? 'EXPULSÃO!'
       : isYellow
       ? 'CARTÃO AMARELO'
+      : isGkConceded
+      ? 'GOL SOFRIDO'
+      : isGkPostSaved
+      ? 'NA TRAVE!'
       : isNearMiss
       ? 'QUASE O GOL!'
       : isBadShotMiss
@@ -368,10 +387,12 @@ export function buildImmersivePlayBreakdown(params: {
       ? 'PASSE INTERCEPTADO'
       : 'LANCE TRAVADO';
 
-    const tone: ImmersivePlayBreakdown['tone'] = isRed || isBadShotMiss ? 'rose' : 'amber';
+    const tone: ImmersivePlayBreakdown['tone'] = isRed || isBadShotMiss || isGkConceded ? 'rose' : 'amber';
     const cleanTitle = stripBracketTags(result.title) || badge;
-    const stopX = isBadShotMiss ? 96 : isNearMiss ? 92 : clampCoord(pPos.x + 7, 38, 86);
-    const stopY = isBadShotMiss
+    const stopX = isGkConceded ? 4 : isGkPostSaved ? 7 : isBadShotMiss ? 96 : isNearMiss ? 92 : clampCoord(pPos.x + 7, 38, 86);
+    const stopY = isGkConceded || isGkPostSaved
+      ? 50
+      : isBadShotMiss
       ? pPos.y < 50
         ? 22
         : 78
@@ -386,6 +407,10 @@ export function buildImmersivePlayBreakdown(params: {
       zoneLabel: fieldCtx.zoneLabel,
       crowdPulse: isRed
         ? `Clima tenso e protestos no ${stadium}`
+        : isGkConceded
+        ? `Silêncio sentido no ${stadium} após o gol do ${opponent.shortName}`
+        : isGkPostSaved
+        ? `Ufa! O ${stadium} respira aliviado com a bola na trave!`
         : isNearMiss
         ? `Quase! O ${stadium} levantou da cadeira!`
         : isBadShotMiss
@@ -411,6 +436,8 @@ export function buildImmersivePlayBreakdown(params: {
           ? `"Cabeça no lugar! Não dá pra perder jogador assim num momento decisivo!"`
           : isYellow
           ? `"Olho vivo agora, ${player.surname}, você já está pendurado em campo!"`
+          : isGkConceded
+          ? `"Levanta a cabeça, ${player.surname}! Esquece esse lance, goleiro tem que manter a mente fria pro resto do jogo!"`
           : isBadShotMiss
           ? `"Calma na hora de bater, ${player.surname}! Capricha mais no corpo na próxima!"`
           : `"Boa leitura, continua pressionando que a próxima entra!"`,
@@ -427,15 +454,17 @@ export function buildImmersivePlayBreakdown(params: {
         },
         {
           phaseLabel: 'Execução',
-          caption: isShotFail
+          caption: isGkConceded || isGkPostSaved
+            ? `${markerShort} finaliza na área e ${player.surname} salta no lance`
+            : isShotFail
             ? `Bomba de ${player.surname} em direção ao gol de ${gkShort}`
             : `${player.surname} tenta "${option.label}" diante da dobra rival`,
-          ball: { x: clampCoord((pPos.x + stopX) / 2, 30, 88), y: clampCoord((pPos.y + stopY) / 2, 20, 80) },
-          playerPos: { x: clampCoord(pPos.x + 3, 25, 86), y: pPos.y },
+          ball: { x: clampCoord((pPos.x + stopX) / 2, 6, 88), y: clampCoord((pPos.y + stopY) / 2, 20, 80) },
+          playerPos: { x: clampCoord(pPos.x + (player.position === 'GOL' ? 0 : 3), 8, 86), y: pPos.y },
           allyPos: { x: allyPos.x, y: allyPos.y, name: allyShort },
           opponentPos: { x: stopX, y: stopY, name: markerShort },
           trailFrom: pPos,
-          trailStyle: isShotFail ? 'shot' : 'dribble',
+          trailStyle: isShotFail || isGkConceded || isGkPostSaved ? 'shot' : 'dribble',
           flash: 'none',
         },
         {
@@ -444,18 +473,22 @@ export function buildImmersivePlayBreakdown(params: {
             ? `Cartão vermelho mostrado ao vivo pelo árbitro!`
             : isYellow
             ? `Árbitro apita e aplica o cartão amarelo`
+            : isGkConceded
+            ? `${markerShort} supera ${player.surname} e marca para o ${opponent.shortName}!`
+            : isGkPostSaved
+            ? `A bola explode no travessão e sai pela linha de fundo!`
             : isNearMiss
             ? `${gkShort} evita o gol por centímetros!`
             : isBadShotMiss
             ? `A finalização sai sem direção pela linha de fundo!`
             : `${markerShort} trava o lance e recupera`,
           ball: { x: stopX, y: stopY },
-          playerPos: { x: clampCoord(pPos.x + 4, 25, 86), y: pPos.y },
+          playerPos: { x: clampCoord(pPos.x + (player.position === 'GOL' ? 0 : 4), 8, 86), y: pPos.y },
           allyPos: { x: allyPos.x, y: allyPos.y, name: allyShort },
           opponentPos: { x: stopX, y: stopY, name: markerShort },
           trailFrom: pPos,
-          trailStyle: isShotFail ? 'shot' : 'tackle',
-          flash: isRed || isYellow ? 'card' : isNearMiss ? 'save' : 'miss',
+          trailStyle: isShotFail || isGkConceded || isGkPostSaved ? 'shot' : 'tackle',
+          flash: isRed || isYellow ? 'card' : isNearMiss || isGkPostSaved ? 'save' : 'miss',
         },
       ],
     };
@@ -477,11 +510,22 @@ export function buildImmersivePlayBreakdown(params: {
     neutral: 'LANCE CONTROLADO',
   };
 
-  const badge = badgeMap[result.impact] || 'JOGADA DECISIVA';
+  const isGkSaveSuccess =
+    player.position === 'GOL' &&
+    result.success &&
+    result.impact === 'great_play' &&
+    (/defesa|milagre|p[eê]nalti|parede|trav|espalma|soco|encaix/i.test(result.title) ||
+      option.actionType === 'posicionamento');
+
+  const badge = isGkSaveSuccess
+    ? /p[eê]nalti/i.test(result.title)
+      ? 'PÊNALTI DEFENDIDO!'
+      : 'DEFESAÇA!'
+    : badgeMap[result.impact] || 'JOGADA DECISIVA';
   const cleanTitle = stripBracketTags(result.title) || badge;
   const isTackle = option.actionType === 'desarme' || option.actionType === 'dividida_firme';
-  const advX = clampCoord(pPos.x + (isTackle ? 5 : 8), 26, 86);
-  const advY = clampCoord(pPos.y + (pPos.y > 55 ? -6 : 5), 20, 82);
+  const advX = isGkSaveSuccess ? pPos.x : clampCoord(pPos.x + (isTackle ? 5 : 8), 26, 86);
+  const advY = isGkSaveSuccess ? pPos.y : clampCoord(pPos.y + (pPos.y > 55 ? -6 : 5), 20, 82);
 
   return {
     badge,
@@ -529,18 +573,18 @@ export function buildImmersivePlayBreakdown(params: {
         opponentPos: { x: oppPos.x, y: oppPos.y, name: markerShort },
         trailFrom: pPos,
         trailStyle: isTackle ? 'tackle' : option.actionType === 'drible' ? 'dribble' : 'pass',
-        flash: isTackle ? 'tackle' : 'none',
+        flash: isGkSaveSuccess ? 'save' : isTackle ? 'tackle' : 'none',
       },
       {
         phaseLabel: 'Repercussão',
         caption: cleanTitle,
-        ball: { x: clampCoord(advX + 4, 24, 88), y: advY },
+        ball: { x: isGkSaveSuccess ? pPos.x + 2 : clampCoord(advX + 4, 24, 88), y: advY },
         playerPos: { x: advX, y: advY },
         allyPos: { x: clampCoord(allyPos.x + 8, 20, 88), y: allyPos.y, name: allyShort },
         opponentPos: { x: clampCoord(oppPos.x - 2, 24, 88), y: oppPos.y, name: markerShort },
         trailFrom: { x: advX, y: advY },
         trailStyle: 'pass',
-        flash: isTackle ? 'tackle' : 'none',
+        flash: isGkSaveSuccess ? 'save' : isTackle ? 'tackle' : 'none',
       },
     ],
   };
