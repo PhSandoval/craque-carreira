@@ -57,6 +57,7 @@ import {
 } from '../services/playingTimeService';
 import {
   advanceLivePitchState,
+  alignPitchStateForPositionDecision,
   classifyBallZone,
   computePostPlayBallState,
   LivePitchState,
@@ -425,19 +426,31 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   };
 
   // Pré-carrega em segundo plano o próximo lance decisivo via Gemini (/api/gemini) sem travar o relógio
-  const prefetchedAIMomentRef = useRef<{ minute: number; moment: MatchDecisionMoment } | null>(null);
+  const prefetchedAIMomentRef = useRef<{ minute: number; moment: MatchDecisionMoment; pitchState?: LivePitchState } | null>(null);
   useEffect(() => {
     if (stage !== 'simulating' || isPaused || momentMinutes.length === 0) return;
     const targetMin = momentMinutes[0];
     if (prefetchedAIMomentRef.current?.minute === targetMin) return;
 
     let cancelled = false;
+    const alignedZone = alignPitchStateForPositionDecision(
+      livePitchStateRef.current,
+      player.position,
+      targetMin,
+      { home: playerScoreRef.current, away: opponentScoreRef.current }
+    );
     const activeHome = homeLineupRef.current.filter(p => !p.isSubstituted && !p.isUserPlayer);
     const activeAway = awayLineupRef.current.filter(p => !p.isSubstituted);
     const homeNames = activeHome.filter(p => p.position !== 'GOL').map(p => p.name);
     const awayNames = activeAway.filter(p => p.position !== 'GOL').map(p => p.name);
     const oppGk = activeAway.find(p => p.position === 'GOL')?.name || opponent.squad?.find(p => p.position === 'GOL')?.name;
-    const oppDef = activeAway.find(p => p.position === 'ZAG' || p.position === 'VOL')?.name;
+    const isDefenderZone =
+      (player.position === 'ZAG' || player.position === 'GOL' || player.position === 'LE' || player.position === 'LD') &&
+      alignedZone.x < 55;
+    const oppDef = isDefenderZone
+      ? activeAway.find(p => p.position === 'CA' || p.position === 'PE' || p.position === 'PD' || p.position === 'MEI')?.name ||
+        activeAway.find(p => p.position !== 'GOL')?.name
+      : activeAway.find(p => p.position === 'ZAG' || p.position === 'VOL')?.name;
     const allyName = activeHome.find(p => p.position === 'MEI' || p.position === 'MC' || p.position === 'CA')?.name;
 
     generateAIDecisionMoment(
@@ -454,16 +467,16 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         oppDef,
         allyName,
         pitchZone: {
-          zoneId: livePitchStateRef.current.zoneId,
-          zoneLabel: livePitchStateRef.current.zoneLabel,
-          x: livePitchStateRef.current.x,
-          y: livePitchStateRef.current.y,
-          possession: livePitchStateRef.current.possession
+          zoneId: alignedZone.zoneId,
+          zoneLabel: alignedZone.zoneLabel,
+          x: alignedZone.x,
+          y: alignedZone.y,
+          possession: alignedZone.possession
         }
       }
     ).then(aiMoment => {
       if (!cancelled && aiMoment && aiMoment.id.startsWith('ai_moment_')) {
-        prefetchedAIMomentRef.current = { minute: targetMin, moment: aiMoment };
+        prefetchedAIMomentRef.current = { minute: targetMin, moment: aiMoment, pitchState: alignedZone };
       }
     }).catch(() => {});
 
@@ -604,12 +617,23 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           const prefetched = prefetchedAIMomentRef.current;
           const momentPitchState =
             prefetched && prefetched.minute === nextMin
-              ? livePitchStateRef.current
-              : advanceLivePitchState(
+              ? prefetched.pitchState ||
+                alignPitchStateForPositionDecision(
                   livePitchStateRef.current,
-                  matchOdds?.homeWinProb || 50,
+                  player.position,
                   nextMin,
-                  player.position
+                  { home: playerScoreRef.current, away: opponentScoreRef.current }
+                )
+              : alignPitchStateForPositionDecision(
+                  advanceLivePitchState(
+                    livePitchStateRef.current,
+                    matchOdds?.homeWinProb || 50,
+                    nextMin,
+                    player.position
+                  ),
+                  player.position,
+                  nextMin,
+                  { home: playerScoreRef.current, away: opponentScoreRef.current }
                 );
           livePitchStateRef.current = momentPitchState;
           setLivePitchState(momentPitchState);

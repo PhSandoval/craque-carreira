@@ -192,6 +192,65 @@ export function advanceLivePitchState(
   };
 }
 
+/**
+ * Alinha a zona da bola no momento de decisão para respeitar o setor real da posição do atleta.
+ * Ex.: ZAG não aparece conduzindo em velocidade na ponta ou cavando falta na meia-lua em jogo aberto.
+ */
+export function alignPitchStateForPositionDecision(
+  prev: LivePitchState,
+  position: Position,
+  minute: number,
+  scoreBefore?: { home: number; away: number }
+): LivePitchState {
+  let x = prev.x;
+  let y = prev.y;
+  let possession: 'home' | 'away' = prev.possession;
+
+  if (position === 'GOL') {
+    x = 12 + Math.round(Math.random() * 9);
+    y = 36 + Math.round(Math.random() * 28);
+    possession = Math.random() < 0.78 ? 'away' : 'home';
+  } else if (position === 'ZAG') {
+    const trailingLate = !!(minute >= 78 && scoreBefore && scoreBefore.home < scoreBefore.away);
+    const setPieceHeaderChance = trailingLate ? 0.22 : 0.14;
+    if (Math.random() < setPieceHeaderChance) {
+      // Escanteio / falta lateral ofensiva onde o zagueiro sobe para cabecear
+      x = 84;
+      y = 48;
+      possession = 'home';
+    } else if (x >= 52 || prev.zoneId === 'midfield_flank' || prev.zoneId === 'midfield_center') {
+      if (Math.random() < 0.62) {
+        possession = 'away';
+        x = 16 + Math.round(Math.random() * 20);
+        y = 26 + Math.round(Math.random() * 48);
+      } else {
+        possession = 'home';
+        x = 22 + Math.round(Math.random() * 24);
+        y = 28 + Math.round(Math.random() * 44);
+      }
+    }
+  } else if (position === 'LE') {
+    x = clamp(x, 20, 78);
+    if (y > 46) y = 12 + Math.round(Math.random() * 22);
+  } else if (position === 'LD') {
+    x = clamp(x, 20, 78);
+    if (y < 54) y = 66 + Math.round(Math.random() * 22);
+  } else if (position === 'CA') {
+    if (x < 34 && possession === 'home') {
+      x = 56 + Math.round(Math.random() * 30);
+    }
+  }
+
+  const classified = classifyBallZone(x, y, possession);
+  return {
+    x,
+    y,
+    possession,
+    zoneId: classified.zoneId,
+    zoneLabel: classified.zoneLabel
+  };
+}
+
 export function computePostPlayBallState(
   prev: LivePitchState,
   impact: 'goal' | 'assist' | 'great_play' | 'neutral' | 'mistake',
@@ -233,6 +292,7 @@ interface ZoneScenarioBlueprint {
   zones: PitchZoneId[];
   possessions: ('home' | 'away')[];
   preferredPositions?: Position[];
+  excludePositions?: Position[];
   canTrigger?: (ctx: { minute: number; player: PlayerProfile; scoreBefore: { home: number; away: number } }) => boolean;
   build: (ctx: {
     player: PlayerProfile;
@@ -994,6 +1054,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
     zones: ['midfield_center'],
     possessions: ['home'],
     preferredPositions: MID_POSITIONS,
+    excludePositions: ['GOL', 'ZAG'],
     build: ({ opponent, strikerName, keyMateName }) => ({
       contextTitle: `Entrelinhas do Meio · Abertura Decisiva`,
       situationText: `Você domina na zona de criação entre o meio e a defesa do ${opponent.shortName}! ${strikerName} faz o facão às costas do zagueiro e ${keyMateName} passa livre na ponta.`,
@@ -1136,6 +1197,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
     zones: ['attacking_flank'],
     possessions: ['home'],
     preferredPositions: [...FLANK_POSITIONS, 'MC', 'MEI'],
+    excludePositions: ['GOL', 'ZAG'],
     build: ({ player, opponent, strikerName, keyMateName, keyOppName }) => ({
       contextTitle: `Último Terço · Chegada à Linha de Fundo (${player.position})`,
       situationText: `Você pisa no terço ofensivo pela ala com o ${opponent.shortName} recuado na área! ${strikerName} pede na primeira trave e ${keyMateName} fecha no segundo pau. ${keyOppName} tenta fechar seu cruzamento!`,
@@ -1207,6 +1269,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
     key: 'att_flank_quick_offensive_throw',
     zones: ['attacking_flank'],
     possessions: ['home'],
+    excludePositions: ['GOL', 'ZAG'],
     // Cobrança rápida só acontece em casos específicos e raros (reta do 2º tempo com defesa desatenta)
     canTrigger: ({ minute }) => minute >= 55 && Math.random() < 0.22,
     build: ({ opponent, strikerName, keyMateName }) => ({
@@ -1278,6 +1341,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
     key: 'att_flank_cutback_duel',
     zones: ['attacking_flank'],
     possessions: ['home'],
+    excludePositions: ['GOL', 'ZAG'],
     build: ({ player, opponent, strikerName, keyMateName, keyOppName }) => ({
       contextTitle: `Quina da Área · Tabela Curta & Infiltração (${player.position})`,
       situationText: `Você recebe em velocidade na quina da grande área do ${opponent.shortName} com ${keyOppName} fechando a linha de fundo e ${keyMateName} se aproximando por dentro para a tabela.`,
@@ -1350,6 +1414,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
     key: 'att_flank_high_press_trap',
     zones: ['attacking_flank', 'attacking_box'],
     possessions: ['away'],
+    excludePositions: ['GOL', 'ZAG'],
     build: ({ opponent, keyOppName, strikerName }) => ({
       contextTitle: `Blitz no Campo Rival · Pressão Alta na Saída`,
       situationText: `O ${opponent.shortName} tenta sair jogando curto perto da bandeirinha com ${keyOppName} encostado na linha! Se você roubar aqui, é gol certo para ${strikerName} ou você mesmo!`,
@@ -1421,6 +1486,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
     zones: ['attacking_box'],
     possessions: ['home'],
     preferredPositions: ATT_POSITIONS,
+    excludePositions: ['GOL', 'ZAG'],
     build: ({ opponent, strikerName, keyOppName }) => ({
       contextTitle: `Boca da Área · Decisão em Fração de Segundo`,
       situationText: `Bola viva na entrada da área do ${opponent.shortName}! ${keyOppName} fecha o ângulo frontal enquanto ${strikerName} pede no lado esquerdo da pequena área. O estádio inteiro prende a respiração!`,
@@ -1491,6 +1557,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
     key: 'att_box_setpiece_chaos',
     zones: ['attacking_box'],
     possessions: ['home'],
+    excludePositions: ['GOL'],
     build: ({ opponent, keyMateName, strikerName }) => ({
       contextTitle: `Bola Parada Letal · Escanteio / Falta Lateral`,
       situationText: `Todo o time na área do ${opponent.shortName}! ${keyMateName} prepara a cobrança venenosa na bola parada. O lance pode decidir o jogo no detalhe aéreo ou no rebote!`,
@@ -1561,6 +1628,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
     zones: ['attacking_box'],
     possessions: ['home'],
     preferredPositions: ['MEI', 'MC', 'VOL', 'PE', 'PD', 'CA', 'LE', 'LD'],
+    excludePositions: ['GOL', 'ZAG'],
     build: ({ player, opponent, strikerName, keyMateName, oppKeeperName }) => {
       const footAdj = player.preferredFoot === 'Esquerda' ? 'esquerda' : 'direita';
       return {
@@ -1629,6 +1697,153 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
         ]
       };
     }
+  },
+
+  // ======================== 10. CENÁRIOS ESPECÍFICOS DE ZAGUEIRO (ZAG) ========================
+  {
+    key: 'def_box_zag_1v1_striker',
+    zones: ['defensive_box', 'defensive_flank'],
+    possessions: ['away'],
+    preferredPositions: ['ZAG', 'LE', 'LD', 'VOL'],
+    excludePositions: ['GOL'],
+    build: ({ opponent, keyOppName, keeperName, keyMateName }) => ({
+      contextTitle: 'Duelo 1x1 na Entrada da Área · Marcação Cerrada',
+      situationText: `O atacante ${keyOppName} arranca em velocidade na direção da sua área pelo ${opponent.shortName}! Você é a última barreira antes de ${keeperName} — qualquer erro de tempo abre o gol!`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Dar o bote seco e limpo na bola antes do chute de ${keyOppName}!`,
+          description: 'Desarme cirúrgico com o pé firme para neutralizar a infiltração.',
+          actionType: 'desarme',
+          primaryStat: 'tackling',
+          secondaryStat: 'defense',
+          risk: 'alto',
+          contextFit: 'ideal',
+          synergyArchetypes: ['zagueiro_xerife', 'cao_de_guarda', 'lateral_defensivo'],
+          tacticalInsight: 'Desarme limpo do último defensor salva o gol e inflama o estádio.',
+          successImpact: 'great_play',
+          successNarrative: `DESARME MONUMENTAL! Você tirou a bola limpa de ${keyOppName} na entrada da área sem cometer falta!`,
+          failureNarrative: `${keyOppName} conseguiu adiantar no último instante e o contato acabou em falta dura!`
+        },
+        {
+          id: 'opt2',
+          label: `Fechar o ângulo da perna boa e travar o chute de ${keyOppName}`,
+          description: 'Temporizar de pé trocado sem dar o bote precipitado.',
+          actionType: 'posicionamento',
+          primaryStat: 'marking',
+          secondaryStat: 'positioning',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['zagueiro_xerife', 'zagueiro_construtor'],
+          tacticalInsight: 'Cercar sem se atirar impede o drible seco do atacante.',
+          successImpact: 'great_play',
+          successNarrative: `Leitura defensiva perfeita! Você empurrou ${keyOppName} para fora da área e travou o chute sem ângulo!`,
+          failureNarrative: `${keyOppName} achou uma fresta curta e finalizou com perigo!`
+        },
+        {
+          id: 'opt3',
+          label: `Antecipar a enfiada de bola antes que chegue ao centroavante`,
+          description: 'Cortar a linha de passe e sair tocando com ${keyMateName}.',
+          actionType: 'desarme',
+          primaryStat: 'positioning',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['zagueiro_construtor', 'volante_construtor'],
+          tacticalInsight: 'Antecipação limpa transforma defesa em contra-ataque rápido.',
+          successImpact: 'great_play',
+          successNarrative: `Antecipação de manual! Você interceptou o passe na frente de ${keyOppName} e ligou ${keyMateName} limpo!`,
+          failureNarrative: 'A bola passou por centímetros e pegou a linha desencaixada!'
+        },
+        {
+          id: 'opt4',
+          label: 'Encostar o ombro firme no corpo e tirar da zona de perigo!',
+          description: 'Imposição física para desequilibrar o atacante fora da área.',
+          actionType: 'dividida_firme',
+          primaryStat: 'physical',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['zagueiro_xerife', 'cao_de_guarda'],
+          tacticalInsight: 'Jogo de corpo limpo tira o centroavante da rota do gol.',
+          successImpact: 'great_play',
+          successNarrative: `Xerife absoluto! Você venceu ${keyOppName} no corpo e afastou o perigo de vez!`,
+          failureNarrative: 'O choque foi forte demais na chegada e o árbitro apitou falta!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'mid_build_zag_long_diagonal',
+    zones: ['midfield_build', 'defensive_box'],
+    possessions: ['home'],
+    preferredPositions: ['ZAG', 'VOL', 'LE', 'LD'],
+    excludePositions: ['GOL'],
+    build: ({ opponent, keyOppName, keeperName, keyMateName, strikerName }) => ({
+      contextTitle: 'Saída de Bola Qualificada · Pressão Alta Rival',
+      situationText: `Você domina na linha de zaga com ${keyOppName} fechando o passe curto! O ${opponent.shortName} adianta as linhas e ${keyMateName} aparece como válvula de escape no meio-campo.`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Passe vertical firme quebrando a primeira linha para ${keyMateName}`,
+          description: 'Passe tenso entre os atacantes do ${opponent.shortName} para acelerar o jogo.',
+          actionType: 'passe',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['zagueiro_construtor', 'volante_construtor'],
+          tacticalInsight: 'Quebrar a primeira linha pelo zagueiro deixa o meio-campo em superioridade.',
+          successImpact: 'great_play',
+          successNarrative: `Passe cirúrgico de zagueiro moderno! ${keyMateName} recebeu livre entre as linhas e armou o ataque!`,
+          failureNarrative: `${keyOppName} fechou o ângulo no último segundo e interceptou o passe!`
+        },
+        {
+          id: 'opt2',
+          label: `Lançamento diagonal longo às costas do lateral buscando ${strikerName}!`,
+          description: 'Inversão longa direta surpreendendo a marcação alta.',
+          actionType: 'passe',
+          primaryStat: 'passing',
+          secondaryStat: 'composure',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['zagueiro_construtor', 'lateral_ofensivo'],
+          tacticalInsight: 'Ligação direta longa pune times que sobem demais a marcação.',
+          successImpact: 'assist',
+          successNarrative: `LANÇAMENTO DE CINEMA! A bola caiu no peito de ${strikerName} na cara do gol!`,
+          failureNarrative: 'O lançamento saiu comprido demais e foi direto para as mãos do goleiro rival!'
+        },
+        {
+          id: 'opt3',
+          label: `Recuo frio e seguro para ${keeperName} recomeçar pelo outro lado`,
+          description: 'Sem rifar a bola: proteger a posse com tranquilidade sob pressão.',
+          actionType: 'retencao',
+          primaryStat: 'composure',
+          secondaryStat: 'passing',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Calma na saída evita entregar gols bobos na pressão alta.',
+          successImpact: 'great_play',
+          successNarrative: `Frieza total! Você atraiu ${keyOppName} e entregou limpo para ${keeperName} desafogar a zaga!`,
+          failureNarrative: 'O recuo saiu curto e obrigou o goleiro a dar um chutão de emergência!'
+        },
+        {
+          id: 'opt4',
+          label: `Proteger a bola no corpo e limpar ${keyOppName} saindo jogando!`,
+          description: 'Cortar a corrida do atacante e conduzir até o círculo central.',
+          actionType: 'drible',
+          primaryStat: 'physical',
+          secondaryStat: 'dribbling',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['zagueiro_construtor'],
+          tacticalInsight: 'Limpar o primeiro atacante abre um corredor inteiro para o time avançar.',
+          successImpact: 'great_play',
+          successNarrative: `Classe pura! Você tirou ${keyOppName} com o corpo e quebrou a pressão avançando limpo!`,
+          failureNarrative: `${keyOppName} apertou o passo na saída e travou a condução na intermediária!`
+        }
+      ]
+    })
   }
 ];
 
@@ -1640,7 +1855,9 @@ function selectScenario(
   recentGlobal: Set<string>,
   triggerCtx: { minute: number; player: PlayerProfile; scoreBefore: { home: number; away: number } }
 ): ZoneScenarioBlueprint {
-  const passesTrigger = (s: ZoneScenarioBlueprint) => !s.canTrigger || s.canTrigger(triggerCtx);
+  const passesTrigger = (s: ZoneScenarioBlueprint) =>
+    (!s.canTrigger || s.canTrigger(triggerCtx)) &&
+    !s.excludePositions?.includes(playerPos);
 
   const exactZonePoss = ZONE_SCENARIOS.filter(
     s => s.zones.includes(zoneId) && s.possessions.includes(possession) && passesTrigger(s)
@@ -1648,7 +1865,7 @@ function selectScenario(
 
   const pickWithPreference = (list: ZoneScenarioBlueprint[]): ZoneScenarioBlueprint => {
     const posPreferred = list.filter(s => s.preferredPositions?.includes(playerPos));
-    const pool = posPreferred.length > 0 && Math.random() < 0.65 ? posPreferred : list;
+    const pool = posPreferred.length > 0 && Math.random() < 0.7 ? posPreferred : list;
     return pool[Math.floor(Math.random() * pool.length)];
   };
 
@@ -1662,7 +1879,7 @@ function selectScenario(
   const sameThirdAdjacent: Record<PitchZoneId, PitchZoneId[]> = {
     defensive_box: ['defensive_box', 'defensive_flank'],
     defensive_flank: ['defensive_flank', 'defensive_box', 'midfield_build'],
-    midfield_build: ['midfield_build', 'midfield_center', 'midfield_flank', 'defensive_flank'],
+    midfield_build: ['midfield_build', 'midfield_center', 'midfield_flank', 'defensive_flank', 'defensive_box'],
     midfield_flank: ['midfield_flank', 'midfield_center', 'midfield_build'],
     midfield_center: ['midfield_center', 'midfield_build', 'midfield_flank'],
     attacking_flank: ['attacking_flank', 'attacking_box', 'midfield_center'],
@@ -1683,7 +1900,8 @@ function selectScenario(
   if (t4.length > 0) return pickWithPreference(t4);
 
   if (exactZonePoss.length > 0) return pickWithPreference(exactZonePoss);
-  return adjacentAnyPoss[0] || ZONE_SCENARIOS[0];
+  const eligibleAny = ZONE_SCENARIOS.filter(passesTrigger);
+  return adjacentAnyPoss[0] || eligibleAny[0] || ZONE_SCENARIOS[0];
 }
 
 export function createZoneAwareMoment(
@@ -1695,13 +1913,14 @@ export function createZoneAwareMoment(
   pitchState?: LivePitchState,
   lineups?: { home?: MatchLineupPlayer[]; away?: MatchLineupPlayer[] }
 ): MatchDecisionMoment {
-  const effectivePitch =
+  const rawPitch =
     pitchState || {
       x: 52,
       y: 48,
       possession: 'home' as const,
       ...classifyBallZone(52, 48, 'home')
     };
+  const effectivePitch = alignPitchStateForPositionDecision(rawPitch, player.position, minute, currentScore);
 
   const recentGlobal = new Set(getRecentGlobalScenarios());
   const blueprint = selectScenario(
@@ -1720,6 +1939,7 @@ export function createZoneAwareMoment(
   let preferredOppPos: Position[] = ['ZAG', 'VOL', 'MC'];
   if (effectivePitch.zoneId === 'defensive_flank') preferredOppPos = ['PE', 'PD', 'LE', 'LD'];
   else if (effectivePitch.zoneId === 'defensive_box') preferredOppPos = ['CA', 'PE', 'PD', 'MEI'];
+  else if (player.position === 'ZAG' && !effectivePitch.zoneId.includes('attacking')) preferredOppPos = ['CA', 'PE', 'PD', 'MEI'];
   else if (effectivePitch.zoneId === 'attacking_flank') preferredOppPos = ['LE', 'LD', 'ZAG'];
   else if (effectivePitch.zoneId === 'attacking_box') preferredOppPos = ['ZAG', 'GOL', 'VOL'];
 

@@ -1903,21 +1903,33 @@ export function resolveDecision(
     const missMargin = roll - evaluation.totalChance;
     const labelLower = option.label.toLowerCase();
 
-    if (option.id.includes('tackle') || option.id.includes('foul') || labelLower.includes('carrinho')) {
+    const isDrawingFoul =
+      option.actionType !== 'finalizacao' &&
+      (labelLower.includes('cavar') ||
+        labelLower.includes('cava') ||
+        labelLower.includes('sofrer falta') ||
+        labelLower.includes('ganhar falta'));
+
+    if (isDrawingFoul) {
+      impact = 'turnover';
+      cardType = 'none';
+      ratingDelta = -0.1;
+      title = '[ARBITRAGEM] ÁRBITRO MANDOU SEGUIR!';
+      if (!text) {
+        text = `[ARBITRAGEM] Você tentou ${option.label}, mas o marcador ${oppDef} foi frio, tocou apenas na bola e o juiz mandou o jogo seguir sem marcar infração!`;
+      }
+    } else if (
+      option.actionType === 'desarme' ||
+      option.id.includes('tackle') ||
+      labelLower.includes('carrinho') ||
+      labelLower.includes('falta tática') ||
+      labelLower.includes('matar o contra-ataque')
+    ) {
       impact = 'yellow_card';
       cardType = 'yellow';
       title = '[CARTÃO AMARELO] FALTA & CARTÃO AMARELO!';
       if (!text) {
         text = `[FALTA] Na tentativa de ${option.label}, você chegou uma fração de segundo atrasado no combate e atingiu o marcador rival por baixo. O árbitro parou a jogada e aplicou cartão amarelo.`;
-      }
-    } else if (
-      option.actionType !== 'finalizacao' &&
-      (labelLower.includes('cava') || labelLower.includes('sofrer falta') || labelLower.includes('ganhar falta'))
-    ) {
-      title = '[ARBITRAGEM] ÁRBITRO MANDOU SEGUIR!';
-      ratingDelta = -0.1;
-      if (!text) {
-        text = `[ARBITRAGEM] Você tentou ${option.label}, mas o marcador ${oppDef} foi frio, tocou apenas na bola e o juiz mandou o jogo seguir sem marcar infração!`;
       }
     } else if (
       option.actionType === 'finalizacao' ||

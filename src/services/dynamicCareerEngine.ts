@@ -5,6 +5,7 @@ import { createContextualMoment } from './matchSimulator';
 import { callGeminiJson } from './geminiClient';
 import { getPositionDisplayLabel } from '../utils/playerDisplay';
 import { hydrateFMAttributes } from './footballManagerAttributes';
+import { alignPitchStateForPositionDecision } from './pitchZoneEngine';
 import {
   getEligibleOpportunityThemes,
   getRecentOpportunityTitles,
@@ -75,7 +76,29 @@ ESCALAÇÕES EM CAMPO AGORA (USE NOMES REAIS):
 - Adversários no ${opponent.shortName}: Goleiro ${lineupContext.oppGk || 'Goleiro rival'}, Marcação direta ${lineupContext.oppDef || 'Zagueiro'}, Outros: ${(lineupContext.awayNames || []).slice(0, 5).join(', ')}`
     : '';
 
-  const pz = lineupContext?.pitchZone;
+  const rawPz = lineupContext?.pitchZone;
+  const pz = rawPz
+    ? alignPitchStateForPositionDecision(
+        {
+          x: rawPz.x,
+          y: rawPz.y,
+          possession: rawPz.possession,
+          zoneId: (rawPz.zoneId as any) || 'midfield_center',
+          zoneLabel: rawPz.zoneLabel
+        },
+        player.position,
+        minute,
+        score
+      )
+    : undefined;
+
+  const positionRuleBlock =
+    player.position === 'ZAG'
+      ? `\nREGRA ESTRITA DE ZAGUEIRO (ZAG): Crie EXCLUSIVAMENTE lances reais de zagueiro — marcação 1x1 contra atacante rival, corte aéreo/escanteio defensivo, bloqueio de chute, saída de bola sob pressão ou (APENAS em escanteio/falta lateral ofensiva) cabeceio na área rival. É PROIBIDO criar contra-ataque em velocidade no ataque, drible na área rival, cobrança de falta frontal ou cavar falta no ataque para um zagueiro!`
+      : player.position === 'GOL'
+      ? `\nREGRA ESTRITA DE GOLEIRO (GOL): Crie EXCLUSIVAMENTE lances reais de goleiro — defesa difícil, 1x1 contra atacante, saída pelo alto em cruzamento, pênalti ou saída de bola com os pés.`
+      : '';
+
   const zoneBlock = pz
     ? `
 LOCALIZAÇÃO EXATA DA BOLA NO MAPA AGORA (RESPEITE OBRIGATORIAMENTE):
@@ -83,8 +106,8 @@ LOCALIZAÇÃO EXATA DA BOLA NO MAPA AGORA (RESPEITE OBRIGATORIAMENTE):
 - Posse atual: ${pz.possession === 'home' ? `COM SEU CLUBE (${player.currentClub})` : `COM O ADVERSÁRIO (${opponent.shortName})`}
 - COERÊNCIA ESPACIAL RÍGIDA:
   ${pz.possession === 'away' ? `* A bola é do ${opponent.shortName}: crie um lance DEFENSIVO ou de PRESSÃO/DESARME (não invente chute seu ao gol agora).` : ''}
-  ${pz.x < 35 ? `* A bola está no SEU CAMPO DE DEFESA: crie um lance de marcação, proteção de área, recuo ou saída sob pressão — NUNCA crie lateral ofensivo ou finalização perto da área rival.` : pz.x >= 68 ? `* A bola está no ÚLTIMO TERÇO DE ATAQUE: agora cabem cruzamentos, dribles na área, lateral ofensivo rápido ou finalizações.` : `* A bola está no MEIO-CAMPO: crie construção tática, quebra de linhas, transição ou combate no setor central.`}`
-    : '';
+  ${pz.x < 35 ? `* A bola está no SEU CAMPO DE DEFESA: crie um lance de marcação, proteção de área, recuo ou saída sob pressão — NUNCA crie lateral ofensivo ou finalização perto da área rival.` : pz.x >= 68 ? `* A bola está no ÚLTIMO TERÇO DE ATAQUE: agora cabem cruzamentos, dribles na área, lateral ofensivo rápido ou finalizações.` : `* A bola está no MEIO-CAMPO: crie construção tática, quebra de linhas, transição ou combate no setor central.`}${positionRuleBlock}`
+    : positionRuleBlock;
 
   const prompt = `Você é o gerador de lances e decisões táticas de um jogo RPG de futebol realista no Brasil (estilo Football Manager + EA Sports FC).
 Crie um lance capital de jogo no minuto ${minute}' da partida entre ${player.currentClub} (${score.home}) x (${score.away}) ${opponent.name}.
@@ -207,6 +230,38 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
     const sanitizedSituation = sanitizeNarrativeText(
       parsed.situationText || `A bola queima nos pés de ${player.surname} no minuto ${minute}!`
     );
+
+    if (player.position === 'ZAG') {
+      const optCombined = parsed.options
+        .slice(0, 4)
+        .map((o: any) => `${o.label || ''} ${o.description || ''}`)
+        .join(' ');
+      const combinedAiText = `${sanitizedTitle} ${sanitizedSituation} ${optCombined}`;
+      const isOffensiveHeader = /(escanteio|cabeceio|falta lateral|bola parada.*(cabece|primeiro pau|[áa]rea))/i.test(
+        combinedAiText
+      );
+      const isInvalidForZag = /(cavar falta frontal|transi[cç][ãa]o r[áa]pida|contra-ataque.*ataque|cobran[cç]a de falta frontal|drible.*grande [áa]rea|linha de fundo)/i.test(
+        combinedAiText
+      );
+      if (isInvalidForZag && !isOffensiveHeader) {
+        return createContextualMoment(
+          player,
+          opponent,
+          minute,
+          score,
+          usedScenarioKeys,
+          pz
+            ? {
+                x: pz.x,
+                y: pz.y,
+                possession: pz.possession,
+                zoneId: (pz.zoneId as any) || 'defensive_box',
+                zoneLabel: pz.zoneLabel
+              }
+            : undefined
+        );
+      }
+    }
 
     const momentText = `${sanitizedTitle} ${sanitizedSituation}`;
     const isTeammateTakingSetPiece = /(prepara a cobran[cç]a|vai bater o escanteio|vai cobrar a falta)/i.test(
