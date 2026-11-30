@@ -19,12 +19,20 @@ export async function generateAIPostMatchInterview(
   const coachName = playerClub?.coachName || 'o treinador';
   const compName = fixture?.competitionName || playerClub?.league || 'Campeonato';
   const stageName = fixture?.stageName || `Rodada ${player.currentMatchDay}`;
+  const isWin = outcome.score.playerTeam > outcome.score.opponentTeam;
+  const isLoss = outcome.score.playerTeam < outcome.score.opponentTeam;
+  const resultLabel = isWin
+    ? `VITÓRIA do ${player.currentClub}`
+    : isLoss
+    ? `DERROTA do ${player.currentClub}`
+    : 'EMPATE';
 
   const prompt = `Você é um repórter de campo de TV esportiva (TNT Sports, Globo Esporte, ESPN ou CazéTV) na Zona Mista pós-jogo.
 Formule UMA pergunta afiada, específica e NÃO-GENÉRICA para o atleta ${player.name} "${player.surname}" (${player.age} anos, #${player.number} do ${player.currentClub}, técnico ${coachName}) logo após o apito final, e 3 opções de resposta com personalidades distintas e trade-offs reais.
 
 FATOS EXATOS DA PARTIDA DE HOJE:
 - Competição e Fase: ${compName} (${stageName})
+- Resultado oficial: ${resultLabel} (${player.currentClub} ${outcome.score.playerTeam} x ${outcome.score.opponentTeam} ${outcome.opponent.name})
 - Placar: ${player.currentClub} ${outcome.score.playerTeam} x ${outcome.score.opponentTeam} ${outcome.opponent.name}
 - Atuação de ${player.surname}: Nota ${outcome.playerStats.rating.toFixed(1)}, Gols: ${outcome.playerStats.goals}, Assistências: ${outcome.playerStats.assists}
 - Cartão Amarelo: ${outcome.playerStats.yellowCard ? 'SIM (tomou amarelo em campo)' : 'Não'}
@@ -82,6 +90,16 @@ Responda ESTRITAMENTE em JSON:
   });
 
   if (parsed && parsed.question && Array.isArray(parsed.options) && parsed.options.length >= 3) {
+    const qText = String(parsed.question);
+    const hasWrongResult =
+      (isWin && /\b(empate|empatou|derrota|rev[ée]s)\b/i.test(qText)) ||
+      (isLoss && /\b(vit[óo]ria|triunfo|empate|3 pontos)\b/i.test(qText)) ||
+      (!isWin && !isLoss && /\b(vit[óo]ria|triunfo|derrota|3 pontos)\b/i.test(qText));
+
+    if (hasWrongResult) {
+      return generatePostMatchInterview(player, outcome, fixture, inMatchInjury);
+    }
+
     const badgeColors = [
       'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
       'bg-amber-500/20 text-amber-300 border-amber-500/40',
@@ -398,12 +416,67 @@ export function generatePostMatchInterview(
           stance: 'foco',
           stanceLabel: 'Foco Absoluto & Ambição',
           badgeColor: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
-          text: `"Fico feliz com o rendimento individual e os gols, mas o mais importante são os 3 pontos na tabela do ${compShort}. Amanhã cedo a cabeça já está na próxima batalha. Queremos brigar por taças no topo."`,
+          text: `"Fico feliz com o rendimento individual${goals >= 1 ? ' e os gols' : ''}, mas o mais importante são os 3 pontos na tabela do ${compShort}. Amanhã cedo a cabeça já está na próxima batalha. Queremos brigar por taças no topo."`,
           impactSummary: 'Liderança incontestável e postura de capitão',
           coachDelta: +6,
           fansDelta: +6,
           boardDelta: +5,
           headline: `Sede de títulos: ${player.surname} cobra foco imediato e mostra perfil de líder nos microfones.`
+        }
+      ]
+    };
+  }
+
+  // 3b. Cenário: Vitória Sólida da Equipe (sem gol próprio e nota < 7.8)
+  if (isWin) {
+    const isCleanSheet = outcome.score.opponentTeam === 0;
+    const winQuestion = isCleanSheet
+      ? `Vitória importante por ${scoreStr} sobre o ${opp.shortName} no ${compName}, com o sistema defensivo passando zerado! Qual o peso de garantir os 3 pontos sem sofrer gols em um jogo tão competitivo?`
+      : `Vitória suada do ${playerClubName} por ${scoreStr} sobre o ${opp.shortName} no ${compName}! Como você avalia a entrega coletiva da equipe para sair de campo com os 3 pontos?`;
+
+    return {
+      journalistName: selectedMedia.reporter,
+      outletName: selectedMedia.name,
+      outletLogo: selectedMedia.logo,
+      question: winQuestion,
+      options: [
+        {
+          id: 'int_win_solid',
+          stance: 'coletiva',
+          stanceLabel: 'Valorizar os 3 Pontos & Solidez do Grupo',
+          badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+          text: isCleanSheet
+            ? `"Vitória gigantesca da consistência do grupo! Sabíamos que não sofrer gols contra o ${opp.shortName} nos daria tranquilidade para matar o jogo. Saímos com 3 pontos fundamentais seguindo o plano do professor ${coachName}."`
+            : `"Foi um jogo duro, mas o grupo competiu do primeiro ao último minuto para garantir essa vitória por ${scoreStr}. O mais importante hoje eram os 3 pontos na tabela do ${compShort}."`,
+          impactSummary: 'Treinador elogia a maturidade tática e o espírito coletivo',
+          coachDelta: +6,
+          fansDelta: +5,
+          boardDelta: +4,
+          headline: `Solidez premiada: ${player.surname} exalta organização do ${playerClubName} após triunfo por ${scoreStr} diante do ${opp.shortName}.`
+        },
+        {
+          id: 'int_win_fans',
+          stance: 'torcida',
+          stanceLabel: 'Exaltar a Torcida & Embalar na Tabela',
+          badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+          text: `"Ganhar jogo grande assim dá uma energia absurda! Nossa torcida empurrou o time até o apito final e esses 3 pontos são todos dela. Agora é manter essa pegada para embalar de vez no ${compShort}!"`,
+          impactSummary: 'Torcida comemora e abraça a postura vibrante do elenco',
+          coachDelta: +2,
+          fansDelta: +10,
+          boardDelta: +3,
+          headline: `Moral em alta! ${player.surname} dedica vitória sobre o ${opp.shortName} à torcida e mira sequência positiva.`
+        },
+        {
+          id: 'int_win_next',
+          stance: 'foco',
+          stanceLabel: 'Pés no Chão & Foco na Próxima Rodada',
+          badgeColor: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+          text: `"É comemorar os 3 pontos hoje e já virar a chave amanhã na reapresentação. Campeonato longo exige regularidade, concentração e recuperação física para seguir vencendo."`,
+          impactSummary: 'Postura profissional admirada por diretoria e comissão',
+          coachDelta: +5,
+          fansDelta: +4,
+          boardDelta: +5,
+          headline: `Foco de gente grande: após vitória por ${scoreStr}, ${player.surname} prega pés no chão para a sequência do ${compShort}.`
         }
       ]
     };
