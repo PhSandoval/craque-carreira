@@ -490,6 +490,10 @@ export interface MatchDecisionMoment {
   keyOpponentPlayer?: RealPlayer;
   options: MatchDecisionOption[];
   isAIGenerated?: boolean;
+  zoneId?: string;
+  zoneLabel?: string;
+  ballCoords?: { x: number; y: number };
+  possession?: 'home' | 'away';
 }
 
 export interface MatchGoalEvent {

@@ -67,12 +67,32 @@ export function getMomentFieldContext(
 ): MomentFieldContext {
   const combined = `${moment.contextTitle || ''} ${moment.situationText || ''}`.toLowerCase();
 
-  let zoneLabel = 'Terço Final · Armação';
+  let zoneLabel = moment.zoneLabel || 'Terço Final · Armação';
   let playerCoords = { x: 68, y: 50 };
   let allyCoordsBase = { x: 54, y: 34 };
   let oppCoordsBase = { x: 78, y: 48 };
 
-  if (/(bandeirinha|escanteio|linha de fundo|ponta|cruzamento|beira do campo)/i.test(combined)) {
+  if (moment.ballCoords) {
+    const bx = Math.max(8, Math.min(92, moment.ballCoords.x));
+    const by = Math.max(10, Math.min(90, moment.ballCoords.y));
+    const clampY = (y: number) => Math.max(10, Math.min(90, y));
+    const clampX = (x: number) => Math.max(8, Math.min(92, x));
+
+    if (moment.possession === 'away') {
+      // Marcando a bola do adversário
+      playerCoords = { x: clampX(bx - 5), y: clampY(by + (by < 50 ? 5 : -5)) };
+      allyCoordsBase = { x: clampX(bx - 12), y: clampY(50 + (by - 50) * 0.35) };
+      oppCoordsBase = { x: bx, y: by };
+    } else {
+      // Com a posse no setor real da bola
+      playerCoords = { x: bx, y: by };
+      allyCoordsBase = {
+        x: clampX(bx >= 68 ? bx + 6 : bx + 12),
+        y: clampY(by < 45 ? by + 24 : by - 24)
+      };
+      oppCoordsBase = { x: clampX(bx + 7), y: clampY(by + (by < 50 ? 4 : -4)) };
+    }
+  } else if (/(bandeirinha|escanteio|linha de fundo|ponta|cruzamento|beira do campo)/i.test(combined)) {
     zoneLabel = /bandeirinha|escanteio/i.test(combined) ? 'Bandeirinha de Escanteio' : 'Corredor Lateral · Ataque';
     playerCoords = /bandeirinha|escanteio/i.test(combined) ? { x: 86, y: 18 } : { x: 78, y: 80 };
     allyCoordsBase = { x: 78, y: 46 };

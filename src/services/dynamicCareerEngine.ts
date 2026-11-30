@@ -33,6 +33,13 @@ export interface DecisionLineupContext {
   oppGk?: string;
   oppDef?: string;
   allyName?: string;
+  pitchZone?: {
+    zoneId?: string;
+    zoneLabel: string;
+    x: number;
+    y: number;
+    possession: 'home' | 'away';
+  };
 }
 
 /**
@@ -55,6 +62,17 @@ ESCALAÇÕES EM CAMPO AGORA (USE NOMES REAIS):
 - Adversários no ${opponent.shortName}: Goleiro ${lineupContext.oppGk || 'Goleiro rival'}, Marcação direta ${lineupContext.oppDef || 'Zagueiro'}, Outros: ${(lineupContext.awayNames || []).slice(0, 5).join(', ')}`
     : '';
 
+  const pz = lineupContext?.pitchZone;
+  const zoneBlock = pz
+    ? `
+LOCALIZAÇÃO EXATA DA BOLA NO MAPA AGORA (RESPEITE OBRIGATORIAMENTE):
+- Zona do gramado: ${pz.zoneLabel} (eixo X=${pz.x}/100 onde 0=seu gol e 100=gol rival; Y=${pz.y}/100)
+- Posse atual: ${pz.possession === 'home' ? `COM SEU CLUBE (${player.currentClub})` : `COM O ADVERSÁRIO (${opponent.shortName})`}
+- COERÊNCIA ESPACIAL RÍGIDA:
+  ${pz.possession === 'away' ? `* A bola é do ${opponent.shortName}: crie um lance DEFENSIVO ou de PRESSÃO/DESARME (não invente chute seu ao gol agora).` : ''}
+  ${pz.x < 35 ? `* A bola está no SEU CAMPO DE DEFESA: crie um lance de marcação, proteção de área, recuo ou saída sob pressão — NUNCA crie lateral ofensivo ou finalização perto da área rival.` : pz.x >= 68 ? `* A bola está no ÚLTIMO TERÇO DE ATAQUE: agora cabem cruzamentos, dribles na área, lateral ofensivo rápido ou finalizações.` : `* A bola está no MEIO-CAMPO: crie construção tática, quebra de linhas, transição ou combate no setor central.`}`
+    : '';
+
   const prompt = `Você é o gerador de lances e decisões táticas de um jogo RPG de futebol realista no Brasil (estilo Football Manager + EA Sports FC).
 Crie um lance capital de jogo no minuto ${minute}' da partida entre ${player.currentClub} (${score.home}) x (${score.away}) ${opponent.name}.
 
@@ -64,7 +82,7 @@ PERFIL DO JOGADOR:
 - Estilo/Arquétipo: ${player.playStyleName || getPositionDisplayLabel(player.position)}
 - Idade: ${player.age} anos | OVR: ${player.ovr}
 - Atributos principais: Finalização ${player.attributes.finalization}, Passe ${player.attributes.passing}, Drible ${player.attributes.dribbling}, Visão ${player.attributes.vision}, Físico ${player.attributes.physical}, Velocidade ${player.attributes.pace}, Defesa ${player.attributes.defense}.
-${lineupBlock}
+${lineupBlock}${zoneBlock}
 
 ${dossier}
 
@@ -126,6 +144,10 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
       contextTitle: parsed.contextTitle || `Lance Decisivo aos ${minute}'`,
       scoreBefore: score,
       situationText: parsed.situationText || `A bola queima nos pés de ${player.surname} no minuto ${minute}!`,
+      zoneId: pz?.zoneId,
+      zoneLabel: pz?.zoneLabel,
+      ballCoords: pz ? { x: pz.x, y: pz.y } : undefined,
+      possession: pz?.possession,
       options: parsed.options.slice(0, 4).map((opt: any, idx: number) => {
         const sanitizedImpact =
           opt.successImpact === 'goal' || opt.successImpact === 'assist' || opt.successImpact === 'great_play'
@@ -150,8 +172,23 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
     };
   }
 
-  // Fallback Inteligente Procedural Instantâneo
-  return createContextualMoment(player, opponent, minute, score, usedScenarioKeys);
+  // Fallback Inteligente Procedural Instantâneo alinhado à zona do mapa
+  return createContextualMoment(
+    player,
+    opponent,
+    minute,
+    score,
+    usedScenarioKeys,
+    pz
+      ? {
+          x: pz.x,
+          y: pz.y,
+          possession: pz.possession,
+          zoneId: (pz.zoneId as any) || 'midfield_center',
+          zoneLabel: pz.zoneLabel
+        }
+      : undefined
+  );
 }
 
 export interface AIOutcomeNarration {

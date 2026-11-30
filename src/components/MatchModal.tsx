@@ -53,6 +53,12 @@ import {
   updateCompetitorFormFromLineup,
 } from '../services/playingTimeService';
 import {
+  advanceLivePitchState,
+  classifyBallZone,
+  computePostPlayBallState,
+  LivePitchState,
+} from '../services/pitchZoneEngine';
+import {
   buildAmbientGoalNarration,
   buildImmersivePlayBreakdown,
   getMomentFieldContext,
@@ -176,6 +182,14 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   }, [player.position, playerClub.formation]);
   const [ballCoords, setBallCoords] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
   const [isBallWithPlayer, setIsBallWithPlayer] = useState(false);
+  const initialLivePitch: LivePitchState = {
+    x: 50,
+    y: 50,
+    possession: 'home',
+    ...classifyBallZone(50, 50, 'home')
+  };
+  const [livePitchState, setLivePitchState] = useState<LivePitchState>(initialLivePitch);
+  const livePitchStateRef = useRef<LivePitchState>(initialLivePitch);
 
   // Feed de Comentários / Lances Minuto a Minuto
   const [commentaryFeed, setCommentaryFeed] = useState<MatchCommentaryItem[]>([]);
@@ -428,7 +442,20 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       { home: playerScoreRef.current, away: opponentScoreRef.current },
       usedScenarioKeys.current,
       apiKey,
-      { homeNames, awayNames, oppGk, oppDef, allyName }
+      {
+        homeNames,
+        awayNames,
+        oppGk,
+        oppDef,
+        allyName,
+        pitchZone: {
+          zoneId: livePitchStateRef.current.zoneId,
+          zoneLabel: livePitchStateRef.current.zoneLabel,
+          x: livePitchStateRef.current.x,
+          y: livePitchStateRef.current.y,
+          possession: livePitchStateRef.current.possession
+        }
+      }
     ).then(aiMoment => {
       if (!cancelled && aiMoment && aiMoment.id.startsWith('ai_moment_')) {
         prefetchedAIMomentRef.current = { minute: targetMin, moment: aiMoment };
@@ -553,8 +580,20 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           momentMinutesRef.current = momentMinutesRef.current.filter(m => m !== nextMin);
           setMomentMinutes(momentMinutesRef.current);
 
-          // GERA O MOMENTO DINAMICAMENTE COM O PLACAR REAL E EXATO DESTE SEGUNDO (Usa IA pré-carregada se pronta!)
+          // GERA O MOMENTO DINAMICAMENTE COM O PLACAR REAL E A ZONA REAL DO MAPA (Usa IA pré-carregada se pronta!)
           const prefetched = prefetchedAIMomentRef.current;
+          const momentPitchState =
+            prefetched && prefetched.minute === nextMin
+              ? livePitchStateRef.current
+              : advanceLivePitchState(
+                  livePitchStateRef.current,
+                  matchOdds?.homeWinProb || 50,
+                  nextMin,
+                  player.position
+                );
+          livePitchStateRef.current = momentPitchState;
+          setLivePitchState(momentPitchState);
+
           const dynamicMoment = (prefetched && prefetched.minute === nextMin)
             ? { ...prefetched.moment, minute: nextMin, scoreBefore: { home: playerScoreRef.current, away: opponentScoreRef.current } }
             : createContextualMoment(
@@ -562,7 +601,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                 opponent,
                 nextMin,
                 { home: playerScoreRef.current, away: opponentScoreRef.current },
-                usedScenarioKeys.current
+                usedScenarioKeys.current,
+                momentPitchState,
+                { home: homeLineupRef.current, away: awayLineupRef.current }
               );
           if (prefetched?.minute === nextMin) {
             prefetchedAIMomentRef.current = null;
@@ -733,9 +774,15 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           ]);
         }
 
-        // Movimentação dinâmica da bola pelo campo durante o minuto
-        let newX = Math.floor(Math.random() * 60) + 20;
-        let newY = Math.floor(Math.random() * 60) + 20;
+        // Movimentação orgânica e tática da bola pelo campo (com posse e zona) durante o minuto
+        const nextPitch = advanceLivePitchState(
+          livePitchStateRef.current,
+          matchOdds?.homeWinProb || 50,
+          nextMin,
+          player.position
+        );
+        livePitchStateRef.current = nextPitch;
+        setLivePitchState(nextPitch);
 
         // Intervalo do 1º Tempo (45')
         if (nextMin === 45) {
@@ -757,7 +804,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           return 90;
         }
 
-        setBallCoords({ x: newX, y: newY });
+        setBallCoords({ x: nextPitch.x, y: nextPitch.y });
         setIsBallWithPlayer(false);
         return nextMin;
       });
@@ -882,8 +929,27 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         }
       }
 
-      // GERA O MOMENTO COM O PLACAR REAL ATUALIZADO (Usa lance do Gemini pré-carregado se pronto!)
+      // GERA O MOMENTO COM O PLACAR E A ZONA DO MAPA ATUALIZADOS (Usa lance do Gemini pré-carregado se pronto!)
       const prefetched = prefetchedAIMomentRef.current;
+      let skipPitch = advanceLivePitchState(
+        livePitchStateRef.current,
+        matchOdds?.homeWinProb || 50,
+        nextTargetMin,
+        player.position
+      );
+      if (!(prefetched && prefetched.moment.id.startsWith('ai_moment_'))) {
+        skipPitch = advanceLivePitchState(
+          skipPitch,
+          matchOdds?.homeWinProb || 50,
+          nextTargetMin,
+          player.position
+        );
+      } else {
+        skipPitch = livePitchStateRef.current;
+      }
+      livePitchStateRef.current = skipPitch;
+      setLivePitchState(skipPitch);
+
       const dynamicMoment = (prefetched && prefetched.moment.id.startsWith('ai_moment_'))
         ? { ...prefetched.moment, minute: nextTargetMin, scoreBefore: { home: updatedHome, away: updatedAway } }
         : createContextualMoment(
@@ -891,7 +957,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             opponent,
             nextTargetMin,
             { home: updatedHome, away: updatedAway },
-            usedScenarioKeys.current
+            usedScenarioKeys.current,
+            skipPitch,
+            { home: homeLineupRef.current, away: awayLineupRef.current }
           );
       if (prefetched) {
         prefetchedAIMomentRef.current = null;
@@ -1255,6 +1323,17 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         board: prev.board + boardBonusFinal
       }));
     }
+
+    const mappedImpact: 'goal' | 'assist' | 'great_play' | 'neutral' | 'mistake' =
+      result.impact === 'goal' || result.impact === 'assist' || result.impact === 'great_play'
+        ? result.impact
+        : result.success
+        ? 'great_play'
+        : 'mistake';
+    const postPitch = computePostPlayBallState(livePitchStateRef.current, mappedImpact, result.success);
+    livePitchStateRef.current = postPitch;
+    setLivePitchState(postPitch);
+    setBallCoords({ x: postPitch.x, y: postPitch.y });
 
     startPlayReplay(breakdown, celebrationFn);
 
@@ -2003,6 +2082,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                         : null
                     }
                     fieldContext={stage === 'decision_prompt' ? activeFieldContext : null}
+                    possession={activeMoment?.possession || livePitchState.possession}
+                    liveZoneLabel={stage === 'simulating' ? livePitchState.zoneLabel : null}
                   />
 
                   <div className="flex items-center justify-between pt-2.5 text-xs">

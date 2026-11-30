@@ -20,6 +20,8 @@ interface MatchPitchRadarProps {
   activeKeyframe?: PitchKeyframe | null;
   liveCaption?: string | null;
   fieldContext?: MomentFieldContext | null;
+  possession?: 'home' | 'away';
+  liveZoneLabel?: string | null;
 }
 
 interface FormationSlot {
@@ -260,6 +262,8 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
   activeKeyframe = null,
   liveCaption = null,
   fieldContext = null,
+  possession = 'home',
+  liveZoneLabel = null,
 }) => {
   // 1. Slots oficiais da formação do time da casa (11 vagas)
   const homeTemplate = FORMATION_TEMPLATES[homeFormation] || FORMATION_TEMPLATES['4-3-3'];
@@ -267,7 +271,20 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
   // 2. Encontra qual vaga é a SUA na formação do time
   const playerSlotIndex = matchPlayerSlotIndex(homeTemplate, playerPosition);
   const playerSlot = homeTemplate[playerSlotIndex];
-  const basePlayerCoords = { x: playerSlot.x, y: playerSlot.y };
+
+  // Movimento coletivo realista de bloco acompanhando a bola no gramado
+  const rawBall = activeKeyframe?.ball || ballCoords;
+  const ballShiftX = Math.max(-18, Math.min(20, (rawBall.x - 50) * 0.44 + (possession === 'home' ? 3 : -3)));
+  const clampCoord = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+
+  const dynamicUserX = playerSlot.pos === 'GOL'
+    ? clampCoord(playerSlot.x + ballShiftX * 0.12, 6, 14)
+    : clampCoord(playerSlot.x + ballShiftX * 0.9, 12, 92);
+  const dynamicUserY = playerSlot.pos === 'GOL'
+    ? clampCoord(50 + (rawBall.y - 50) * 0.12, 42, 58)
+    : clampCoord(playerSlot.y + (rawBall.y - playerSlot.y) * 0.14, 10, 90);
+
+  const basePlayerCoords = { x: dynamicUserX, y: dynamicUserY };
   const playerCoords = activeKeyframe?.playerPos || fieldContext?.playerCoords || basePlayerCoords;
   const effectiveBallCoords = activeKeyframe?.ball || (isBallWithPlayer ? playerCoords : ballCoords);
 
@@ -283,16 +300,41 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
       ? '#fbbf24'
       : '#38bdf8';
 
-  // 3. Os companheiros são EXATAMENTE as outras 10 vagas do time (10 companheiros + 1 você = 11 jogadores!)
-  const teammates = homeTemplate.filter((_, idx) => idx !== playerSlotIndex);
+  // 3. Os 10 companheiros deslocam o bloco conforme a altura e o lado da bola
+  const teammates = homeTemplate
+    .filter((_, idx) => idx !== playerSlotIndex)
+    .map(slot => {
+      if (slot.pos === 'GOL') {
+        return {
+          ...slot,
+          x: clampCoord(slot.x + ballShiftX * 0.12, 6, 14),
+          y: clampCoord(50 + (effectiveBallCoords.y - 50) * 0.12, 42, 58)
+        };
+      }
+      return {
+        ...slot,
+        x: clampCoord(slot.x + ballShiftX, 13, 91),
+        y: clampCoord(slot.y + (effectiveBallCoords.y - slot.y) * 0.15, 10, 90)
+      };
+    });
 
-  // 4. Time adversário (EXATAMENTE 11 jogadores espelhados no campo de ataque)
+  // 4. Os 11 adversários basculam em bloco acompanhando a bola
   const awayTemplate = FORMATION_TEMPLATES[awayFormation] || FORMATION_TEMPLATES['4-3-3'];
-  const opponents = awayTemplate.map(slot => ({
-    ...slot,
-    x: 100 - slot.x, // Espelhamento horizontal de campo
-    y: slot.y
-  }));
+  const opponents = awayTemplate.map(slot => {
+    const mirroredX = 100 - slot.x;
+    if (slot.pos === 'GOL') {
+      return {
+        ...slot,
+        x: clampCoord(mirroredX + ballShiftX * 0.12, 86, 94),
+        y: clampCoord(50 + (effectiveBallCoords.y - 50) * 0.12, 42, 58)
+      };
+    }
+    return {
+      ...slot,
+      x: clampCoord(mirroredX + ballShiftX * 0.88, 10, 89),
+      y: clampCoord(slot.y + (effectiveBallCoords.y - slot.y) * 0.18, 10, 90)
+    };
+  });
 
   return (
     <div className="relative w-full h-36 sm:h-44 bg-[#0e2113] rounded-2xl border border-emerald-700/60 shadow-inner overflow-hidden select-none">
@@ -533,8 +575,8 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
         </div>
       )}
 
-      {/* Ticker Ao Vivo da Jogada na Base do Gramado */}
-      {liveCaption && (
+      {/* Ticker Ao Vivo da Jogada ou Posse/Zona na Base do Gramado */}
+      {liveCaption ? (
         <div className="absolute bottom-1.5 inset-x-2 z-30 pointer-events-none flex justify-center">
           <div className="bg-black/85 backdrop-blur-md border border-white/15 rounded-lg px-2.5 py-1 flex items-center gap-1.5 max-w-full shadow-lg">
             {activeKeyframe?.phaseLabel && (
@@ -547,7 +589,18 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
             </span>
           </div>
         </div>
-      )}
+      ) : liveZoneLabel ? (
+        <div className="absolute bottom-1.5 right-2 z-20 pointer-events-none flex items-center gap-1.5 bg-black/80 backdrop-blur-md border border-white/10 rounded-full px-2.5 py-0.5 shadow-md">
+          <span className={`w-1.5 h-1.5 rounded-full ${possession === 'home' ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400 animate-pulse'}`} />
+          <span className="text-[9px] font-black uppercase tracking-wide text-slate-200 whitespace-nowrap">
+            Posse: {possession === 'home' ? homeTeamName : awayTeamName}
+          </span>
+          <span className="text-slate-600 text-[9px]">•</span>
+          <span className="text-[9px] font-semibold text-emerald-300 truncate max-w-[165px]">
+            {liveZoneLabel}
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 };

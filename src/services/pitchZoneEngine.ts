@@ -1,0 +1,1621 @@
+import {
+  Club,
+  MatchDecisionMoment,
+  MatchDecisionOption,
+  MatchLineupPlayer,
+  PlayerProfile,
+  Position,
+  RealPlayer
+} from '../types';
+
+export type PitchZoneId =
+  | 'defensive_box'
+  | 'defensive_flank'
+  | 'midfield_build'
+  | 'midfield_center'
+  | 'midfield_flank'
+  | 'attacking_flank'
+  | 'attacking_box';
+
+export interface LivePitchState {
+  x: number; // 0 (seu gol) -> 100 (gol adversário)
+  y: number; // 0 (topo / esquerda ofensiva) -> 100 (base / direita ofensiva)
+  possession: 'home' | 'away'; // home = clube do jogador
+  zoneId: PitchZoneId;
+  zoneLabel: string;
+}
+
+const RECENT_SCENARIOS_STORAGE_KEY = 'craque_recent_pitch_scenarios_v1';
+const MAX_GLOBAL_RECENT_SCENARIOS = 14;
+let inMemoryRecentScenarios: string[] = [];
+
+export function getRecentGlobalScenarios(): string[] {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const raw = sessionStorage.getItem(RECENT_SCENARIOS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          inMemoryRecentScenarios = parsed.filter((item): item is string => typeof item === 'string');
+        }
+      }
+    }
+  } catch {
+    // fallback silencioso para ambientes sem sessionStorage
+  }
+  return [...inMemoryRecentScenarios];
+}
+
+export function rememberGlobalScenario(key: string): void {
+  const current = getRecentGlobalScenarios().filter(item => item !== key);
+  const next = [...current, key].slice(-MAX_GLOBAL_RECENT_SCENARIOS);
+  inMemoryRecentScenarios = next;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(RECENT_SCENARIOS_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // fallback silencioso
+  }
+}
+
+export function clearRecentGlobalScenarios(): void {
+  inMemoryRecentScenarios = [];
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(RECENT_SCENARIOS_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function classifyBallZone(
+  x: number,
+  y: number,
+  possession: 'home' | 'away'
+): { zoneId: PitchZoneId; zoneLabel: string } {
+  const cx = Math.max(0, Math.min(100, x));
+  const cy = Math.max(0, Math.min(100, y));
+
+  if (cx < 24 && cy >= 22 && cy <= 78) {
+    return {
+      zoneId: 'defensive_box',
+      zoneLabel:
+        possession === 'home'
+          ? 'Área Defensiva · Saída sob Pressão'
+          : 'Área Defensiva · Perigo Iminente'
+    };
+  }
+
+  if (cx < 35) {
+    return {
+      zoneId: 'defensive_flank',
+      zoneLabel:
+        possession === 'home'
+          ? 'Corredor Defensivo · Apoio na Saída'
+          : 'Corredor Defensivo · Duelo na Marcação'
+    };
+  }
+
+  if (cx >= 35 && cx < 68 && (cy < 24 || cy > 76)) {
+    return {
+      zoneId: 'midfield_flank',
+      zoneLabel:
+        possession === 'home'
+          ? 'Corredor Central · Progressão pela Ala'
+          : 'Corredor Central · Fechar Linha Lateral'
+    };
+  }
+
+  if (cx >= 35 && cx < 52) {
+    return {
+      zoneId: 'midfield_build',
+      zoneLabel:
+        possession === 'home'
+          ? 'Intermediária · Construção Tática'
+          : 'Intermediária · Bloco Compacto'
+    };
+  }
+
+  if (cx >= 52 && cx < 68) {
+    return {
+      zoneId: 'midfield_center',
+      zoneLabel:
+        possession === 'home'
+          ? 'Zona de Criação · Entrelinhas'
+          : 'Meio-Campo · Combate na Transição'
+    };
+  }
+
+  if (cx >= 68 && (cy < 26 || cy > 74)) {
+    return {
+      zoneId: 'attacking_flank',
+      zoneLabel:
+        possession === 'home'
+          ? 'Último Terço · Linha de Fundo'
+          : 'Terço Ofensivo · Pressão Alta na Saída'
+    };
+  }
+
+  return {
+    zoneId: 'attacking_box',
+    zoneLabel:
+      possession === 'home'
+        ? 'Zona de Decisão · Entrada da Área'
+        : 'Pressão Alta · Boca da Área Rival'
+  };
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+export function advanceLivePitchState(
+  prev: LivePitchState,
+  homeWinProb: number,
+  minute: number,
+  playerPosition?: Position
+): LivePitchState {
+  const probEdge = (clamp(homeWinProb, 15, 85) - 50) / 100;
+  const keepThreshold =
+    prev.possession === 'home' ? 0.66 + probEdge * 0.25 : 0.64 - probEdge * 0.25;
+
+  const possession: 'home' | 'away' =
+    Math.random() < keepThreshold ? prev.possession : prev.possession === 'home' ? 'away' : 'home';
+
+  const forwardPush = possession === 'home' ? 5 + Math.random() * 13 : -(5 + Math.random() * 13);
+  const lateralJitter = (Math.random() - 0.5) * 32;
+
+  let targetY = prev.y + lateralJitter;
+  if (playerPosition && Math.random() < 0.28) {
+    if (playerPosition === 'LE' || playerPosition === 'PE') {
+      targetY = 14 + Math.random() * 18;
+    } else if (playerPosition === 'LD' || playerPosition === 'PD') {
+      targetY = 68 + Math.random() * 18;
+    } else {
+      targetY = 34 + Math.random() * 32;
+    }
+  }
+
+  const lateGameStretch = minute >= 75 ? (possession === 'home' ? 5 : -5) : 0;
+  const nextX = clamp(Math.round(prev.x + forwardPush + lateGameStretch), 8, 93);
+  const nextY = clamp(Math.round(targetY), 10, 90);
+
+  const classified = classifyBallZone(nextX, nextY, possession);
+  return {
+    x: nextX,
+    y: nextY,
+    possession,
+    zoneId: classified.zoneId,
+    zoneLabel: classified.zoneLabel
+  };
+}
+
+export function computePostPlayBallState(
+  prev: LivePitchState,
+  impact: 'goal' | 'assist' | 'great_play' | 'neutral' | 'mistake',
+  success: boolean
+): LivePitchState {
+  if (impact === 'goal' && success) {
+    const classified = classifyBallZone(50, 50, 'away');
+    return { x: 50, y: 50, possession: 'away', ...classified };
+  }
+
+  if (impact === 'mistake' && !success && prev.x <= 32) {
+    const classified = classifyBallZone(26, 48, 'home');
+    return { x: 26, y: 48, possession: 'home', ...classified };
+  }
+
+  let nextPossession: 'home' | 'away' = prev.possession;
+  let nextX = prev.x;
+  const nextY = clamp(Math.round(prev.y + (Math.random() - 0.5) * 16), 12, 88);
+
+  if (success) {
+    nextPossession = 'home';
+    nextX = clamp(Math.round(prev.x + 14 + Math.random() * 10), 20, 92);
+  } else {
+    nextPossession = 'away';
+    nextX = clamp(Math.round(prev.x - (10 + Math.random() * 12)), 10, 82);
+  }
+
+  const classified = classifyBallZone(nextX, nextY, nextPossession);
+  return {
+    x: nextX,
+    y: nextY,
+    possession: nextPossession,
+    ...classified
+  };
+}
+
+interface ZoneScenarioBlueprint {
+  key: string;
+  zones: PitchZoneId[];
+  possessions: ('home' | 'away')[];
+  preferredPositions?: Position[];
+  build: (ctx: {
+    player: PlayerProfile;
+    opponent: Club;
+    minute: number;
+    scoreBefore: { home: number; away: number };
+    pitchState: LivePitchState;
+    keyOppName: string;
+    keyMateName: string;
+    strikerName: string;
+    keeperName: string;
+    isGK: boolean;
+  }) => {
+    contextTitle: string;
+    situationText: string;
+    options: MatchDecisionOption[];
+  };
+}
+
+const FLANK_POSITIONS: Position[] = ['LE', 'LD', 'PE', 'PD'];
+const MID_POSITIONS: Position[] = ['VOL', 'MC', 'MEI', 'LE', 'LD'];
+const ATT_POSITIONS: Position[] = ['CA', 'PE', 'PD', 'MEI', 'MC'];
+
+function pickBestActor(
+  pool: MatchLineupPlayer[] | undefined,
+  preferredPositions: Position[],
+  fallbackName: string,
+  excludeName?: string
+): { name: string; position: string } {
+  if (pool && pool.length > 0) {
+    for (const pos of preferredPositions) {
+      const found = pool.find(p => p.position === pos && p.name !== excludeName && !p.isUserPlayer);
+      if (found) return { name: found.name, position: found.position };
+    }
+    const nonGk = pool.find(p => p.position !== 'GOL' && p.name !== excludeName && !p.isUserPlayer);
+    if (nonGk) return { name: nonGk.name, position: nonGk.position };
+  }
+  return { name: fallbackName, position: preferredPositions[0] || 'CA' };
+}
+
+const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
+  // ======================== 1. DEFENSIVE BOX (AWAY POSSESSION) ========================
+  {
+    key: 'def_box_cross_emergency',
+    zones: ['defensive_box'],
+    possessions: ['away'],
+    build: ({ player, opponent, keyOppName, keeperName, isGK }) => ({
+      contextTitle: `Perigo na Sua Área · Contra-Ataque do ${opponent.shortName}`,
+      situationText: isGK
+        ? `${keyOppName} recebe livre na pequena área após cruzamento rasteiro! A zaga parou e o chute sai à queima-roupa na sua direção!`
+        : `${keyOppName} aparece nas costas da zaga dentro da sua área e prepara o chute cruzado contra ${keeperName}! Todo o setor defensivo precisa reagir em milissegundos.`,
+      options: [
+        {
+          id: 'opt1',
+          label: isGK ? 'Fechar o ângulo no reflexo puro!' : 'Dar o carrinho cirúrgico no tempo exato da bola!',
+          description: 'Bloqueio heroico no limite da área para evitar o gol certo.',
+          actionType: 'desarme',
+          primaryStat: 'defense',
+          secondaryStat: 'physical',
+          risk: 'alto',
+          contextFit: 'ideal',
+          synergyArchetypes: ['zagueiro_xerife', 'lateral_defensivo', 'cao_de_guarda', 'goleiro_paredao'],
+          tacticalInsight: 'Corte limpo dentro da área que salva a defesa.',
+          successImpact: 'great_play',
+          successNarrative: 'Bloqueio monumental dentro da área! Você tirou o gol certo da boca do adversário!',
+          failureNarrative: 'Chegou um milésimo atrasado e o atacante conseguiu finalizar com perigo!'
+        },
+        {
+          id: 'opt2',
+          label: 'Fechar a linha de passe e empurrar para a linha de fundo',
+          description: 'Temporizar sem dar o bote seco para obrigar o erro adversário.',
+          actionType: 'posicionamento',
+          primaryStat: 'vision',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['zagueiro_construtor', 'volante_construtor', 'lateral_defensivo'],
+          tacticalInsight: 'Disciplina posicional que fecha o ângulo frontal do finalizador.',
+          successImpact: 'great_play',
+          successNarrative: 'Leitura impecável! Você tirou o ângulo de chute e matou a jogada!',
+          failureNarrative: 'Ele achou uma brecha mínima para concluir cruzado!'
+        },
+        {
+          id: 'opt3',
+          label: 'Chocar o corpo antes do giro do atacante',
+          description: 'Impor força física para desequilibrar o finalizador na dividida.',
+          actionType: 'dividida_firme',
+          primaryStat: 'physical',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['zagueiro_xerife', 'cao_de_guarda'],
+          tacticalInsight: 'Contato firme antes que o atacante consiga armar a perna.',
+          successImpact: 'great_play',
+          successNarrative: 'Imposição física limpa que tirou o adversário da jogada!',
+          failureNarrative: 'O contato foi forte demais e o juiz marcou falta perigosa na entrada da área!'
+        },
+        {
+          id: 'opt4',
+          label: 'Gritar a cobertura e organizar a linha defensiva',
+          description: `Comandar ${player.position === 'GOL' ? 'os zagueiros' : 'o setor'} em voz alta para fechar os espaços.`,
+          actionType: 'lideranca',
+          primaryStat: 'vision',
+          secondaryStat: 'defense',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Comunicação de vestiário dentro da pequena área.',
+          successImpact: 'great_play',
+          successNarrative: 'A defesa respondeu ao seu comando e travou a infiltração!',
+          failureNarrative: 'Faltou comunicação na pequena área e a bola sobrou viva!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'def_box_second_ball_scramble',
+    zones: ['defensive_box', 'defensive_flank'],
+    possessions: ['away'],
+    build: ({ opponent, keyOppName, keeperName }) => ({
+      contextTitle: `Bate-Rebate na Área contra o ${opponent.shortName}`,
+      situationText: `Escanteio venenoso do ${opponent.shortName}! ${keeperName} espalma no reflexo, mas a sobra fica viva na entrada da pequena área com ${keyOppName} armando a bomba!`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Antecipar o rebote e rebater de primeira!',
+          description: 'Explosão para chegar antes do atacante e limpar o perigo.',
+          actionType: 'desarme',
+          primaryStat: 'pace',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['lateral_defensivo', 'box_to_box', 'zagueiro_xerife'],
+          tacticalInsight: 'Reação mais rápida no rebote da pequena área.',
+          successImpact: 'great_play',
+          successNarrative: 'Você tirou a bola dos pés do atacante e isolou o perigo!',
+          failureNarrative: 'O atacante chegou meio passo antes no rebote!'
+        },
+        {
+          id: 'opt2',
+          label: 'Se jogar na frente da bola como escudo!',
+          description: 'Sacrifício puro para travar a finalização à queima-roupa.',
+          actionType: 'dividida_firme',
+          primaryStat: 'physical',
+          secondaryStat: 'defense',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['zagueiro_xerife', 'cao_de_guarda'],
+          tacticalInsight: 'Coragem tática para fechar o gol com o próprio corpo.',
+          successImpact: 'great_play',
+          successNarrative: 'Defesa salvadora no corpo! A torcida aplaude de pé!',
+          failureNarrative: 'A bola desviou no caminho e passou tirando tinta da trave!'
+        },
+        {
+          id: 'opt3',
+          label: 'Dominar com frieza e ligar o contra-ataque!',
+          description: 'Em vez de dar chutão, sair jogando com passe vertical limpo.',
+          actionType: 'passe',
+          primaryStat: 'passing',
+          secondaryStat: 'dribbling',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['zagueiro_construtor', 'lateral_ofensivo', 'volante_construtor', 'volante_construtor'],
+          tacticalInsight: 'Transforma defesa em contra-ataque fulminante.',
+          successImpact: 'assist',
+          successNarrative: 'Sangue frio absurdo! Você limpou a área e lançou o contra-ataque letal!',
+          failureNarrative: 'Pressão insana na saída — você perdeu a bola na boca da área!'
+        },
+        {
+          id: 'opt4',
+          label: 'Pedir calma e cobrar atenção da zaga',
+          description: 'Estabilizar o emocional do time no meio da pressão rival.',
+          actionType: 'lideranca',
+          primaryStat: 'vision',
+          secondaryStat: 'physical',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Controle emocional da última linha defensiva.',
+          successImpact: 'great_play',
+          successNarrative: 'Postura de xerife! O time respirou e retomou o controle!',
+          failureNarrative: 'O nervosismo seguiu rondando a área!'
+        }
+      ]
+    })
+  },
+
+  // ======================== 2. DEFENSIVE BOX (HOME POSSESSION) ========================
+  {
+    key: 'def_box_press_resistance',
+    zones: ['defensive_box'],
+    possessions: ['home'],
+    build: ({ player, opponent, keyOppName, keyMateName }) => ({
+      contextTitle: `Saída Sufocada pelo ${opponent.shortName}`,
+      situationText: `Você recebe na defesa perto da própria área com ${keyOppName} e mais dois atacantes do ${opponent.shortName} fechando todas as linhas de passe em bloco alto!`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Tabelar rápido de primeira com ${keyMateName}`,
+          description: 'Sair da pressão com passe curto inteligente sem rifar a posse.',
+          actionType: 'passe',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['lateral_ofensivo', 'volante_construtor', 'zagueiro_construtor', 'volante_construtor', 'camisa_10_maestro'],
+          tacticalInsight: 'Um-dois limpo para desmontar a pressão alta adversária.',
+          successImpact: 'great_play',
+          successNarrative: 'Triangulação limpa! A primeira linha de pressão do adversário foi quebrada!',
+          failureNarrative: 'O passe saiu curto e o adversário quase interceptou na entrada da área!'
+        },
+        {
+          id: 'opt2',
+          label: 'Cortar o marcador com finta curta na saída',
+          description: 'Arriscar o drible em espaço reduzido para abrir campo às costas.',
+          actionType: 'drible',
+          primaryStat: 'dribbling',
+          secondaryStat: 'pace',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Ousadia na zona defensiva que limpa todo o bloco rival se acertar.',
+          successImpact: 'great_play',
+          successNarrative: 'Finta de almanaque! Você deixou o atacante no vácuo e ganhou 30 metros!',
+          failureNarrative: 'Desarmado na saída de bola — susto gigante lá atrás!'
+        },
+        {
+          id: 'opt3',
+          label: 'Proteger a bola com o corpo e cavar a falta',
+          description: 'Malandragem defensiva para aliviar a pressão e ganhar respiro.',
+          actionType: 'malandragem',
+          primaryStat: 'physical',
+          secondaryStat: 'dribbling',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Proteção de corpo inteligente quando todas as linhas estão fechadas.',
+          successImpact: 'great_play',
+          successNarrative: 'Você girou o corpo no tempo certo e sofreu a falta que alivia toda a defesa!',
+          failureNarrative: 'O árbitro mandou seguir e você ficou sem ângulo de passe!'
+        },
+        {
+          id: 'opt4',
+          label: `Inverter de lado buscando ${player.position === 'LE' || player.position === 'PE' ? 'a direita livre' : 'o corredor oposto'}`,
+          description: 'Lançamento longo para escapar da armadilha de pressão.',
+          actionType: 'cruzamento',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_ofensivo', 'volante_construtor', 'zagueiro_construtor'],
+          tacticalInsight: 'Virada de jogo para atacar o lado fraco livre.',
+          successImpact: 'great_play',
+          successNarrative: 'Virada de jogo cirúrgica! Time inteiro respira e já pisa no ataque!',
+          failureNarrative: 'A inversão saiu mascada e morreu pela lateral!'
+        }
+      ]
+    })
+  },
+
+  // ======================== 3. DEFENSIVE FLANK (AWAY POSSESSION) ========================
+  {
+    key: 'def_flank_1v1_winger',
+    zones: ['defensive_flank'],
+    possessions: ['away'],
+    preferredPositions: ['LE', 'LD', 'ZAG', 'VOL'],
+    build: ({ player, opponent, keyOppName, keyMateName }) => ({
+      contextTitle: `Duelo 1x1 no Corredor Defensivo (${player.position})`,
+      situationText: `${keyOppName} recebe aberto no seu setor do campo defensivo e parte em velocidade tentando o drible para ganhar o fundo contra a defesa!`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Cercar sem dar bote seco, fechando o corte para dentro',
+          description: 'Leitura posicional para empurrar o ponta para fora e esperar cobertura.',
+          actionType: 'posicionamento',
+          primaryStat: 'defense',
+          secondaryStat: 'vision',
+          risk: 'baixo',
+          contextFit: 'ideal',
+          synergyArchetypes: ['lateral_defensivo', 'lateral_defensivo', 'zagueiro_xerife'],
+          tacticalInsight: 'No seu campo defensivo, cercar e fechar o corredor é a jogada mais segura.',
+          successImpact: 'great_play',
+          successNarrative: 'Marcação perfeita de manual! Você fechou os ângulos e forçou o recuo do adversário!',
+          failureNarrative: 'Ele fingiu que ia fora e cortou seco para dentro com perigo!'
+        },
+        {
+          id: 'opt2',
+          label: 'Acompanhar na passada e dar o bote limpo na bola',
+          description: 'Usar velocidade lateral para roubar a posse na linha do campo defensivo.',
+          actionType: 'desarme',
+          primaryStat: 'pace',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_defensivo', 'cao_de_guarda'],
+          tacticalInsight: 'Desarme limpo no corredor antes do cruzamento.',
+          successImpact: 'great_play',
+          successNarrative: 'Desarme limpo e cirúrgico na lateral! Posse retomada com classe!',
+          failureNarrative: 'Ele adiantou a bola na frente e passou na corrida!'
+        },
+        {
+          id: 'opt3',
+          label: 'Encurtar com tranco firme antes que ele embale',
+          description: 'Contato físico legal ombro a ombro para retomar na raça.',
+          actionType: 'dividida_firme',
+          primaryStat: 'physical',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_defensivo', 'zagueiro_xerife', 'cao_de_guarda'],
+          tacticalInsight: 'Força física no corredor defensivo antes da aceleração rival.',
+          successImpact: 'great_play',
+          successNarrative: 'Você ganhou no corpo e jogou o ponta direto para a linha lateral!',
+          failureNarrative: `Falta marcada na lateral para o ${opponent.shortName} levantar na área!`
+        },
+        {
+          id: 'opt4',
+          label: `Sinalizar para ${keyMateName} fechar a dobra no corredor`,
+          description: 'Organizar a cobertura dobrada para matar o mano a mano.',
+          actionType: 'lideranca',
+          primaryStat: 'vision',
+          secondaryStat: 'defense',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Superioridade numérica defensiva pelos lados.',
+          successImpact: 'great_play',
+          successNarrative: 'Dobra encaixada! Sem saída, o adversário acabou desarmado!',
+          failureNarrative: 'A dobra atrasou meio segundo e o cruzamento saiu!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'def_flank_throwin_under_press',
+    zones: ['defensive_flank'],
+    possessions: ['home'],
+    preferredPositions: FLANK_POSITIONS,
+    build: ({ player, opponent, keyOppName, keeperName, keyMateName }) => ({
+      contextTitle: `Lateral no Seu Campo · Saída Travada`,
+      situationText: `A bola sai no seu corredor defensivo (longe do ataque). O ${opponent.shortName} adianta a marcação com ${keyOppName} colado em ${keyMateName}. Como ${player.position}, uma cobrança precipitada aqui entrega a bola na boca da sua área!`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Segurar e recuar com segurança para ${keeperName} recomeçar`,
+          description: 'Frieza para evitar risco no campo de defesa e abrir o jogo pelo outro lado.',
+          actionType: 'retencao',
+          primaryStat: 'vision',
+          secondaryStat: 'passing',
+          risk: 'baixo',
+          contextFit: 'ideal',
+          synergyArchetypes: ['lateral_defensivo', 'volante_construtor', 'zagueiro_construtor'],
+          tacticalInsight: 'No terço defensivo, priorizar posse segura evita entregar contra-golpe.',
+          successImpact: 'great_play',
+          successNarrative: 'Decisão madura! Bola segura lá atrás e marcação adversária desmontada.',
+          failureNarrative: 'O recuo saiu pressionado e o goleiro teve que dar chutão!'
+        },
+        {
+          id: 'opt2',
+          label: 'Cobrar longo pela paralela buscando o pivô na intermediária',
+          description: 'Passe direto de desafogo para tirar o time do sufoco defensivo.',
+          actionType: 'passe',
+          primaryStat: 'passing',
+          secondaryStat: 'physical',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_ofensivo', 'volante_construtor'],
+          tacticalInsight: 'Desafogo pela linha lateral superando o bloco alto.',
+          successImpact: 'great_play',
+          successNarrative: 'Alívio imediato! A bola passou pela primeira linha e o time avançou!',
+          failureNarrative: 'O zagueiro deles subiu antes e retomou a posse no meio!'
+        },
+        {
+          id: 'opt3',
+          label: 'Receber no pé, proteger de costas e girar o marcador',
+          description: 'Qualidade técnica sob pressão ainda no campo de defesa.',
+          actionType: 'drible',
+          primaryStat: 'dribbling',
+          secondaryStat: 'physical',
+          risk: 'alto',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Giro técnico arriscado no campo próprio — só funciona com alto controle.',
+          successImpact: 'great_play',
+          successNarrative: 'Giro elegante na lateral! Você transformou sufoco em transição!',
+          failureNarrative: 'Pressionado contra a linha, acabou cedendo novo lateral!'
+        },
+        {
+          id: 'opt4',
+          label: 'Controlar o relógio e esperar o time se alinhar',
+          description: 'Ganhar segundos preciosos enquanto os volantes se aproximam da linha.',
+          actionType: 'catimba',
+          primaryStat: 'vision',
+          secondaryStat: 'physical',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Gerenciamento de tempo e linhas defensivas.',
+          successImpact: 'great_play',
+          successNarrative: 'Esfriou o ímpeto adversário e recompôs toda a defesa!',
+          failureNarrative: 'O árbitro apressou a cobrança com cara fechada!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'def_flank_counter_spring',
+    zones: ['defensive_flank'],
+    possessions: ['home'],
+    build: ({ opponent, strikerName, keyMateName }) => ({
+      contextTitle: `Avenida Aberta na Transição Defensiva`,
+      situationText: `Você retoma a bola ainda no seu campo defensivo e percebe que o lateral adversário do ${opponent.shortName} ficou espetado no ataque! Há espaço aberto nas costas para acelerar a saída.`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Arrancar em velocidade quebrando a primeira linha!',
+          description: 'Condução agressiva saindo da defesa para ganhar campo.',
+          actionType: 'drible',
+          primaryStat: 'pace',
+          secondaryStat: 'dribbling',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['lateral_ofensivo', 'ponta_velocista', 'ponta_driblador'],
+          tacticalInsight: 'Com campo aberto na transição, velocidade pela ala quebra o time rival.',
+          successImpact: 'great_play',
+          successNarrative: 'Arrancada fulminante! Você atravessou o meio-campo em três segundos!',
+          failureNarrative: 'O volante adversário fez a cobertura e travou a arrancada!'
+        },
+        {
+          id: 'opt2',
+          label: `Lançar direto em profundidade para ${strikerName}`,
+          description: 'Bola esticada nas costas da linha alta do adversário.',
+          actionType: 'passe',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_ofensivo', 'volante_construtor', 'camisa_10_maestro', 'volante_construtor'],
+          tacticalInsight: 'Ligação direta precisa nas costas da última linha.',
+          successImpact: 'assist',
+          successNarrative: 'Passe de cinema nas costas da zaga! Jogadaça iniciada lá atrás!',
+          failureNarrative: 'Força demais no lançamento — a bola correu para o goleiro deles!'
+        },
+        {
+          id: 'opt3',
+          label: `Apoiar curto em ${keyMateName} e esperar o bloco subir`,
+          description: 'Avançar com posse controlada mantendo segurança defensiva.',
+          actionType: 'retencao',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          synergyArchetypes: ['lateral_defensivo', 'zagueiro_construtor'],
+          tacticalInsight: 'Progressão segura mantendo todo o time compacto.',
+          successImpact: 'great_play',
+          successNarrative: 'Progressão segura mantendo todo o time compacto!',
+          failureNarrative: 'A demora deu tempo para a marcação fechar!'
+        },
+        {
+          id: 'opt4',
+          label: 'Adiantar a bola e forçar falta tática com cartão',
+          description: 'Ganhar vantagem disciplinar aproveitando o espaço na transição.',
+          actionType: 'malandragem',
+          primaryStat: 'pace',
+          secondaryStat: 'physical',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Força o marcador atrasado a cometer falta na transição.',
+          successImpact: 'great_play',
+          successNarrative: 'Falta tática sofrida e amarelo para o rival! Baita vantagem!',
+          failureNarrative: 'Você acabou saindo com bola e tudo pela linha lateral!'
+        }
+      ]
+    })
+  },
+
+  // ======================== 4. MIDFIELD FLANK (BOTH POSSESSIONS) ========================
+  {
+    key: 'mid_flank_sideline_control',
+    zones: ['midfield_flank'],
+    possessions: ['home'],
+    build: ({ player, opponent, keyMateName, strikerName }) => ({
+      contextTitle: `Lateral no Meio-Campo · Controle & Progressão`,
+      situationText: `A bola sai na faixa central da lateral. O ${opponent.shortName} está postado no meio-campo — aqui o objetivo é construir vantagem para entrar no último terço.`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Cobrar em ${keyMateName} e passar por trás para tabelar`,
+          description: 'Movimentação de aproximação e ultrapassagem no corredor central.',
+          actionType: 'passe',
+          primaryStat: 'passing',
+          secondaryStat: 'pace',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['lateral_ofensivo', 'volante_construtor', 'lateral_ofensivo', 'camisa_10_maestro', 'box_to_box'],
+          tacticalInsight: 'Tabela rápida na linha central abre o corredor do ataque.',
+          successImpact: 'great_play',
+          successNarrative: 'Tabela bem executada que ganhou o corredor do ataque!',
+          failureNarrative: 'A devolução ficou curta e travou a progressão!'
+        },
+        {
+          id: 'opt2',
+          label: 'Gesticular e orientar o posicionamento dos companheiros',
+          description: `Como ${player.position}, orientar os volantes a adiantarem a linha de pressão.`,
+          actionType: 'lideranca',
+          primaryStat: 'vision',
+          secondaryStat: 'physical',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Liderança tática que organiza o bloco no setor central.',
+          successImpact: 'great_play',
+          successNarrative: 'Liderança tática! O time subiu compacto e empurrou o rival!',
+          failureNarrative: 'O time demorou a reagir ao comando no meio!'
+        },
+        {
+          id: 'opt3',
+          label: 'Chamar a torcida erguendo os braços na linha lateral!',
+          description: 'Inflamar a arquibancada para empurrar o time rumo ao ataque.',
+          actionType: 'torcida',
+          primaryStat: 'physical',
+          secondaryStat: 'vision',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Energia anímica que contagia os companheiros na etapa decisiva.',
+          successImpact: 'great_play',
+          successNarrative: 'O estádio explodiu junto com você e o time cresceu no jogo!',
+          failureNarrative: 'A torcida cantou, mas o adversário esfriou o ritmo do lance!'
+        },
+        {
+          id: 'opt4',
+          label: `Lançar na diagonal para ${strikerName} dominar no ataque`,
+          description: 'Quebra de linha buscando o pivô no terço ofensivo.',
+          actionType: 'cruzamento',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_ofensivo', 'volante_construtor', 'camisa_10_maestro'],
+          tacticalInsight: 'Bola diagonal para acelerar a transição ofensiva.',
+          successImpact: 'assist',
+          successNarrative: 'Bola teleguiada no peito do companheiro já dentro da zona ofensiva!',
+          failureNarrative: 'O zagueiro antecipou a diagonal pelo alto!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'mid_flank_transition_stop',
+    zones: ['midfield_flank'],
+    possessions: ['away'],
+    build: ({ opponent, keyOppName }) => ({
+      contextTitle: `Contra-Ataque pelo Corredor · Bloqueio Tático`,
+      situationText: `O ${opponent.shortName} recupera no meio e tenta esticar velocidade pela faixa lateral com ${keyOppName}! Se ele vencer esse espaço, chega inteiro no terço final.`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Encurtar a distância e travar no bote certeiro!',
+          description: 'Atacar a bola no momento em que o adversário baixa a cabeça.',
+          actionType: 'desarme',
+          primaryStat: 'defense',
+          secondaryStat: 'pace',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['lateral_defensivo', 'cao_de_guarda', 'box_to_box'],
+          tacticalInsight: 'Corte limpo no meio antes do adversário pisar na entrada da área.',
+          successImpact: 'great_play',
+          successNarrative: 'Bote limpo e recuperação instantânea no meio-campo!',
+          failureNarrative: 'Ele tocou antes do bote e deu sequência à transição!'
+        },
+        {
+          id: 'opt2',
+          label: 'Acompanhar lateralmente fechando o passe pelo meio',
+          description: 'Retardar o contragolpe para a zaga se recompor atrás.',
+          actionType: 'posicionamento',
+          primaryStat: 'vision',
+          secondaryStat: 'defense',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_defensivo', 'volante_construtor'],
+          tacticalInsight: 'Temporização inteligente para ganhar tempo defensivo.',
+          successImpact: 'great_play',
+          successNarrative: 'Temporização perfeita! O contra-ataque perdeu força e foi neutralizado!',
+          failureNarrative: 'Ele conseguiu cavar espaço para a inversão!'
+        },
+        {
+          id: 'opt3',
+          label: 'Matar o contra-ataque com falta tática longe da área',
+          description: 'Parar o lance no meio antes que vire perigo real.',
+          actionType: 'catimba',
+          primaryStat: 'physical',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Falta tática cirúrgica no meio-campo para estancar transição.',
+          successImpact: 'great_play',
+          successNarrative: 'Falta tática inteligente no meio — zerou a transição sem punição grave!',
+          failureNarrative: 'O árbitro deu vantagem ou aplicou advertência severa!'
+        },
+        {
+          id: 'opt4',
+          label: 'Disputar na força bruta ombro a ombro',
+          description: 'Ganhar na imposição física pela linha lateral.',
+          actionType: 'dividida_firme',
+          primaryStat: 'physical',
+          secondaryStat: 'pace',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['cao_de_guarda', 'zagueiro_xerife'],
+          tacticalInsight: 'Duelo de corpo para retomar a posse no corredor.',
+          successImpact: 'great_play',
+          successNarrative: 'Atropelo limpo! Você retomou a bola sob aplausos!',
+          failureNarrative: 'Ele escapou do contato e seguiu avançando!'
+        }
+      ]
+    })
+  },
+
+  // ======================== 5. MIDFIELD BUILD (BOTH POSSESSIONS) ========================
+  {
+    key: 'mid_build_block_breaker',
+    zones: ['midfield_build'],
+    possessions: ['home'],
+    build: ({ opponent, keyOppName, keyMateName, strikerName }) => ({
+      contextTitle: `Construção na Intermediária · Bloco Fechado`,
+      situationText: `O ${opponent.shortName} baixou duas linhas de quatro na altura do meio-campo e ${keyOppName} fecha seu lado forte. O jogo pede paciência ou um passe que rompa a marcação.`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Puxar a marcação e achar ${strikerName} nas entrelinhas`,
+          description: 'Passe vertical rasteiro entre os dois volantes adversários.',
+          actionType: 'passe',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['camisa_10_maestro', 'volante_construtor', 'lateral_ofensivo', 'volante_construtor'],
+          tacticalInsight: 'Passe que rompe linhas quebra o bloco fechado sem precisar de drible.',
+          successImpact: 'assist',
+          successNarrative: 'Passe cirúrgico que fura a linha de meio-campo e deixa o ataque cara a cara!',
+          failureNarrative: 'Passe interceptado pelo volante na intermediária!'
+        },
+        {
+          id: 'opt2',
+          label: 'Conduzir para cima do marcador e quebrar a linha no drible',
+          description: 'Atrair dois marcadores para abrir espaço no corredor.',
+          actionType: 'drible',
+          primaryStat: 'dribbling',
+          secondaryStat: 'pace',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['camisa_10_maestro', 'box_to_box'],
+          tacticalInsight: 'Condução vertical para desencaixar a marcação por zona.',
+          successImpact: 'great_play',
+          successNarrative: 'Corte seco no meio-campo! Você deixou dois para trás!',
+          failureNarrative: 'Ficou preso no funil de marcadores!'
+        },
+        {
+          id: 'opt3',
+          label: `Girar a posse com ${keyMateName} e fazer a bola rodar`,
+          description: 'Desgastar o bloco adversário invertendo o ritmo com calma.',
+          actionType: 'retencao',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          synergyArchetypes: ['volante_construtor', 'lateral_defensivo'],
+          tacticalInsight: 'Posse paciente até abrir a brecha certa.',
+          successImpact: 'great_play',
+          successNarrative: 'Posse madura! O adversário começa a abrir buracos pelo desgaste.',
+          failureNarrative: 'O ritmo caiu demais e o rival seguiu confortável!'
+        },
+        {
+          id: 'opt4',
+          label: 'Mudar o corredor com lançamento aberto na ponta oposta',
+          description: 'Aproveitar o lado fraco completamente vazio do campo.',
+          actionType: 'cruzamento',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_ofensivo', 'volante_construtor', 'camisa_10_maestro'],
+          tacticalInsight: 'Inversão longa para o ponta livre no lado contrário.',
+          successImpact: 'great_play',
+          successNarrative: 'Inversão de craque! Seu ponta recebeu livre com todo o corredor aberto!',
+          failureNarrative: 'Lançamento saiu muito forte direto pela linha!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'mid_build_press_trap',
+    zones: ['midfield_build'],
+    possessions: ['away'],
+    build: ({ opponent, keyOppName }) => ({
+      contextTitle: `Marcação no Meio · Armadilha de Pressão`,
+      situationText: `O ${opponent.shortName} troca passes tentando atrair sua marcação na intermediária. ${keyOppName} recebe de costas para o ataque e hesita por uma fração de segundo!`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Saltar na pressão e roubar antes dele girar!',
+          description: 'Timing agressivo de marcação para recuperar a bola em zona alta.',
+          actionType: 'desarme',
+          primaryStat: 'pace',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['cao_de_guarda', 'box_to_box', 'lateral_defensivo'],
+          tacticalInsight: 'Gatilho clássico de pressão quando o receptor está de costas.',
+          successImpact: 'assist',
+          successNarrative: 'Bote fulminante! Você roubou e já deixou o time em superioridade numérica!',
+          failureNarrative: 'Ele protegeu bem e tocou de primeira para escapar!'
+        },
+        {
+          id: 'opt2',
+          label: 'Fechar a linha de passe central e manter o bloco firme',
+          description: 'Evitar sair do setor à toa e proteger o funil defensivo.',
+          actionType: 'posicionamento',
+          primaryStat: 'vision',
+          secondaryStat: 'defense',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['zagueiro_construtor', 'volante_construtor'],
+          tacticalInsight: 'Controle de espaço central sem abrir buracos às costas.',
+          successImpact: 'great_play',
+          successNarrative: 'Posicionamento impecável obrigando o adversário a recuar para o goleiro!',
+          failureNarrative: 'Ficou uma brecha entre as linhas e eles avançaram!'
+        },
+        {
+          id: 'opt3',
+          label: 'Chegar junto na dividida firme para intimidar o setor',
+          description: 'Mostrar presença física para o rival sentir o peso do jogo.',
+          actionType: 'dividida_firme',
+          primaryStat: 'physical',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['cao_de_guarda', 'zagueiro_xerife'],
+          tacticalInsight: 'Duelo físico no círculo central.',
+          successImpact: 'great_play',
+          successNarrative: 'Dividida limpa e feroz! Bola recuperada na marra!',
+          failureNarrative: 'Falta marcada no círculo central!'
+        },
+        {
+          id: 'opt4',
+          label: 'Cobrar o juiz após entrada dura anterior para pressionar',
+          description: 'Usar o clima do jogo para reclamar de faltas táticas do rival.',
+          actionType: 'reclamacao',
+          primaryStat: 'vision',
+          secondaryStat: 'physical',
+          risk: 'medio',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Pressão psicológica sobre o critério da arbitragem.',
+          successImpact: 'great_play',
+          successNarrative: 'O árbitro ouviu o recado e passou a marcar com mais firmeza!',
+          failureNarrative: 'O juiz pediu silêncio e quase mostrou cartão por reclamação!'
+        }
+      ]
+    })
+  },
+
+  // ======================== 6. MIDFIELD CENTER (BOTH POSSESSIONS) ========================
+  {
+    key: 'mid_center_creative_pocket',
+    zones: ['midfield_center'],
+    possessions: ['home'],
+    preferredPositions: MID_POSITIONS,
+    build: ({ opponent, strikerName, keyMateName }) => ({
+      contextTitle: `Entrelinhas do Meio · Abertura Decisiva`,
+      situationText: `Você domina na zona de criação entre o meio e a defesa do ${opponent.shortName}! ${strikerName} faz o facão às costas do zagueiro e ${keyMateName} passa livre na ponta.`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Enfiar bola açucarada no facão para ${strikerName}!`,
+          description: 'Assistência cirúrgica quebrando a última linha defensiva.',
+          actionType: 'passe',
+          primaryStat: 'vision',
+          secondaryStat: 'passing',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['camisa_10_maestro', 'volante_construtor', 'lateral_ofensivo', 'volante_construtor'],
+          tacticalInsight: 'Nas entrelinhas, o passe vertical desmonta a última linha de zaga.',
+          successImpact: 'assist',
+          successNarrative: 'Passe de gênio! Você deixou o companheiro na cara do gol!',
+          failureNarrative: 'O zagueiro esticou a perna e cortou o passe por centímetros!'
+        },
+        {
+          id: 'opt2',
+          label: 'Acelerar pelo meio e arriscar a bomba de média distância!',
+          description: 'Finalização seca de fora da área aproveitando a linha baixa.',
+          actionType: 'finalizacao',
+          primaryStat: 'finalization',
+          secondaryStat: 'physical',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['meia_infiltrador', 'centroavante_matador', 'centroavante_matador'],
+          tacticalInsight: 'Quando a defesa recua demais, o chute de fora pune o bloco.',
+          successImpact: 'goal',
+          successNarrative: 'FOGUETE INDEFENSÁVEL NO ÂNGULO! Que golaço de fora da área!',
+          failureNarrative: 'A bomba explodiu na marcação ou subiu acima do travessão!'
+        },
+        {
+          id: 'opt3',
+          label: 'Cortar o volante no drible curto e invadir a meia-lua',
+          description: 'Rompimento individual para desmontar a cobertura defensiva.',
+          actionType: 'drible',
+          primaryStat: 'dribbling',
+          secondaryStat: 'pace',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['camisa_10_maestro', 'ponta_driblador'],
+          tacticalInsight: 'Quebra de linha no mano a mano central.',
+          successImpact: 'great_play',
+          successNarrative: 'Que drible desconcertante! Você entrou livre na entrada da área!',
+          failureNarrative: 'O segundo volante fechou a porta na meia-lua!'
+        },
+        {
+          id: 'opt4',
+          label: 'Proteger a bola na meia-lua e cavar falta frontal perigosa',
+          description: 'Inteligência de jogo para ganhar falta de frente para o gol.',
+          actionType: 'malandragem',
+          primaryStat: 'physical',
+          secondaryStat: 'dribbling',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Falta frontal oferece chance direta de bola parada.',
+          successImpact: 'great_play',
+          successNarrative: 'Falta frontal perfeitamente cavada na meia-lua!',
+          failureNarrative: 'O árbitro entendeu simulação e mandou o jogo seguir!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'mid_center_referee_tension',
+    zones: ['midfield_center'],
+    possessions: ['away'],
+    build: ({ opponent, keyOppName }) => ({
+      contextTitle: `Clima Quente no Círculo Central`,
+      situationText: `Jogo pegado contra o ${opponent.shortName}! ${keyOppName} chega solando numa dividida no círculo central e o banco adversário grita na orelha do bandeira tentando intimidar.`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Disputar a segunda bola com firmeza e sair jogando!',
+          description: 'Foco total na bola para punir o adversário dentro de campo.',
+          actionType: 'dividida_firme',
+          primaryStat: 'physical',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['cao_de_guarda', 'box_to_box', 'zagueiro_xerife'],
+          tacticalInsight: 'Imposição na segunda bola decide jogos truncados.',
+          successImpact: 'great_play',
+          successNarrative: 'Você venceu a dividida limpa e ainda iniciou o ataque!',
+          failureNarrative: 'A bola espirrou no bate-rebate e sobrou para eles!'
+        },
+        {
+          id: 'opt2',
+          label: 'Pressionar o árbitro com postura firme exigindo o cartão!',
+          description: 'Usar a moral do lance para forçar o juiz a punir o jogo duro rival.',
+          actionType: 'reclamacao',
+          primaryStat: 'vision',
+          secondaryStat: 'physical',
+          risk: 'medio',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Pressão controlada sobre a arbitragem após entrada violenta.',
+          successImpact: 'great_play',
+          successNarrative: 'O árbitro sentiu a pressão justa e amarelou o volante adversário!',
+          failureNarrative: 'O árbitro perdeu a paciência com a reclamação!'
+        },
+        {
+          id: 'opt3',
+          label: 'Acalmar seus companheiros e reorganizar o meio-campo',
+          description: 'Impedir que o time perca a cabeça com provocações.',
+          actionType: 'lideranca',
+          primaryStat: 'vision',
+          secondaryStat: 'passing',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Liderança fria que evita expulsões bobas em jogo tenso.',
+          successImpact: 'great_play',
+          successNarrative: 'Cabeça fria de capitão! O time manteve o foco e tomou conta do meio!',
+          failureNarrative: 'O jogo continuou truncado e nervoso!'
+        },
+        {
+          id: 'opt4',
+          label: 'Antecipar o passe errado na confusão!',
+          description: 'Ler a reposição desatenta do adversário e roubar no meio.',
+          actionType: 'desarme',
+          primaryStat: 'vision',
+          secondaryStat: 'pace',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_defensivo', 'box_to_box'],
+          tacticalInsight: 'Antecipação aproveitando a desatenção emocional rival.',
+          successImpact: 'assist',
+          successNarrative: 'Leitura cirúrgica! Roubou a bola limpa e pegou a defesa aberta!',
+          failureNarrative: 'Passou raspando na ponta da chuteira!'
+        }
+      ]
+    })
+  },
+
+  // ======================== 7. ATTACKING FLANK (HOME POSSESSION) ========================
+  {
+    key: 'att_flank_byline_cross',
+    zones: ['attacking_flank'],
+    possessions: ['home'],
+    preferredPositions: [...FLANK_POSITIONS, 'MC', 'MEI'],
+    build: ({ player, opponent, strikerName, keyMateName, keyOppName }) => ({
+      contextTitle: `Último Terço · Chegada à Linha de Fundo (${player.position})`,
+      situationText: `Você pisa no terço ofensivo pela ala com o ${opponent.shortName} recuado na área! ${strikerName} pede na primeira trave e ${keyMateName} fecha no segundo pau. ${keyOppName} tenta fechar seu cruzamento!`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Cruzamento venenoso buscando a cabeça de ${strikerName}!`,
+          description: 'Bola fechada com curva perfeita entre o zagueiro e o goleiro.',
+          actionType: 'cruzamento',
+          primaryStat: 'passing',
+          secondaryStat: 'vision',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['lateral_ofensivo', 'ponta_velocista', 'lateral_ofensivo', 'volante_construtor', 'ponta_velocista'],
+          tacticalInsight: 'No último terço pela ala, a chegada no fundo pede assistência precisa na área.',
+          successImpact: 'assist',
+          successNarrative: `Cruzamento na medida! ${strikerName} testou firme para o fundo das redes!`,
+          failureNarrative: 'O cruzamento pegou um pouco forte e passou por toda a área!'
+        },
+        {
+          id: 'opt2',
+          label: 'Pedalar, deixar o marcador no chão e bater colocado no ângulo!',
+          description: 'Cortar da ponta/ala para dentro em busca da finalização própria.',
+          actionType: 'finalizacao',
+          primaryStat: 'finalization',
+          secondaryStat: 'dribbling',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['meia_infiltrador', 'ponta_driblador', 'lateral_ofensivo'],
+          tacticalInsight: 'Corte para a perna boa abre o ângulo de finalização no terço final.',
+          successImpact: 'goal',
+          successNarrative: 'Pintura absoluta! Cortou para dentro e chapou no ângulo sem chance!',
+          failureNarrative: 'O zagueiro bloqueou o chute na hora H!'
+        },
+        {
+          id: 'opt3',
+          label: 'Dar uma caneta/elástico no marcador e invadir a pequena área!',
+          description: 'Drible ousado no 1x1 da linha de fundo para quebrar toda a zaga.',
+          actionType: 'drible',
+          primaryStat: 'dribbling',
+          secondaryStat: 'pace',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_ofensivo', 'ponta_velocista', 'ponta_driblador'],
+          tacticalInsight: 'Explosão no 1x1 de linha de fundo desmancha toda a defesa.',
+          successImpact: 'assist',
+          successNarrative: 'Drible desconcertante! Você rolou para trás e criou gol feito!',
+          failureNarrative: 'O marcador esperou o drible e travou na linha de fundo!'
+        },
+        {
+          id: 'opt4',
+          label: 'Passe atrasado inteligente na marca do pênalti',
+          description: 'Encontrar quem vem chegando livre de frente para o gol.',
+          actionType: 'passe',
+          primaryStat: 'vision',
+          secondaryStat: 'passing',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['lateral_ofensivo', 'volante_construtor', 'camisa_10_maestro'],
+          tacticalInsight: 'Cut-back clássico na entrada da área para quem chega de trás.',
+          successImpact: 'assist',
+          successNarrative: 'Visão de ouro! O companheiro chegou chapando de frente pro gol!',
+          failureNarrative: 'O volante acompanhou e interceptou o passe para trás!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'att_flank_quick_offensive_throw',
+    zones: ['attacking_flank'],
+    possessions: ['home'],
+    build: ({ opponent, strikerName, keyMateName }) => ({
+      contextTitle: `Pressão na Bandeirinha · Lateral Rápido no Ataque`,
+      situationText: `A bola sai no terço final bem perto da bandeirinha de escanteio! A defesa do ${opponent.shortName} ainda bate cabeça reclamando do lance — aqui sim uma reposição elétrica pega a zaga desarrumada!`,
+      options: [
+        {
+          id: 'opt1',
+          label: `Cobrança rápida nas costas do zagueiro para ${strikerName}!`,
+          description: 'Aproveitar que não há impedimento no lateral e deixar o atacante na cara do gol.',
+          actionType: 'passe',
+          primaryStat: 'vision',
+          secondaryStat: 'passing',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['lateral_ofensivo', 'lateral_ofensivo', 'volante_construtor', 'ponta_velocista'],
+          tacticalInsight: 'Lateral rápido no último terço funciona porque pega a zaga perto da própria área.',
+          successImpact: 'assist',
+          successNarrative: 'GENIAL! Cobrança rápida letal — a defesa olhou e a bola morreu no gol!',
+          failureNarrative: 'O bandeirinha mandou voltar ou a zaga acordou a tempo!'
+        },
+        {
+          id: 'opt2',
+          label: `Receber a cobrança rápida de ${keyMateName} e ir para cima!`,
+          description: 'Partir no 1x1 contra o marcador ainda desposicionado na quina da área.',
+          actionType: 'drible',
+          primaryStat: 'dribbling',
+          secondaryStat: 'pace',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['ponta_velocista', 'ponta_driblador', 'lateral_ofensivo'],
+          tacticalInsight: 'Explosão imediata para dentro da área antes do encaixe defensivo.',
+          successImpact: 'goal',
+          successNarrative: 'Que jogadaça! Você passou pela quina da área e fuzilou pro gol!',
+          failureNarrative: 'O lateral recuperou o posicionamento e fechou a linha!'
+        },
+        {
+          id: 'opt3',
+          label: 'Inflamar a arquibancada no setor de ataque!',
+          description: 'Erguer os braços colado na torcida para transformar a pressão em gol.',
+          actionType: 'torcida',
+          primaryStat: 'physical',
+          secondaryStat: 'vision',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Atmosfera de estádio perto da grande área rival.',
+          successImpact: 'great_play',
+          successNarrative: 'A torcida veio junto no caldeirão e o time engoliu a defesa rival!',
+          failureNarrative: 'Os zagueiros aproveitaram a pausa para se alinhar na área!'
+        },
+        {
+          id: 'opt4',
+          label: 'Dividir firme e garantir o escanteio no sufoco!',
+          description: 'Imposição no último terço para manter a pressão sem perder campo.',
+          actionType: 'dividida_firme',
+          primaryStat: 'physical',
+          secondaryStat: 'defense',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Bola parada ganha na raça perto da bandeirinha.',
+          successImpact: 'great_play',
+          successNarrative: 'Você ganhou o escanteio no limite da raça mantendo o sufoco!',
+          failureNarrative: 'Bola bateu em você antes de sair — tiro de meta!'
+        }
+      ]
+    })
+  },
+
+  // ======================== 8. ATTACKING FLANK (AWAY POSSESSION) ========================
+  {
+    key: 'att_flank_high_press_trap',
+    zones: ['attacking_flank', 'attacking_box'],
+    possessions: ['away'],
+    build: ({ opponent, keyOppName, strikerName }) => ({
+      contextTitle: `Blitz no Campo Rival · Pressão Alta na Saída`,
+      situationText: `O ${opponent.shortName} tenta sair jogando curto perto da bandeirinha com ${keyOppName} encostado na linha! Se você roubar aqui, é gol certo para ${strikerName} ou você mesmo!`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Dar o bote surpresa no ponto cego e roubar dentro do terço final!',
+          description: 'Ataque rápido na bola no domínio travado do defensor.',
+          actionType: 'desarme',
+          primaryStat: 'pace',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'ideal',
+          synergyArchetypes: ['falso_nove', 'box_to_box', 'lateral_ofensivo'],
+          tacticalInsight: 'Pressão alta no terço ofensivo gera chances imediatas de gol.',
+          successImpact: 'assist',
+          successNarrative: 'Roubo espetacular na bandeirinha! Bola servida limpa pro gol!',
+          failureNarrative: 'Ele deu um balão na hora H antes da sua chegada!'
+        },
+        {
+          id: 'opt2',
+          label: 'Fechar a saída curta pelo meio para forçar o erro do zagueiro',
+          description: 'Sombra tática obrigando o chutão torto.',
+          actionType: 'posicionamento',
+          primaryStat: 'vision',
+          secondaryStat: 'pace',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Sombra de passe corta a saída apoiada do adversário.',
+          successImpact: 'great_play',
+          successNarrative: 'Você fechou todas as linhas e recuperou a posse no erro rival!',
+          failureNarrative: 'Ele achou um passe milimétrico pelo corredor!'
+        },
+        {
+          id: 'opt3',
+          label: 'Chamar o time todo para abafar a saída adversária!',
+          description: 'Comandar a subida coordenada de pressão alta.',
+          actionType: 'lideranca',
+          primaryStat: 'vision',
+          secondaryStat: 'physical',
+          risk: 'baixo',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Gatilho coletivo de gegenpress no campo rival.',
+          successImpact: 'great_play',
+          successNarrative: 'O bloco subiu em sintonia perfeita e recuperou a bola no campo ofensivo!',
+          failureNarrative: 'A primeira linha não acompanhou e eles escaparam da pressão!'
+        },
+        {
+          id: 'opt4',
+          label: 'Pressionar no corpo, roubar e bater pro gol!',
+          description: 'Imposição física para roubar na quina da área e finalizar.',
+          actionType: 'dividida_firme',
+          primaryStat: 'physical',
+          secondaryStat: 'defense',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Recuperação agressiva perto da meta adversária.',
+          successImpact: 'goal',
+          successNarrative: 'Você atropelou na bola, invadiu e guardou com categoria!',
+          failureNarrative: 'O juiz marcou falta de ataque na pressão!'
+        }
+      ]
+    })
+  },
+
+  // ======================== 9. ATTACKING BOX (HOME POSSESSION) ========================
+  {
+    key: 'att_box_edge_decision',
+    zones: ['attacking_box'],
+    possessions: ['home'],
+    preferredPositions: ATT_POSITIONS,
+    build: ({ opponent, strikerName, keyOppName }) => ({
+      contextTitle: `Boca da Área · Decisão em Fração de Segundo`,
+      situationText: `Bola viva na entrada da área do ${opponent.shortName}! ${keyOppName} fecha o ângulo frontal enquanto ${strikerName} pede no lado esquerdo da pequena área. O estádio inteiro prende a respiração!`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Chapa de primeira no cantinho sem deixar a bola quicar!',
+          description: 'Finalização técnica mortal aproveitando o espaço curto.',
+          actionType: 'finalizacao',
+          primaryStat: 'finalization',
+          secondaryStat: 'vision',
+          risk: 'alto',
+          contextFit: 'ideal',
+          synergyArchetypes: ['centroavante_matador', 'meia_infiltrador', 'centroavante_matador', 'meia_infiltrador'],
+          tacticalInsight: 'Na entrada da área, bater de primeira impede o bloqueio dos zagueiros.',
+          successImpact: 'goal',
+          successNarrative: 'CAIXA! Chute colocado cirúrgico no canto do goleiro!',
+          failureNarrative: 'O goleiro voou de mão trocada e fez milagre!'
+        },
+        {
+          id: 'opt2',
+          label: `Ameaçar o chute e dar passe nojento para ${strikerName}!`,
+          description: 'Finta de corpo + assistência desmontando toda a zaga.',
+          actionType: 'passe',
+          primaryStat: 'vision',
+          secondaryStat: 'passing',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['camisa_10_maestro', 'falso_nove', 'lateral_ofensivo', 'volante_construtor'],
+          tacticalInsight: 'Passe disfarçado deixa o companheiro sem goleiro.',
+          successImpact: 'assist',
+          successNarrative: `Todo mundo caiu no fake! ${strikerName} só empurrou para o gol vazio!`,
+          failureNarrative: 'O zagueiro não engoliu o fake e interceptou o passe!'
+        },
+        {
+          id: 'opt3',
+          label: 'Cortar o zagueiro na área e tocar na saída do goleiro!',
+          description: 'Drible curto dentro da área sob altíssimo risco e recompensa.',
+          actionType: 'drible',
+          primaryStat: 'dribbling',
+          secondaryStat: 'pace',
+          risk: 'alto',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['ponta_driblador', 'camisa_10_maestro', 'falso_nove'],
+          tacticalInsight: 'Drible de ruptura dentro da grande área.',
+          successImpact: 'goal',
+          successNarrative: 'Drible de craque na pequena área e toque sutil na saída do goleiro!',
+          failureNarrative: 'Desarmado na última passada dentro da área!'
+        },
+        {
+          id: 'opt4',
+          label: 'Proteger dentro da área e esperar o carrinho imprudente',
+          description: 'Malandragem de área para cavar pênalti ou falta colada na linha.',
+          actionType: 'malandragem',
+          primaryStat: 'dribbling',
+          secondaryStat: 'physical',
+          risk: 'medio',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Proteção de bola contra zagueiro afobado na área.',
+          successImpact: 'great_play',
+          successNarrative: 'O zagueiro caiu na armadilha e fez falta clara na entrada da área!',
+          failureNarrative: 'O árbitro fez sinal de "levanta" e mandou seguir!'
+        }
+      ]
+    })
+  },
+  {
+    key: 'att_box_setpiece_chaos',
+    zones: ['attacking_box'],
+    possessions: ['home'],
+    build: ({ opponent, keyMateName, strikerName }) => ({
+      contextTitle: `Bola Parada Letal · Escanteio / Falta Lateral`,
+      situationText: `Todo o time na área do ${opponent.shortName}! ${keyMateName} prepara a cobrança venenosa na bola parada. O lance pode decidir o jogo no detalhe aéreo ou no rebote!`,
+      options: [
+        {
+          id: 'opt1',
+          label: 'Atacar o primeiro pau e testar firme para o gol!',
+          description: 'Explosão e timing aéreo para antecipar a zaga adversária.',
+          actionType: 'finalizacao',
+          primaryStat: 'physical',
+          secondaryStat: 'finalization',
+          risk: 'alto',
+          contextFit: 'ideal',
+          synergyArchetypes: ['centroavante_matador', 'zagueiro_xerife', 'zagueiro_xerife'],
+          tacticalInsight: 'Ataque ao primeiro poste surpreende marcação por zona.',
+          successImpact: 'goal',
+          successNarrative: 'CABECEIO DE MANUAL NO ÂNGULO! Gol imponente de bola parada!',
+          failureNarrative: 'Subiu bem, mas a testada tirou tinta do travessão!'
+        },
+        {
+          id: 'opt2',
+          label: `Desviar de casquinha no primeiro pau para ${strikerName} completar!`,
+          description: 'Jogada ensaiada tática abrindo o segundo poste.',
+          actionType: 'passe',
+          primaryStat: 'vision',
+          secondaryStat: 'passing',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          synergyArchetypes: ['camisa_10_maestro', 'box_to_box'],
+          tacticalInsight: 'Casquinha ensaiada no primeiro pau tira o goleiro da jogada.',
+          successImpact: 'assist',
+          successNarrative: `Desvio perfeito! ${strikerName} apareceu livre na segunda trave e marcou!`,
+          failureNarrative: 'A zaga afastou no meio do caminho!'
+        },
+        {
+          id: 'opt3',
+          label: 'Ganhar espaço no corpo dentro da confusão da pequena área',
+          description: 'Força bruta para abrir o bloqueio defensivo e gerar rebote.',
+          actionType: 'dividida_firme',
+          primaryStat: 'physical',
+          secondaryStat: 'defense',
+          risk: 'medio',
+          contextFit: 'oportuna',
+          tacticalInsight: 'Imposição física no bolo da pequena área.',
+          successImpact: 'great_play',
+          successNarrative: 'Imposição física que gerou sobra perigosíssima na pequena área!',
+          failureNarrative: 'O árbitro apitou falta de ataque no empurrão!'
+        },
+        {
+          id: 'opt4',
+          label: 'Levantar os braços pedindo o rugido da torcida antes da batida!',
+          description: 'Colocar pressão psicológica máxima no goleiro adversário.',
+          actionType: 'torcida',
+          primaryStat: 'vision',
+          secondaryStat: 'physical',
+          risk: 'baixo',
+          contextFit: 'cautelosa',
+          tacticalInsight: 'Pressão anímica total antes da bola alçada na área.',
+          successImpact: 'great_play',
+          successNarrative: 'Estádio ensurdecedor! A zaga rival tremeu na bola aérea!',
+          failureNarrative: 'O goleiro saiu de soco firme e afastou!'
+        }
+      ]
+    })
+  }
+];
+
+function selectScenario(
+  zoneId: PitchZoneId,
+  possession: 'home' | 'away',
+  playerPos: Position,
+  usedScenarioKeys: Set<string>,
+  recentGlobal: Set<string>
+): ZoneScenarioBlueprint {
+  const exactZonePoss = ZONE_SCENARIOS.filter(
+    s => s.zones.includes(zoneId) && s.possessions.includes(possession)
+  );
+
+  const pickWithPreference = (list: ZoneScenarioBlueprint[]): ZoneScenarioBlueprint => {
+    const posPreferred = list.filter(s => s.preferredPositions?.includes(playerPos));
+    const pool = posPreferred.length > 0 && Math.random() < 0.65 ? posPreferred : list;
+    return pool[Math.floor(Math.random() * pool.length)];
+  };
+
+  const t1 = exactZonePoss.filter(s => !usedScenarioKeys.has(s.key) && !recentGlobal.has(s.key));
+  if (t1.length > 0) return pickWithPreference(t1);
+
+  const t2 = exactZonePoss.filter(s => !usedScenarioKeys.has(s.key));
+  if (t2.length > 0) return pickWithPreference(t2);
+
+  // Nunca pular da zona defensiva para lances de área ofensiva
+  const sameThirdAdjacent: Record<PitchZoneId, PitchZoneId[]> = {
+    defensive_box: ['defensive_box', 'defensive_flank'],
+    defensive_flank: ['defensive_flank', 'defensive_box', 'midfield_build'],
+    midfield_build: ['midfield_build', 'midfield_center', 'midfield_flank', 'defensive_flank'],
+    midfield_flank: ['midfield_flank', 'midfield_center', 'midfield_build'],
+    midfield_center: ['midfield_center', 'midfield_build', 'midfield_flank'],
+    attacking_flank: ['attacking_flank', 'attacking_box', 'midfield_center'],
+    attacking_box: ['attacking_box', 'attacking_flank', 'midfield_center']
+  };
+
+  const allowedAdjacent = sameThirdAdjacent[zoneId] || [zoneId];
+  const adjacentSamePoss = ZONE_SCENARIOS.filter(
+    s => s.zones.some(z => allowedAdjacent.includes(z)) && s.possessions.includes(possession)
+  );
+  const t3 = adjacentSamePoss.filter(s => !usedScenarioKeys.has(s.key));
+  if (t3.length > 0) return pickWithPreference(t3);
+
+  const adjacentAnyPoss = ZONE_SCENARIOS.filter(s =>
+    s.zones.some(z => allowedAdjacent.includes(z))
+  );
+  const t4 = adjacentAnyPoss.filter(s => !usedScenarioKeys.has(s.key));
+  if (t4.length > 0) return pickWithPreference(t4);
+
+  if (exactZonePoss.length > 0) return pickWithPreference(exactZonePoss);
+  return adjacentAnyPoss[0] || ZONE_SCENARIOS[0];
+}
+
+export function createZoneAwareMoment(
+  player: PlayerProfile,
+  opponent: Club,
+  minute: number,
+  currentScore: { home: number; away: number },
+  usedScenarioKeys: Set<string>,
+  pitchState?: LivePitchState,
+  lineups?: { home?: MatchLineupPlayer[]; away?: MatchLineupPlayer[] }
+): MatchDecisionMoment {
+  const effectivePitch =
+    pitchState || {
+      x: 52,
+      y: 48,
+      possession: 'home' as const,
+      ...classifyBallZone(52, 48, 'home')
+    };
+
+  const recentGlobal = new Set(getRecentGlobalScenarios());
+  const blueprint = selectScenario(
+    effectivePitch.zoneId,
+    effectivePitch.possession,
+    player.position,
+    usedScenarioKeys,
+    recentGlobal
+  );
+
+  usedScenarioKeys.add(blueprint.key);
+  rememberGlobalScenario(blueprint.key);
+
+  const awayRealPool = opponent.squad || [];
+  let preferredOppPos: Position[] = ['ZAG', 'VOL', 'MC'];
+  if (effectivePitch.zoneId === 'defensive_flank') preferredOppPos = ['PE', 'PD', 'LE', 'LD'];
+  else if (effectivePitch.zoneId === 'defensive_box') preferredOppPos = ['CA', 'PE', 'PD', 'MEI'];
+  else if (effectivePitch.zoneId === 'attacking_flank') preferredOppPos = ['LE', 'LD', 'ZAG'];
+  else if (effectivePitch.zoneId === 'attacking_box') preferredOppPos = ['ZAG', 'GOL', 'VOL'];
+
+  const oppFromLineup = pickBestActor(lineups?.away, preferredOppPos, `craque do ${opponent.shortName}`);
+  const oppReal: RealPlayer | undefined =
+    awayRealPool.find(p => p.name === oppFromLineup.name) ||
+    awayRealPool.find(p => preferredOppPos.includes(p.position)) ||
+    awayRealPool[0];
+
+  const keyOppName = oppReal ? oppReal.name : oppFromLineup.name;
+
+  const mateActor = pickBestActor(
+    lineups?.home,
+    effectivePitch.zoneId.includes('attacking') ? ['MEI', 'MC', 'PE', 'PD', 'CA'] : ['VOL', 'MC', 'ZAG'],
+    'seu companheiro',
+    player.surname || player.name
+  );
+  const strikerActor = pickBestActor(
+    lineups?.home,
+    ['CA', 'PE', 'PD', 'MEI'],
+    'seu centroavante',
+    player.surname || player.name
+  );
+  const keeperActor = pickBestActor(lineups?.home, ['GOL'], 'seu goleiro');
+
+  const built = blueprint.build({
+    player,
+    opponent,
+    minute,
+    scoreBefore: currentScore,
+    pitchState: effectivePitch,
+    keyOppName,
+    keyMateName: mateActor.name,
+    strikerName: strikerActor.name,
+    keeperName: keeperActor.name,
+    isGK: player.position === 'GOL'
+  });
+
+  return {
+    id: `moment_${minute}_${Math.random().toString(36).slice(2, 7)}`,
+    minute,
+    contextTitle: built.contextTitle,
+    scoreBefore: { ...currentScore },
+    situationText: built.situationText,
+    keyOpponentPlayer: oppReal,
+    options: built.options,
+    zoneId: effectivePitch.zoneId,
+    zoneLabel: effectivePitch.zoneLabel,
+    ballCoords: { x: effectivePitch.x, y: effectivePitch.y },
+    possession: effectivePitch.possession
+  };
+}
