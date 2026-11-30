@@ -502,7 +502,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           nextMin === 80 &&
           playerScoreRef.current - opponentScoreRef.current >= 2;
 
-        if ([58, 60, 64, 69, 75, 79, 80, plannedEntryMinute].includes(nextMin)) {
+        if ([56, 60, 65, 70, 74, 79, 80, 84, plannedEntryMinute].includes(nextMin)) {
           // Substituição Mandante
           const hSub = triggerTacticalSubstitution(
             nextMin,
@@ -566,7 +566,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               {
                 id: 'sub_a_' + nextMin,
                 minute: nextMin,
-                text: `[SUBSTITUIÇÃO] NO ${opponent.shortName} (${nextMin}'): Sai ${aSub.subEvent.playerOut.name} (${aSub.subEvent.playerOut.position}), entra ${aSub.subEvent.playerIn.name}.`,
+                text: `NO ${opponent.shortName} (${nextMin}'): Sai ${aSub.subEvent.playerOut.name} (${aSub.subEvent.playerOut.position}), entra ${aSub.subEvent.playerIn.name}.`,
                 type: 'info'
               }
             ]);

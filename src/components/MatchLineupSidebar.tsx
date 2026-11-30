@@ -2,6 +2,7 @@ import React from 'react';
 import { Club, MatchLineupPlayer } from '../types';
 import { ClubBadge } from './ClubBadge';
 import { ArrowRightLeft } from 'lucide-react';
+import { MAX_SUBS_PER_MATCH } from '../services/matchSimulator';
 
 interface MatchLineupSidebarProps {
   club: Club;
@@ -170,9 +171,12 @@ export const MatchLineupSidebar: React.FC<MatchLineupSidebarProps> = ({
       {/* Reservas */}
       {bench && bench.length > 0 && (
         <div className="border-t border-white/[0.06] px-3 py-2 space-y-1">
-          <span className="text-[10px] font-semibold text-slate-500 uppercase block">
-            Banco ({bench.length})
-          </span>
+          <div className="flex items-center justify-between text-[10px] font-semibold uppercase">
+            <span className="text-slate-500">Banco ({bench.length})</span>
+            <span className="text-emerald-400/90 font-mono">
+              Subs {lineup.filter(p => p.isSubstituted).length}/{MAX_SUBS_PER_MATCH}
+            </span>
+          </div>
           <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-300">
             {bench.slice(0, 9).map(sub => (
               <span

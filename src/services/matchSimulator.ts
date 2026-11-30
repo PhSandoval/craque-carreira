@@ -1018,8 +1018,10 @@ export function tickLineupStamina(
   });
 }
 
+export const MAX_SUBS_PER_MATCH = 5;
+
 /**
- * Processa substituição tática ao vivo entre 58' e 78'
+ * Processa substituição tática ao vivo respeitando a regra oficial de até 5 trocas por equipe
  */
 export function triggerTacticalSubstitution(
   minute: number,
@@ -1035,6 +1037,11 @@ export function triggerTacticalSubstitution(
   updatedBench: MatchLineupPlayer[];
   subEvent: MatchSubstitutionEvent | null;
 } {
+  const currentSubsCount = lineup.filter(p => p.isSubstituted).length;
+  if (currentSubsCount >= MAX_SUBS_PER_MATCH || bench.length === 0) {
+    return { updatedLineup: lineup, updatedBench: bench, subEvent: null };
+  }
+
   // Entrada programada ou oportunidade surpresa aos 80' para quem começou sem previsão
   const shouldEnterPlanned =
     isPlayerTeam &&
@@ -1049,10 +1056,15 @@ export function triggerTacticalSubstitution(
   if (shouldEnterPlanned || shouldEnterGarbageTime) {
     const userInBench = bench.find(b => b.isUserPlayer);
     if (userInBench) {
-      // Substitui o jogador de meio-campo ou ataque mais cansado
-      const playerOutCandidates = lineup.filter(p => !p.isSubstituted && p.position !== 'GOL');
-      playerOutCandidates.sort((a, b) => a.stamina - b.stamina);
-      const playerOut = playerOutCandidates[0] || lineup[lineup.length - 1];
+      // Prefere substituir primeiro o titular da mesma posição; senão, o jogador de linha mais cansado
+      const activePlayers = lineup.filter(p => !p.isSubstituted && !p.isUserPlayer);
+      const exactPosActive = activePlayers
+        .filter(p => p.position === userInBench.position)
+        .sort((a, b) => a.stamina - b.stamina);
+      const playerOutCandidates = activePlayers
+        .filter(p => p.position !== 'GOL')
+        .sort((a, b) => a.stamina - b.stamina);
+      const playerOut = exactPosActive[0] || playerOutCandidates[0] || lineup[lineup.length - 1];
 
       const updatedLineup = lineup.map(p => {
         if (p.id === playerOut.id) {
@@ -1092,14 +1104,11 @@ export function triggerTacticalSubstitution(
     }
   }
 
-  // Substituições normais da IA (máximo 3 por equipe)
-  const currentSubsCount = lineup.filter(p => p.isSubstituted).length;
-  if (currentSubsCount >= 3 || bench.length === 0) {
-    return { updatedLineup: lineup, updatedBench: bench, subEvent: null };
-  }
-
-  // Critério de fadiga: procura o titular de linha mais exausto com stamina < 58%
-  const fatiguedStarters = lineup.filter(p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL' && p.stamina <= 58);
+  // Substituições normais da IA (até 5 por equipe, jamais puxando o usuário nem goleiro para linha)
+  const fatigueThreshold = minute >= 74 ? 72 : 64;
+  const fatiguedStarters = lineup.filter(
+    p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL' && p.stamina <= fatigueThreshold
+  );
   if (fatiguedStarters.length === 0) {
     return { updatedLineup: lineup, updatedBench: bench, subEvent: null };
   }
@@ -1107,9 +1116,17 @@ export function triggerTacticalSubstitution(
   fatiguedStarters.sort((a, b) => a.stamina - b.stamina);
   const playerOut = fatiguedStarters[0];
 
-  // Busca no banco um reserva com posição afim
-  let subInIndex = bench.findIndex(b => isCompatiblePosition(b.position, playerOut.position));
-  if (subInIndex === -1) subInIndex = 0;
+  // Busca no banco um reserva elegível (exclui usuário e exclui GOL para vagas de linha)
+  const eligibleBenchIndices = bench
+    .map((b, idx) => ({ b, idx }))
+    .filter(({ b }) => !b.isUserPlayer && (playerOut.position === 'GOL' || b.position !== 'GOL'));
+
+  if (eligibleBenchIndices.length === 0) {
+    return { updatedLineup: lineup, updatedBench: bench, subEvent: null };
+  }
+
+  const compatibleMatch = eligibleBenchIndices.find(({ b }) => isCompatiblePosition(b.position, playerOut.position));
+  const subInIndex = compatibleMatch ? compatibleMatch.idx : eligibleBenchIndices[0].idx;
   const playerIn = bench[subInIndex];
 
   const updatedLineup = lineup.map(p => {
