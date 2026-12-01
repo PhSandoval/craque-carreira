@@ -1512,6 +1512,8 @@ export interface DecisionResolutionResult {
   boardBonus?: number;
   ratingDelta?: number;
   tagSummary?: string[];
+  teammateMissed?: boolean;
+  involvedTeammate?: string;
   evaluation: DecisionEvaluation;
 }
 
@@ -1693,9 +1695,31 @@ export function resolveDecision(
   }
 
   // ----------------------------------------------------
-  // TRATAMENTO NÃO-BINÁRIO ESPECIAL 4: RECLAMAÇÃO COM O ÁRBITRO
+  // TRATAMENTO NÃO-BINÁRIO ESPECIAL 4: RECLAMAÇÃO COM O ÁRBITRO OU COLEGAS
   // ----------------------------------------------------
   if (option.actionType === 'reclamacao') {
+    const isTeammateComplaint =
+      !/(árbitro|arbitro|juiz|bandeirinha|cart[ãa]o)/i.test(`${option.label} ${option.description}`) &&
+      /(companheiro|veterano|capricha|respeito|fui eu|deixava|cobrar|finaliza)/i.test(
+        `${option.label} ${option.description}`
+      );
+
+    if (isTeammateComplaint) {
+      return {
+        success: true,
+        impact: 'reclamacao',
+        title: '[CLIMA QUENTE] COBRANÇA FORTE ENTRE COMPANHEIROS',
+        text: `Você não guardou pra si e cobrou firme em campo (${option.label}). Parte da torcida gostou da sua personalidade e sangue nos olhos, mas o clima ficou carregado entre alguns colegas.`,
+        cardType: 'none',
+        fansBonus: 4,
+        lockerRoomBonus: -6,
+        coachBonus: -1,
+        ratingDelta: 0.0,
+        tagSummary: ['Personalidade em Campo (+4% Torcida)', 'Atrito no Vestiário (-6%)'],
+        evaluation
+      };
+    }
+
     const refRoll = Math.random() * 100;
 
     if (refRoll < 60) {
@@ -1857,6 +1881,8 @@ export function resolveDecision(
     let title = '[PASSE] JOGADA CONCLUÍDA COM SUCESSO!';
     let text = option.successNarrative || '';
     let ratingDelta = 0.4;
+    let teammateMissed = false;
+    let involvedTeammate: string | undefined;
 
     const labelLower = option.label.toLowerCase();
     const narrativeLower = (option.successNarrative || '').toLowerCase();
@@ -1900,22 +1926,59 @@ export function resolveDecision(
       }
     } else if (isAssistOutcome) {
       const isQuickRestart = /r[áa]pid[ao]|cobran[cç]a r[áa]pida|bater .* r[áa]pido/i.test(labelLower);
-      const goalConversionProb = isQuickRestart ? 0.35 : 0.68;
+      const isEnsaiadaBoost = /(jogada ensaiada|abrir o [âa]ngulo|deixar.*bater|rolar.*para|preparar.*para)/i.test(
+        `${option.label} ${option.description}`
+      );
+      const activeHomePool = (activeLineups?.home || []).filter(
+        p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL'
+      );
+      const namedMate = activeHomePool.find(p => labelLower.includes(p.name.toLowerCase()));
+      const finisherMate =
+        namedMate ||
+        activeHomePool.find(p => ['CA', 'PE', 'PD', 'MEI'].includes(p.position)) ||
+        activeHomePool[0];
+      const teammateName = finisherMate?.name || 'seu companheiro';
+
+      const baseConv = isQuickRestart ? 0.35 : isEnsaiadaBoost ? 0.72 : 0.64;
+      const ovrMod = finisherMate ? Math.max(-0.10, Math.min(0.10, (finisherMate.ovr - 73) * 0.012)) : 0;
+      const ratingMod = finisherMate
+        ? finisherMate.rating >= 7.2
+          ? 0.04
+          : finisherMate.rating <= 6.1
+          ? -0.06
+          : 0
+        : 0;
+      const fatigueMod = finisherMate && finisherMate.stamina < 48 ? -0.06 : 0;
+      const goalConversionProb = Math.min(0.84, Math.max(0.22, baseConv + ovrMod + ratingMod + fatigueMod));
 
       if (Math.random() < goalConversionProb) {
         impact = 'assist';
         title = '[ASSISTÊNCIA] ASSISTÊNCIA DE CRAQUE!';
         ratingDelta = 0.8;
+        involvedTeammate = teammateName;
         if (!text) {
-          text = `[ASSISTÊNCIA] Visão periférica de alto nível! Ao optar por ${option.label}, você achou a brecha perfeita nas costas da zaga do ${oppName} e serviu o gol limpo para o companheiro! (${statText}: ${evaluation.effectiveStat})`;
+          text = `[ASSISTÊNCIA] Visão periférica de alto nível! Ao optar por ${option.label}, você achou a brecha perfeita e serviu ${teammateName} limpo na cara do gol! (${statText}: ${evaluation.effectiveStat})`;
         }
       } else {
         impact = 'great_play';
-        title = isQuickRestart ? 'JOGADA SURPRESA PERIGOSA!' : 'PASSE DECISIVO! QUASE GOL!';
-        ratingDelta = isQuickRestart ? 0.45 : 0.5;
+        teammateMissed = true;
+        involvedTeammate = teammateName;
+        title = isEnsaiadaBoost
+          ? '[COBRANÇA NA BARREIRA / PARA FORA!] CHANCE DESPERDIÇADA'
+          : isQuickRestart
+          ? 'JOGADA SURPRESA PERIGOSA!'
+          : '[CHANCE CRIADA!] COMPANHEIRO DESPERDIÇOU!';
+        ratingDelta = 0.35;
+        const missedBadly = Math.random() < 0.48;
         text = isQuickRestart
-          ? `A cobrança rápida pegou a defesa do ${oppName} desprevenida e gerou finalização perigosa na área, mas ${oppGk} salvou no reflexo!`
-          : `Passe milimétrico para dentro da área! Seu companheiro concluiu bem, mas ${oppGk} espalmou ou a zaga desviou pela linha de fundo!`;
+          ? `A cobrança rápida pegou a defesa do ${oppName} desprevenida, mas ${teammateName} parou na defesa no reflexo de ${oppGk}!`
+          : missedBadly
+          ? isEnsaiadaBoost
+            ? `Você executou a jogada ensaiada perfeita abrindo o ângulo, mas ${teammateName} pegou embaixo demais e isolou por cima da meta de ${oppGk}!`
+            : `${teammateName} recebeu sua bola açucarada na cara do gol, mas pegou torto na finalização e isolou por cima da meta de ${oppGk}!`
+          : isEnsaiadaBoost
+          ? `Você executou a jogada ensaiada no tempo certo, ${teammateName} soltou a bomba na falta, mas ${oppGk} salvou e deu rebote na área!`
+          : `Passe milimétrico deixando ${teammateName} em ótima condição, mas ${oppGk} salvou no reflexo e a bola voltou viva perto da área!`;
       }
     } else if (
       option.actionType === 'drible' ||
@@ -1969,6 +2032,8 @@ export function resolveDecision(
       lockerRoomBonus: option.teammatesBonus || 0,
       boardBonus: option.boardBonus || 0,
       ratingDelta,
+      teammateMissed,
+      involvedTeammate,
       evaluation
     };
   } else {

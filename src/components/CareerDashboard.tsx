@@ -12,6 +12,7 @@ import { triggerHaptic } from '../services/hapticsService';
 import { ClubBadge } from './ClubBadge';
 import { TrophyVisual } from './TrophyVisual';
 import { FMAttributePanel } from './FMAttributePanel';
+import { computePlayerReputations } from '../services/playerFameService';
 import { TrainingAndCalendarModal } from './TrainingAndCalendarModal';
 import { LeaguesAndSquadsModal } from './LeaguesAndSquadsModal';
 import { TransferMarketModal } from './TransferMarketModal';
@@ -682,6 +683,44 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
 
           {perfilSubTab === 'atributos' && (
             <div className="space-y-5">
+              {/* Famas & Reputação Dinâmica do Atleta */}
+              {(() => {
+                const reputations = computePlayerReputations(effectivePlayer);
+                if (reputations.length === 0) return null;
+                const toneMap: Record<string, string> = {
+                  emerald: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300',
+                  amber: 'bg-amber-500/10 border-amber-500/30 text-amber-300',
+                  sky: 'bg-sky-500/10 border-sky-500/30 text-sky-300',
+                  rose: 'bg-rose-500/10 border-rose-500/30 text-rose-300',
+                  purple: 'bg-purple-500/10 border-purple-500/30 text-purple-300'
+                };
+                return (
+                  <div className="bg-[#11151d] border border-white/[0.07] rounded-2xl p-4 sm:p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-amber-400" />
+                        <span>Famas & Reputação no Futebol</span>
+                      </h2>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        Influencia seus lances e hierarquia em campo
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {reputations.map(rep => (
+                        <div
+                          key={rep.id}
+                          className={`px-3 py-1.5 rounded-xl border text-xs ${toneMap[rep.tone] || toneMap.sky}`}
+                          title={rep.promptHint}
+                        >
+                          <span className="font-bold block">{rep.label}</span>
+                          <span className="text-[10px] opacity-80 block">{rep.shortEffect}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <FMAttributePanel attributes={player.attributes} position={player.position} />
 
               {/* Competições & Sala de Troféus */}

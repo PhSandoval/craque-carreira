@@ -70,6 +70,13 @@ import {
   MomentFieldContext,
   stripBracketTags,
 } from '../services/matchImmersionService';
+import {
+  MatchPlayLogEntry,
+  ActiveSeniorLeader,
+  PendingChainEvent,
+  evaluateChainedFollowUp,
+  buildChainedProceduralMoment,
+} from '../services/matchChainEngine';
 import confetti from 'canvas-confetti';
 import { 
   Trophy, 
@@ -331,6 +338,12 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     setMomentMinutes(mins);
     momentMinutesRef.current = mins;
     usedScenarioKeys.current.clear();
+    matchPlayLogRef.current = [];
+    usedMomentTitlesRef.current = [];
+    pendingChainRef.current = null;
+    activeChainKindRef.current = undefined;
+    prefetchedAIMomentRef.current = null;
+    prefetchRequestIdRef.current += 1;
 
     const timeline = generateMatchTimeline(player, playerClub, opponent, [], odds);
     setAmbientEvents(timeline);
@@ -425,20 +438,52 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     }
   };
 
+  // Memória viva da partida e encadeamento causal de lances
+  const matchPlayLogRef = useRef<MatchPlayLogEntry[]>([]);
+  const usedMomentTitlesRef = useRef<string[]>([]);
+  const pendingChainRef = useRef<PendingChainEvent | null>(null);
+  const activeChainKindRef = useRef<PendingChainEvent['kind'] | undefined>(undefined);
+  const prefetchRequestIdRef = useRef<number>(0);
+
+  const getActiveSeniorLeader = (): ActiveSeniorLeader | undefined => {
+    const activeMates = homeLineupRef.current.filter(
+      p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL'
+    );
+    if (activeMates.length === 0) return undefined;
+    const enriched = activeMates.map(m => {
+      const sq = playerClub.squad?.find(s => s.name === m.name || s.id === m.id);
+      const age = sq?.age ?? (m.ovr >= 78 ? 29 : 24);
+      const affObj =
+        (sq && player.teammateAffinities?.[sq.id]) ||
+        Object.values(player.teammateAffinities || {}).find(a => a.name === m.name);
+      return {
+        name: m.name,
+        age,
+        ovr: m.ovr,
+        position: m.position,
+        affinity: affObj?.affinity,
+        clique: affObj?.socialClique
+      };
+    });
+    enriched.sort((a, b) => {
+      const aVet = a.age >= 27 ? 1 : 0;
+      const bVet = b.age >= 27 ? 1 : 0;
+      if (bVet !== aVet) return bVet - aVet;
+      if (b.ovr !== a.ovr) return b.ovr - a.ovr;
+      return b.age - a.age;
+    });
+    return enriched[0];
+  };
+
   // Pré-carrega em segundo plano o próximo lance decisivo via Gemini (/api/gemini) sem travar o relógio
   const prefetchedAIMomentRef = useRef<{ minute: number; moment: MatchDecisionMoment; pitchState?: LivePitchState } | null>(null);
-  useEffect(() => {
-    if (stage !== 'simulating' || isPaused || momentMinutes.length === 0) return;
-    const targetMin = momentMinutes[0];
-    if (prefetchedAIMomentRef.current?.minute === targetMin) return;
 
-    let cancelled = false;
-    const alignedZone = alignPitchStateForPositionDecision(
-      livePitchStateRef.current,
-      player.position,
-      targetMin,
-      { home: playerScoreRef.current, away: opponentScoreRef.current }
-    );
+  const prefetchNextMomentForMinute = (
+    targetMin: number,
+    alignedZone: LivePitchState,
+    chainEvent?: PendingChainEvent
+  ) => {
+    const reqId = ++prefetchRequestIdRef.current;
     const activeHome = homeLineupRef.current.filter(p => !p.isSubstituted && !p.isUserPlayer);
     const activeAway = awayLineupRef.current.filter(p => !p.isSubstituted);
     const homeNames = activeHome.filter(p => p.position !== 'GOL').map(p => p.name);
@@ -466,6 +511,10 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         oppGk,
         oppDef,
         allyName,
+        seniorLeader: getActiveSeniorLeader(),
+        recentPlays: matchPlayLogRef.current.slice(-4),
+        usedMomentTitles: usedMomentTitlesRef.current.slice(-10),
+        chainedEvent: chainEvent,
         pitchZone: {
           zoneId: alignedZone.zoneId,
           zoneLabel: alignedZone.zoneLabel,
@@ -475,13 +524,34 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         }
       }
     ).then(aiMoment => {
-      if (!cancelled && aiMoment && aiMoment.id.startsWith('ai_moment_')) {
+      if (prefetchRequestIdRef.current === reqId && aiMoment && aiMoment.id.startsWith('ai_moment_')) {
         prefetchedAIMomentRef.current = { minute: targetMin, moment: aiMoment, pitchState: alignedZone };
       }
     }).catch(() => {});
+  };
+
+  useEffect(() => {
+    if (stage !== 'simulating' || isPaused || momentMinutes.length === 0) return;
+    const targetMin = momentMinutes[0];
+    if (prefetchedAIMomentRef.current?.minute === targetMin) return;
+
+    const matchingChain =
+      pendingChainRef.current && pendingChainRef.current.minute === targetMin
+        ? pendingChainRef.current
+        : undefined;
+    const alignedZone = matchingChain
+      ? matchingChain.pitchZone
+      : alignPitchStateForPositionDecision(
+          livePitchStateRef.current,
+          player.position,
+          targetMin,
+          { home: playerScoreRef.current, away: opponentScoreRef.current }
+        );
+
+    prefetchNextMomentForMinute(targetMin, alignedZone, matchingChain);
 
     return () => {
-      cancelled = true;
+      prefetchRequestIdRef.current += 1;
     };
   }, [stage, isPaused, momentMinutes, player, opponent, apiKey]);
 
@@ -624,40 +694,66 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
           // GERA O MOMENTO DINAMICAMENTE COM O PLACAR REAL E A ZONA REAL DO MAPA (Usa IA pré-carregada se pronta!)
           const prefetched = prefetchedAIMomentRef.current;
-          const momentPitchState =
-            prefetched && prefetched.minute === nextMin
-              ? prefetched.pitchState ||
-                alignPitchStateForPositionDecision(
+          const chainForMin =
+            pendingChainRef.current && pendingChainRef.current.minute === nextMin
+              ? pendingChainRef.current
+              : undefined;
+          if (chainForMin) {
+            pendingChainRef.current = null;
+            activeChainKindRef.current = chainForMin.kind;
+          } else {
+            activeChainKindRef.current = undefined;
+          }
+
+          const momentPitchState = chainForMin
+            ? chainForMin.pitchZone
+            : prefetched && prefetched.minute === nextMin
+            ? prefetched.pitchState ||
+              alignPitchStateForPositionDecision(
+                livePitchStateRef.current,
+                player.position,
+                nextMin,
+                { home: playerScoreRef.current, away: opponentScoreRef.current }
+              )
+            : alignPitchStateForPositionDecision(
+                advanceLivePitchState(
                   livePitchStateRef.current,
-                  player.position,
+                  matchOdds?.homeWinProb || 50,
                   nextMin,
-                  { home: playerScoreRef.current, away: opponentScoreRef.current }
-                )
-              : alignPitchStateForPositionDecision(
-                  advanceLivePitchState(
-                    livePitchStateRef.current,
-                    matchOdds?.homeWinProb || 50,
-                    nextMin,
-                    player.position
-                  ),
-                  player.position,
-                  nextMin,
-                  { home: playerScoreRef.current, away: opponentScoreRef.current }
-                );
+                  player.position
+                ),
+                player.position,
+                nextMin,
+                { home: playerScoreRef.current, away: opponentScoreRef.current }
+              );
           livePitchStateRef.current = momentPitchState;
           setLivePitchState(momentPitchState);
 
-          const dynamicMoment = (prefetched && prefetched.minute === nextMin)
-            ? { ...prefetched.moment, minute: nextMin, scoreBefore: { home: playerScoreRef.current, away: opponentScoreRef.current } }
-            : createContextualMoment(
-                player,
-                opponent,
-                nextMin,
-                { home: playerScoreRef.current, away: opponentScoreRef.current },
-                usedScenarioKeys.current,
-                momentPitchState,
-                { home: homeLineupRef.current, away: awayLineupRef.current }
-              );
+          const dynamicMoment: MatchDecisionMoment =
+            prefetched && prefetched.minute === nextMin
+              ? {
+                  ...prefetched.moment,
+                  minute: nextMin,
+                  scoreBefore: { home: playerScoreRef.current, away: opponentScoreRef.current },
+                  ...(chainForMin ? { isChainedFollowUp: true, chainSourceLabel: chainForMin.sourceLabel } : {})
+                }
+              : chainForMin
+              ? {
+                  ...buildChainedProceduralMoment(chainForMin, player, opponent, {
+                    home: homeLineupRef.current,
+                    away: awayLineupRef.current
+                  }),
+                  scoreBefore: { home: playerScoreRef.current, away: opponentScoreRef.current }
+                }
+              : createContextualMoment(
+                  player,
+                  opponent,
+                  nextMin,
+                  { home: playerScoreRef.current, away: opponentScoreRef.current },
+                  usedScenarioKeys.current,
+                  momentPitchState,
+                  { home: homeLineupRef.current, away: awayLineupRef.current }
+                );
           if (prefetched?.minute === nextMin) {
             prefetchedAIMomentRef.current = null;
           }
@@ -1007,37 +1103,64 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
       // GERA O MOMENTO COM O PLACAR E A ZONA DO MAPA ATUALIZADOS (Usa lance do Gemini pré-carregado se pronto!)
       const prefetched = prefetchedAIMomentRef.current;
+      const chainForMin =
+        pendingChainRef.current && pendingChainRef.current.minute === nextTargetMin
+          ? pendingChainRef.current
+          : undefined;
+      if (chainForMin) {
+        pendingChainRef.current = null;
+        activeChainKindRef.current = chainForMin.kind;
+      } else {
+        activeChainKindRef.current = undefined;
+      }
+
       let skipPitch = advanceLivePitchState(
         livePitchStateRef.current,
         matchOdds?.homeWinProb || 50,
         nextTargetMin,
         player.position
       );
-      if (!(prefetched && prefetched.moment.id.startsWith('ai_moment_'))) {
-        skipPitch = advanceLivePitchState(
-          skipPitch,
-          matchOdds?.homeWinProb || 50,
-          nextTargetMin,
-          player.position
-        );
+      if (chainForMin) {
+        skipPitch = chainForMin.pitchZone;
+      } else if (prefetched && prefetched.minute === nextTargetMin && prefetched.moment.id.startsWith('ai_moment_')) {
+        skipPitch = prefetched.pitchState || alignPitchStateForPositionDecision(livePitchStateRef.current, player.position, nextTargetMin, { home: updatedHome, away: updatedAway });
       } else {
-        skipPitch = livePitchStateRef.current;
+        skipPitch = alignPitchStateForPositionDecision(
+          advanceLivePitchState(skipPitch, matchOdds?.homeWinProb || 50, nextTargetMin, player.position),
+          player.position,
+          nextTargetMin,
+          { home: updatedHome, away: updatedAway }
+        );
       }
       livePitchStateRef.current = skipPitch;
       setLivePitchState(skipPitch);
 
-      const dynamicMoment = (prefetched && prefetched.moment.id.startsWith('ai_moment_'))
-        ? { ...prefetched.moment, minute: nextTargetMin, scoreBefore: { home: updatedHome, away: updatedAway } }
-        : createContextualMoment(
-            player,
-            opponent,
-            nextTargetMin,
-            { home: updatedHome, away: updatedAway },
-            usedScenarioKeys.current,
-            skipPitch,
-            { home: homeLineupRef.current, away: awayLineupRef.current }
-          );
-      if (prefetched) {
+      const dynamicMoment: MatchDecisionMoment =
+        prefetched && prefetched.minute === nextTargetMin && prefetched.moment.id.startsWith('ai_moment_')
+          ? {
+              ...prefetched.moment,
+              minute: nextTargetMin,
+              scoreBefore: { home: updatedHome, away: updatedAway },
+              ...(chainForMin ? { isChainedFollowUp: true, chainSourceLabel: chainForMin.sourceLabel } : {})
+            }
+          : chainForMin
+          ? {
+              ...buildChainedProceduralMoment(chainForMin, player, opponent, {
+                home: homeLineupRef.current,
+                away: awayLineupRef.current
+              }),
+              scoreBefore: { home: updatedHome, away: updatedAway }
+            }
+          : createContextualMoment(
+              player,
+              opponent,
+              nextTargetMin,
+              { home: updatedHome, away: updatedAway },
+              usedScenarioKeys.current,
+              skipPitch,
+              { home: homeLineupRef.current, away: awayLineupRef.current }
+            );
+      if (prefetched?.minute === nextTargetMin) {
         prefetchedAIMomentRef.current = null;
       }
       const fieldCtx = getMomentFieldContext(
@@ -1454,6 +1577,58 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     livePitchStateRef.current = postPitch;
     setLivePitchState(postPitch);
     setBallCoords({ x: postPitch.x, y: postPitch.y });
+
+    // Registra na memória viva da partida + avalia continuidade causal do próximo lance
+    if (activeMoment.contextTitle) {
+      usedMomentTitlesRef.current.push(stripBracketTags(activeMoment.contextTitle));
+    }
+    matchPlayLogRef.current.push({
+      minute: activeMoment.minute,
+      zoneLabel: fieldCtx.zoneLabel,
+      contextTitle: stripBracketTags(activeMoment.contextTitle || ''),
+      chosenLabel: option.label,
+      outcomeTitle: breakdown.cleanTitle,
+      outcomeText: breakdown.steps[2]?.text || stripBracketTags(result.text),
+      success: result.success,
+      impact: result.impact,
+      involvedTeammate: result.involvedTeammate || resolvedScorerName,
+      involvedOpponent: fieldCtx.opponentCoords.name
+    });
+
+    const seniorLeader = getActiveSeniorLeader();
+    const chained = evaluateChainedFollowUp({
+      player,
+      minute: activeMoment.minute,
+      activeMoment,
+      chosenOption: option,
+      result,
+      seniorLeader,
+      involvedTeammate: result.involvedTeammate || fieldCtx.allyCoords.name,
+      opponent,
+      prevChainKind: activeChainKindRef.current
+    });
+
+    // Invalida qualquer pré-carregamento anterior ao desfecho atual
+    prefetchedAIMomentRef.current = null;
+    prefetchRequestIdRef.current += 1;
+
+    const remainingMinutes = momentMinutesRef.current.filter(m => m > activeMoment.minute);
+    if (chained) {
+      pendingChainRef.current = chained;
+      const updatedMins = Array.from(new Set([chained.minute, ...remainingMinutes])).sort((a, b) => a - b);
+      momentMinutesRef.current = updatedMins;
+      setMomentMinutes(updatedMins);
+      prefetchNextMomentForMinute(chained.minute, chained.pitchZone, chained);
+    } else if (remainingMinutes.length > 0) {
+      const nextMin = remainingMinutes[0];
+      const nextAligned = alignPitchStateForPositionDecision(
+        postPitch,
+        player.position,
+        nextMin,
+        { home: newPlayerScore, away: opponentScore }
+      );
+      prefetchNextMomentForMinute(nextMin, nextAligned);
+    }
 
     startPlayReplay(breakdown, celebrationFn);
 
@@ -2478,6 +2653,11 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                       <span className="font-bold text-amber-400 truncate">
                         {stripBracketTags(activeMoment.contextTitle) || `Lance Decisivo (${activeMoment.minute}')`}
                       </span>
+                      {activeMoment.isChainedFollowUp && activeMoment.chainSourceLabel && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[9px] font-bold shrink-0">
+                          ⚡ Continuidade · {activeMoment.chainSourceLabel}
+                        </span>
+                      )}
                       {activeMoment.isAIGenerated && (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[9px] font-bold shrink-0">
                           <Sparkles className="w-2.5 h-2.5" />

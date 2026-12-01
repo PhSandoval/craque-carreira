@@ -6,6 +6,13 @@ import { callGeminiJson } from './geminiClient';
 import { getPositionDisplayLabel } from '../utils/playerDisplay';
 import { hydrateFMAttributes } from './footballManagerAttributes';
 import { alignPitchStateForPositionDecision } from './pitchZoneEngine';
+import { computePlayerReputations, POSITION_SPATIAL_PROFILE } from './playerFameService';
+import {
+  MatchPlayLogEntry,
+  ActiveSeniorLeader,
+  PendingChainEvent,
+  buildChainedProceduralMoment
+} from './matchChainEngine';
 import {
   getEligibleOpportunityThemes,
   getRecentOpportunityTitles,
@@ -46,6 +53,10 @@ export interface DecisionLineupContext {
   oppGk?: string;
   oppDef?: string;
   allyName?: string;
+  seniorLeader?: ActiveSeniorLeader;
+  recentPlays?: MatchPlayLogEntry[];
+  usedMomentTitles?: string[];
+  chainedEvent?: PendingChainEvent;
   pitchZone?: {
     zoneId?: string;
     zoneLabel: string;
@@ -69,6 +80,35 @@ export async function generateAIDecisionMoment(
 ): Promise<MatchDecisionMoment> {
   const dossier = buildCareerPromptDossier(player, opponent.name);
   const fmAttrs = hydrateFMAttributes(player.attributes, player.position);
+  const reputations = computePlayerReputations(player);
+
+  const spatialProfile = POSITION_SPATIAL_PROFILE[player.position] || '';
+  const weeklyTrainingBlock = player.lastTrainingResult
+    ? `\nTREINO DA SEMANA NO CT:\n- Foco treinado: ${player.lastTrainingResult.focusTitle}\n- Desempenho no CT: ${player.lastTrainingResult.outcomeTitle} (${player.lastTrainingResult.outcomeType})\n- Atributos trabalhados: ${player.lastTrainingResult.statChanges.map(s => `${s.statLabel} ${s.before}->${s.after}`).join(', ') || 'Manutenção física'}`
+    : '';
+  const fameBlock = `\nFAMAS & COMPORTAMENTO (DENTRO E FORA DE CAMPO):\n- Postura extracampo: ${player.lifestylePersonaLabel || 'Profissional Focado'}\n- Reputações ativas: ${reputations.length > 0 ? reputations.map(r => `[${r.label}: ${r.promptHint}]`).join(' | ') : 'Em construção na temporada'}`;
+  const hierarchyBlock = lineupContext?.seniorLeader
+    ? `\nHIERARQUIA EM CAMPO (VETERANO / LÍDER ATIVO):\n- ${lineupContext.seniorLeader.name} (${lineupContext.seniorLeader.position}, ${lineupContext.seniorLeader.age} anos, OVR ${lineupContext.seniorLeader.ovr}${lineupContext.seniorLeader.clique ? `, ${lineupContext.seniorLeader.clique}` : ''}, Afinidade com você: ${lineupContext.seniorLeader.affinity ?? 50}/100). Ele pode disputar bolas paradas, orientar ou cobrar você conforme suas famas e idade.`
+    : '';
+  const recentPlaysList = lineupContext?.recentPlays || [];
+  const historyBlock =
+    recentPlaysList.length > 0
+      ? `\nHISTÓRICO VIVO DESTA PARTIDA (FAÇA CONTINUIDADE!):\n${recentPlaysList
+          .slice(-4)
+          .map(
+            p =>
+              `- ${p.minute}' [${p.zoneLabel}]: Você tentou "${p.chosenLabel}" -> ${p.outcomeTitle} (${p.outcomeText})`
+          )
+          .join('\n')}`
+      : '';
+  const forbiddenRepeatBlock =
+    lineupContext?.usedMomentTitles && lineupContext.usedMomentTitles.length > 0
+      ? `\nPROIBIDO REPETIR ESTES LANCES JÁ JOGADOS NESTA PARTIDA:\n- ${lineupContext.usedMomentTitles.join(' | ')}`
+      : '';
+  const chainedBlock = lineupContext?.chainedEvent
+    ? `\nCONTINUAÇÃO DIRETA OBRIGATÓRIA (${lineupContext.chainedEvent.sourceLabel}):\n- Contexto anterior: ${lineupContext.chainedEvent.previousPlaySummary}\n- DIRETRIZ: ${lineupContext.chainedEvent.geminiDirective}`
+    : '';
+
   const lineupBlock = lineupContext
     ? `
 ESCALAÇÕES EM CAMPO AGORA (USE NOMES REAIS):
@@ -122,10 +162,12 @@ PERFIL DO JOGADOR:
   : `Finalização ${player.attributes.finalization}, Passe ${player.attributes.passing}, Drible ${player.attributes.dribbling}, Visão ${player.attributes.vision}, Físico ${player.attributes.physical}, Velocidade ${player.attributes.pace}, Defesa ${player.attributes.defense}.
 - Especialidades técnicas: Bolas Paradas ${fmAttrs.freeKicks}, Pênaltis ${fmAttrs.penalties}, Cruzamentos ${fmAttrs.crossing}, Chutes de Longe ${fmAttrs.longShots}, Cabeceio ${fmAttrs.heading}, Desarme ${fmAttrs.tackling}.`}
 ${lineupBlock}${zoneBlock}
+- ESPAÇO TÁTICO DA POSIÇÃO (${player.position}): ${spatialProfile}${weeklyTrainingBlock}${fameBlock}${hierarchyBlock}${historyBlock}${forbiddenRepeatBlock}${chainedBlock}
 
 ${dossier}
 
 O jogador acabou de entrar em um lance importante da partida.
+Lembre que o futebol é coletivo: companheiros também erram passes, desperdiçam chutes ou disputam a hierarquia das bolas paradas. Crie situações INÉDITAS que reajam às famas do jogador, ao treino da semana e aos lances anteriores deste jogo.
 Gere 4 OPÇÕES DE ESCOLHA autênticas e coerentes com a posição ${player.position}, misturando técnica, inteligência tática e intensidade real (ex: finalização, passe/enfiada decisiva, fechamento defensivo/desarme ou drible).
 REGRA DE OURO DO CAMPO "successImpact":
 - Use "goal" APENAS se a opção for um chute/finalização direta ao gol.
@@ -159,7 +201,7 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
 }`;
 
   const parsed = await callGeminiJson<any>(prompt, {
-    temperature: 0.82,
+    temperature: 0.88,
     apiKeyOverride: apiKey,
     timeoutMs: 6000
   });
@@ -341,6 +383,8 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
       zoneLabel: pz?.zoneLabel,
       ballCoords: pz ? { x: pz.x, y: pz.y } : undefined,
       possession: pz?.possession,
+      isChainedFollowUp: Boolean(lineupContext?.chainedEvent),
+      chainSourceLabel: lineupContext?.chainedEvent?.sourceLabel,
       options: parsed.options.slice(0, 4).map((opt: any, idx: number) => {
         const sanitizedImpact =
           opt.successImpact === 'goal' || opt.successImpact === 'assist' || opt.successImpact === 'great_play'
@@ -394,6 +438,10 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
         };
       })
     };
+  }
+
+  if (lineupContext?.chainedEvent) {
+    return buildChainedProceduralMoment(lineupContext.chainedEvent, player, opponent);
   }
 
   // Fallback Inteligente Procedural Instantâneo alinhado à zona do mapa

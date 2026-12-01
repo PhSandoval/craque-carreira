@@ -503,6 +503,8 @@ export interface MatchDecisionMoment {
   zoneLabel?: string;
   ballCoords?: { x: number; y: number };
   possession?: 'home' | 'away';
+  isChainedFollowUp?: boolean;
+  chainSourceLabel?: string;
 }
 
 export interface MatchGoalEvent {
