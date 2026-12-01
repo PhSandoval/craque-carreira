@@ -32,7 +32,8 @@ import {
   updateRatingsOnGoal,
   updateRatingsOnAmbientEvent,
   updateRatingsOnDecisionDuel,
-  evaluatePreMatchRest
+  evaluatePreMatchRest,
+  findNamedTeammateInTexts
 } from '../services/matchSimulator';
 import { evaluateInMatchInjuryRisk, createInjuryNewsArticle } from '../services/injuryAndMedicalService';
 import { generatePostMatchStory } from '../services/aiStoryEngine';
@@ -691,6 +692,31 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           // Remove este minuto para não disparar em duplicidade
           momentMinutesRef.current = momentMinutesRef.current.filter(m => m !== nextMin);
           setMomentMinutes(momentMinutesRef.current);
+
+          // Garante que o atleta esteja oficialmente em campo ao assumir um lance de decisão
+          if (userRestModeRef.current !== 'start' && !hasSubbedInRef.current) {
+            const entryAt = Math.min(nextMin, plannedEntryMinute);
+            setHasSubbedIn(true);
+            hasSubbedInRef.current = true;
+            setActualEntryMinute(entryAt);
+            actualEntryMinuteRef.current = entryAt;
+            const subApplied = triggerTacticalSubstitution(
+              entryAt,
+              homeLineupRef.current,
+              homeBenchRef.current,
+              playerClub.shortName,
+              true,
+              userRestModeRef.current,
+              entryAt,
+              true
+            );
+            if (subApplied.subEvent) {
+              homeLineupRef.current = subApplied.updatedLineup;
+              homeBenchRef.current = subApplied.updatedBench;
+              setHomeLineup(subApplied.updatedLineup);
+              setHomeBench(subApplied.updatedBench);
+            }
+          }
 
           // GERA O MOMENTO DINAMICAMENTE COM O PLACAR REAL E A ZONA REAL DO MAPA (Usa IA pré-carregada se pronta!)
           const prefetched = prefetchedAIMomentRef.current;
@@ -1384,10 +1410,16 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       newGoals += 1;
       newPlayerScore += 1;
 
-      const outfieldHome = homeLineupRef.current.filter(p => !p.isUserPlayer && p.position !== 'GOL');
-      const tmAssist = Math.random() > 0.3 && outfieldHome.length > 0
+      const outfieldHome = homeLineupRef.current.filter(
+        p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL'
+      );
+      const namedAssister = findNamedTeammateInTexts(
+        [activeMoment.situationText, option.label, option.successNarrative],
+        homeLineupRef.current
+      );
+      const tmAssist = namedAssister || (Math.random() > 0.3 && outfieldHome.length > 0
         ? outfieldHome[Math.floor(Math.random() * Math.min(outfieldHome.length, 4))]
-        : undefined;
+        : undefined);
       resolvedAssisterName = tmAssist?.name;
 
       celebrationFn = () => {
@@ -1419,10 +1451,24 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       newAssists += 1;
       newPlayerScore += 1;
 
-      const outfieldHome = homeLineupRef.current.filter(p => !p.isUserPlayer && p.position !== 'GOL');
-      const tmScorer = outfieldHome.find(p => p.position === 'CA' || p.position === 'PD' || p.position === 'PE')
-        || outfieldHome[0];
-      const tmScorerName = tmScorer?.name || 'Companheiro de Ataque';
+      const activeOutfieldHome = homeLineupRef.current.filter(
+        p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL'
+      );
+      const namedScorer = findNamedTeammateInTexts(
+        [option.label, option.successNarrative, result.text, activeMoment.situationText],
+        homeLineupRef.current
+      );
+      const resultNamedScorer =
+        result.involvedTeammate && result.involvedTeammate !== 'seu companheiro'
+          ? result.involvedTeammate
+          : undefined;
+      const fallbackScorer =
+        activeOutfieldHome.find(p => p.position === 'CA') ||
+        activeOutfieldHome.find(p => p.position === 'PD' || p.position === 'PE') ||
+        activeOutfieldHome.find(p => p.position === 'MEI') ||
+        activeOutfieldHome[0] ||
+        homeLineupRef.current.find(p => !p.isUserPlayer && p.position !== 'GOL');
+      const tmScorerName = namedScorer?.name || resultNamedScorer || fallbackScorer?.name || 'Companheiro de Ataque';
       resolvedScorerName = tmScorerName;
 
       celebrationFn = () => {

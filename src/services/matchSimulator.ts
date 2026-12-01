@@ -1517,6 +1517,96 @@ export interface DecisionResolutionResult {
   evaluation: DecisionEvaluation;
 }
 
+function normalizeSearchText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Localiza nos textos do lance o companheiro explicitamente citado (por nome completo
+ * ou sobrenome/apelido único no elenco), priorizando atletas atualmente em campo.
+ */
+export function findNamedTeammateInTexts(
+  texts: Array<string | undefined | null>,
+  lineup: MatchLineupPlayer[] = []
+): MatchLineupPlayer | undefined {
+  const candidatesAll = lineup.filter(p => !p.isUserPlayer && p.position !== 'GOL');
+  if (candidatesAll.length === 0) return undefined;
+
+  const activePool = candidatesAll.filter(p => !p.isSubstituted);
+
+  const findInPool = (rawText: string, pool: MatchLineupPlayer[]): MatchLineupPlayer | undefined => {
+    const normText = normalizeSearchText(rawText);
+    if (!normText) return undefined;
+
+    const sortedByLen = [...pool].sort((a, b) => b.name.length - a.name.length);
+
+    // 1. Correspondência por nome completo (mais longo primeiro para evitar colisões parciais)
+    for (const p of sortedByLen) {
+      const normName = normalizeSearchText(p.name.trim());
+      if (!normName) continue;
+      const boundaryRegex = new RegExp(`(^|[^a-z0-9])${escapeRegex(normName)}([^a-z0-9]|$)`);
+      if (boundaryRegex.test(normText)) {
+        return p;
+      }
+    }
+
+    // 2. Correspondência por token/sobrenome único no elenco (ex.: "Roque" para "Vitor Roque")
+    const tokenOwners = new Map<string, MatchLineupPlayer[]>();
+    for (const p of pool) {
+      const tokens = Array.from(
+        new Set(
+          normalizeSearchText(p.name)
+            .split(/\s+/)
+            .filter(t => t.length >= 4)
+        )
+      );
+      for (const tok of tokens) {
+        const owners = tokenOwners.get(tok) || [];
+        owners.push(p);
+        tokenOwners.set(tok, owners);
+      }
+    }
+
+    const uniqueTokenEntries: Array<{ token: string; player: MatchLineupPlayer }> = [];
+    for (const [token, owners] of tokenOwners.entries()) {
+      if (owners.length === 1) {
+        uniqueTokenEntries.push({ token, player: owners[0] });
+      }
+    }
+    uniqueTokenEntries.sort((a, b) => b.token.length - a.token.length);
+
+    for (const { token, player } of uniqueTokenEntries) {
+      const boundaryRegex = new RegExp(`(^|[^a-z0-9])${escapeRegex(token)}([^a-z0-9]|$)`);
+      if (boundaryRegex.test(normText)) {
+        return player;
+      }
+    }
+
+    return undefined;
+  };
+
+  for (const t of texts) {
+    if (!t) continue;
+    const hitActive = findInPool(t, activePool);
+    if (hitActive) return hitActive;
+  }
+
+  for (const t of texts) {
+    if (!t) continue;
+    const hitAny = findInPool(t, candidatesAll);
+    if (hitAny) return hitAny;
+  }
+
+  return undefined;
+}
+
 /**
  * Resolve o resultado de uma escolha do atleta considerando estilo, atributos e leitura contextual
  * Retorna título expressivo e texto de narração gerado especificamente de acordo com a decisão tomada!
@@ -1932,10 +2022,15 @@ export function resolveDecision(
       const activeHomePool = (activeLineups?.home || []).filter(
         p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL'
       );
-      const namedMate = activeHomePool.find(p => labelLower.includes(p.name.toLowerCase()));
+      const namedMate = findNamedTeammateInTexts(
+        [option.label, option.successNarrative, option.description, moment?.situationText],
+        activeLineups?.home || []
+      );
       const finisherMate =
         namedMate ||
-        activeHomePool.find(p => ['CA', 'PE', 'PD', 'MEI'].includes(p.position)) ||
+        activeHomePool.find(p => p.position === 'CA') ||
+        activeHomePool.find(p => p.position === 'PE' || p.position === 'PD') ||
+        activeHomePool.find(p => p.position === 'MEI') ||
         activeHomePool[0];
       const teammateName = finisherMate?.name || 'seu companheiro';
 

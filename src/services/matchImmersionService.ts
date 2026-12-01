@@ -291,6 +291,11 @@ export function buildImmersivePlayBreakdown(params: {
     const finalScorer = scorerName || 'seu companheiro de ataque';
     const scorerShort = lastName(finalScorer) || 'Atacante';
     const isCross = option.actionType === 'cruzamento' || /cruzamento|trivela|segundo pau/i.test(option.label);
+    const alreadyDescribesFinish =
+      Boolean(cleanResultText) &&
+      (cleanResultText.toLowerCase().includes(finalScorer.toLowerCase()) ||
+        cleanResultText.toLowerCase().includes(scorerShort.toLowerCase()) ||
+        /\b(gol|golaço|golaco|rede|redes|empurrou|concluiu|fuzilou|guardou|estufou|caixa|marcador)\b/i.test(cleanResultText));
 
     return {
       badge: 'ASSISTÊNCIA!',
@@ -310,7 +315,9 @@ export function buildImmersivePlayBreakdown(params: {
         {
           label: 'Desfecho',
           text: cleanResultText
-            ? `${cleanResultText} ${finalScorer} concluiu com categoria na saída de ${fieldCtx.gkName}!`
+            ? alreadyDescribesFinish
+              ? cleanResultText
+              : `${cleanResultText} ${finalScorer} concluiu com categoria na saída de ${fieldCtx.gkName}!`
             : `${finalScorer} recebeu limpo diante de ${fieldCtx.gkName} e estufou as redes! Gol e assistência na conta!`,
         },
       ],
