@@ -244,6 +244,63 @@ function matchPlayerSlotIndex(slots: FormationSlot[], playerPos: Position): numb
   return slots.length > 5 ? 5 : 0;
 }
 
+function parseHexRgb(hex: string | undefined): [number, number, number] | null {
+  if (!hex) return null;
+  const norm = hex.trim().toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(norm)) return null;
+  return [
+    parseInt(norm.slice(1, 3), 16),
+    parseInt(norm.slice(3, 5), 16),
+    parseInt(norm.slice(5, 7), 16)
+  ];
+}
+
+function hexColorDistance(a: string, b: string): number {
+  const rgbA = parseHexRgb(a);
+  const rgbB = parseHexRgb(b);
+  if (!rgbA || !rgbB) return a.toLowerCase() === b.toLowerCase() ? 0 : 255;
+  const dr = rgbA[0] - rgbB[0];
+  const dg = rgbA[1] - rgbB[1];
+  const db = rgbA[2] - rgbB[2];
+  return Math.sqrt(dr * dr + dg * dg + db * db);
+}
+
+function resolveVisiblePitchColor(hex: string | undefined, fallback: string): string {
+  if (!hex) return fallback;
+  const norm = hex.trim().toLowerCase();
+  const blockedDark = new Set(['#000000', '#111111', '#18181b', '#0f172a', '#09090b', '#1e1b4b', '#171717', '#0a0a0a', '#ffffff']);
+  if (blockedDark.has(norm)) return fallback;
+  const rgb = parseHexRgb(norm);
+  if (rgb) {
+    const [r, g, b] = rgb;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    // Clubes verdes escuros (ex.: Palmeiras) sobem para verde-esmeralda luminoso para se destacarem do gramado
+    if (g > r + 25 && g > b + 25 && lum < 135) {
+      return '#34d399';
+    }
+    if (lum < 68) {
+      return fallback;
+    }
+  }
+  return hex;
+}
+
+export function resolvePitchTeamColors(
+  homeTeamColor?: string,
+  awayTeamColor?: string
+): { homeDotColor: string; awayDotColor: string } {
+  const homeDotColor = resolveVisiblePitchColor(homeTeamColor, '#38bdf8');
+  let awayDotColor = resolveVisiblePitchColor(awayTeamColor, '#f43f5e');
+
+  if (hexColorDistance(homeDotColor, awayDotColor) < 125) {
+    const candidates = ['#f43f5e', '#fbbf24', '#38bdf8', '#e879f9'];
+    awayDotColor =
+      candidates.find(c => hexColorDistance(homeDotColor, c) >= 140) || '#f43f5e';
+  }
+
+  return { homeDotColor, awayDotColor };
+}
+
 export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
   playerPosition,
   playerNumber,
@@ -336,27 +393,7 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
     };
   });
 
-  const resolveVisiblePitchColor = (hex: string | undefined, fallback: string): string => {
-    if (!hex) return fallback;
-    const norm = hex.trim().toLowerCase();
-    const blockedDark = new Set(['#000000', '#111111', '#18181b', '#0f172a', '#09090b', '#1e1b4b', '#171717', '#0a0a0a', '#ffffff']);
-    if (blockedDark.has(norm)) return fallback;
-    if (/^#[0-9a-f]{6}$/.test(norm)) {
-      const r = parseInt(norm.slice(1, 3), 16);
-      const g = parseInt(norm.slice(3, 5), 16);
-      const b = parseInt(norm.slice(5, 7), 16);
-      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      // Evita pontos escuros invisíveis ou verde-escuro camuflado no gramado
-      if (lum < 68 || (g > r + 25 && g > b + 25 && lum < 115)) {
-        return fallback;
-      }
-    }
-    return hex;
-  };
-
-  const homeDotColor = resolveVisiblePitchColor(homeTeamColor, '#38bdf8');
-  const rawAwayDot = resolveVisiblePitchColor(awayTeamColor, '#f43f5e');
-  const awayDotColor = rawAwayDot.toLowerCase() === homeDotColor.toLowerCase() ? '#f43f5e' : rawAwayDot;
+  const { homeDotColor, awayDotColor } = resolvePitchTeamColors(homeTeamColor, awayTeamColor);
 
   return (
     <div className="relative w-full h-56 sm:h-72 bg-[#0e2113] rounded-2xl border border-emerald-700/60 shadow-inner overflow-hidden select-none">

@@ -1628,7 +1628,7 @@ export function isDefensiveMatchOption(
     return true;
   }
   if (
-    /(travar o chute|bloquear o chute|bloquear a finaliza|bloquear o avan[çc]o|fechar o [âa]ngulo|fechar espa[çc]o|marca[çc][ãa]o cerrada|marcar |fazer a cobertura|cobertura defensiva|acompanhar o atacante|cortar o passe|interceptar|desarme|bote no ch[ãa]o)/i.test(
+    /(travar o chute|bloquear o chute|bloquear a finaliza|bloquear o avan[çc]o|fechar o [âa]ngulo|fechar espa[çc]o|fechar a linha de passe|fechar linha de passe|manter o bloco|proteger o funil|armadilha de press[ãa]o|compactar|bloquear a linha|conter o avan[çc]o|temporizar|pressionar a sa[íi]da|marca[çc][ãa]o cerrada|marcar |fazer a cobertura|cobertura defensiva|acompanhar o atacante|cortar o passe|interceptar|desarme|bote no ch[ãa]o)/i.test(
       option.label
     )
   ) {
@@ -2255,7 +2255,7 @@ export function resolveDecision(
     } else if (
       option.actionType === 'passe' ||
       option.actionType === 'cruzamento' ||
-      labelLower.includes('passe') ||
+      (labelLower.includes('passe') && !labelLower.includes('linha de passe')) ||
       labelLower.includes('enfiada') ||
       labelLower.includes('cruzamento')
     ) {
