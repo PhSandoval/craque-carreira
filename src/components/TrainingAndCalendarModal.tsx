@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { PlayerProfile, Position, WeeklyTrainingResult } from '../types';
 import { 
   getTrainingFocusOptions, 
+  getAllTrainingFocusOptions,
   executeWeeklyTrainingFocus, 
   getCleanWeeklyCalendar, 
   applyWeeklyPhysioRecovery,
@@ -72,7 +73,8 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
     : player;
 
   const weekSchedule = getCleanWeeklyCalendar(effectivePlayer);
-  const focusOptions = getTrainingFocusOptions(player);
+  const focusOptions = getTrainingFocusOptions(effectivePlayer);
+  const totalCatalogCount = getAllTrainingFocusOptions(effectivePlayer.position).length;
   const hydratedAttrs = hydrateFMAttributes(player.attributes, player.position);
 
   const seasonAgenda = useMemo(
@@ -143,6 +145,8 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
       case 'dumbbell': return <Dumbbell className="w-5 h-5 text-emerald-400" />;
       case 'shield': return <Shield className="w-5 h-5 text-indigo-400" />;
       case 'award': return <Award className="w-5 h-5 text-purple-400" />;
+      case 'flame': return <Flame className="w-5 h-5 text-orange-400" />;
+      case 'activity': return <Activity className="w-5 h-5 text-cyan-400" />;
       default: return <Activity className="w-5 h-5 text-slate-300" />;
     }
   };
@@ -295,7 +299,7 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
               {/* Barra de Status do Treino da Semana */}
               <div className="bg-[#161b26] p-3.5 rounded-2xl border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-md">
                 <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-black text-white">
                       Ciclo de Treinamento da Rodada {effectiveMatchDay}
                     </span>
@@ -306,11 +310,14 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
                     }`}>
                       {!player.weeklyTrainingDone ? 'Foco Semanal Disponível (1 de 1)' : 'Foco Concluído nesta Rodada'}
                     </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-sky-950/70 text-sky-300 border border-sky-800/70">
+                      6 de {totalCatalogCount} sessões na semana
+                    </span>
                   </div>
                   <p className="text-[11px] text-slate-400">
                     {!player.weeklyTrainingDone
-                      ? 'Escolha uma área prioritária de trabalho. O sistema calculará o rendimento baseado na sua energia, idade e nível técnico.'
-                      : 'Você já realizou o treino tático desta semana. Próximo ciclo liberado após a disputa da rodada.'}
+                      ? 'A comissão técnica alterna os treinos a cada rodada para trabalhar todos os seus atributos. Escolha 1 prioridade da semana.'
+                      : 'Você já realizou o treino tático desta semana. Na próxima rodada o CT abre uma nova seleção de sessões.'}
                   </p>
                 </div>
 
@@ -415,6 +422,9 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
                               {renderFocusIcon(focus.iconType)}
                             </div>
                             <div className="min-w-0">
+                              <span className="inline-block text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700/80 mb-1">
+                                {focus.categoryLabel}
+                              </span>
                               <h4 className="text-xs sm:text-sm font-black text-white leading-tight">
                                 {focus.title}
                               </h4>
