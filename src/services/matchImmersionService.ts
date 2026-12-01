@@ -5,7 +5,7 @@ import {
   MatchLineupPlayer,
   PlayerProfile,
 } from '../types';
-import type { DecisionResolutionResult } from './matchSimulator';
+import { isDefensiveMatchOption, type DecisionResolutionResult } from './matchSimulator';
 
 export interface PitchKeyframe {
   phaseLabel: string; // Ex.: 'Construção', 'Execução', 'Desfecho'
@@ -215,6 +215,7 @@ export function buildImmersivePlayBreakdown(params: {
   const pPos = fieldCtx.playerCoords;
   const oppPos = fieldCtx.opponentCoords;
   const allyPos = { x: fieldCtx.allyCoords.x, y: fieldCtx.allyCoords.y };
+  const isDefensiveAction = isDefensiveMatchOption(option, moment);
 
   // 1. GOLAÇO DO USUÁRIO
   if (result.impact === 'goal') {
@@ -368,10 +369,15 @@ export function buildImmersivePlayBreakdown(params: {
     const isGkConceded = player.position === 'GOL' && result.title.includes('GOL SOFRIDO');
     const isGkPostSaved = player.position === 'GOL' && result.title.includes('NA TRAVE');
     const isShotFail =
+      !isDefensiveAction &&
       !isGkConceded &&
       !isGkPostSaved &&
       (option.actionType === 'finalizacao' ||
-        /chute|voleio|bomba|cobertura|cobran[cç]a/i.test(option.label));
+        /(chutar|finalizar|voleio|bomba|bicicleta|cavadinha|por cobertura|chute colocado|chute cruzado|chute forte|cobran[çc]a de falta|cobran[çc]a direta|bater .* falta)/i.test(
+          option.label
+        ));
+    const isDefensiveFail =
+      !isRed && !isYellow && !isGkConceded && !isGkPostSaved && isDefensiveAction;
     const isNearMiss =
       isShotFail &&
       ((result.ratingDelta !== undefined && result.ratingDelta >= 0) ||
@@ -386,6 +392,8 @@ export function buildImmersivePlayBreakdown(params: {
       ? 'GOL SOFRIDO'
       : isGkPostSaved
       ? 'NA TRAVE!'
+      : isDefensiveFail
+      ? 'MARCAÇÃO SUPERADA'
       : isNearMiss
       ? 'QUASE O GOL!'
       : isBadShotMiss
@@ -396,9 +404,21 @@ export function buildImmersivePlayBreakdown(params: {
 
     const tone: ImmersivePlayBreakdown['tone'] = isRed || isBadShotMiss || isGkConceded ? 'rose' : 'amber';
     const cleanTitle = stripBracketTags(result.title) || badge;
-    const stopX = isGkConceded ? 4 : isGkPostSaved ? 7 : isBadShotMiss ? 96 : isNearMiss ? 92 : clampCoord(pPos.x + 7, 38, 86);
+    const stopX = isGkConceded
+      ? 4
+      : isGkPostSaved
+      ? 7
+      : isDefensiveFail
+      ? clampCoord(pPos.x - 8, 12, 42)
+      : isBadShotMiss
+      ? 96
+      : isNearMiss
+      ? 92
+      : clampCoord(pPos.x + 7, 38, 86);
     const stopY = isGkConceded || isGkPostSaved
       ? 50
+      : isDefensiveFail
+      ? clampCoord(pPos.y + (pPos.y < 50 ? 6 : -6), 22, 78)
       : isBadShotMiss
       ? pPos.y < 50
         ? 22
@@ -418,6 +438,8 @@ export function buildImmersivePlayBreakdown(params: {
         ? `Silêncio sentido no ${stadium} após o gol do ${opponent.shortName}`
         : isGkPostSaved
         ? `Ufa! O ${stadium} respira aliviado com a bola na trave!`
+        : isDefensiveFail
+        ? `Tensão no ${stadium} com o avanço do ${opponent.shortName} na área`
         : isNearMiss
         ? `Quase! O ${stadium} levantou da cadeira!`
         : isBadShotMiss
@@ -426,11 +448,15 @@ export function buildImmersivePlayBreakdown(params: {
       steps: [
         {
           label: 'Situação',
-          text: `${cleanMomentTitle} em ${fieldCtx.zoneLabel.toLowerCase()}, com ${fieldCtx.opponentCoords.name} fechando o espaço.`,
+          text: isDefensiveAction
+            ? `${cleanMomentTitle} em ${fieldCtx.zoneLabel.toLowerCase()}, com o ataque do ${opponent.shortName} pressionando a sua defesa.`
+            : `${cleanMomentTitle} em ${fieldCtx.zoneLabel.toLowerCase()}, com ${fieldCtx.opponentCoords.name} fechando o espaço.`,
         },
         {
           label: 'Sua Ação',
-          text: `Você tentou "${option.label}", buscando surpreender a marcação rival.`,
+          text: isDefensiveAction
+            ? `Você tentou "${option.label}", buscando fechar o espaço e conter o avanço rival.`
+            : `Você tentou "${option.label}", buscando surpreender a marcação rival.`,
         },
         {
           label: 'Desfecho',
@@ -445,6 +471,8 @@ export function buildImmersivePlayBreakdown(params: {
           ? `"Olho vivo agora, ${player.surname}, você já está pendurado em campo!"`
           : isGkConceded
           ? `"Levanta a cabeça, ${player.surname}! Esquece esse lance, goleiro tem que manter a mente fria pro resto do jogo!"`
+          : isDefensiveFail
+          ? `"Atenção no 1x1, ${player.surname}! Fecha a perna boa e não dá espaço na entrada da área!"`
           : isBadShotMiss
           ? `"Calma na hora de bater, ${player.surname}! Capricha mais no corpo na próxima!"`
           : `"Boa leitura, continua pressionando que a próxima entra!"`,
@@ -452,7 +480,9 @@ export function buildImmersivePlayBreakdown(params: {
       keyframes: [
         {
           phaseLabel: 'Construção',
-          caption: `${player.surname} recebe e encara ${markerShort}`,
+          caption: isDefensiveFail
+            ? `${player.surname} fecha a marcação sobre o ataque do ${opponent.shortName}`
+            : `${player.surname} recebe e encara ${markerShort}`,
           ball: { x: pPos.x, y: pPos.y },
           playerPos: { x: pPos.x, y: pPos.y },
           allyPos: { x: allyPos.x, y: allyPos.y, name: allyShort },
@@ -463,11 +493,13 @@ export function buildImmersivePlayBreakdown(params: {
           phaseLabel: 'Execução',
           caption: isGkConceded || isGkPostSaved
             ? `${markerShort} finaliza na área e ${player.surname} salta no lance`
+            : isDefensiveFail
+            ? `Ataque rival ameaça o corte enquanto ${player.surname} tenta fechar o ângulo`
             : isShotFail
             ? `Bomba de ${player.surname} em direção ao gol de ${gkShort}`
             : `${player.surname} tenta "${option.label}" diante da dobra rival`,
           ball: { x: clampCoord((pPos.x + stopX) / 2, 6, 88), y: clampCoord((pPos.y + stopY) / 2, 20, 80) },
-          playerPos: { x: clampCoord(pPos.x + (player.position === 'GOL' ? 0 : 3), 8, 86), y: pPos.y },
+          playerPos: { x: clampCoord(pPos.x + (player.position === 'GOL' || isDefensiveFail ? 0 : 3), 8, 86), y: pPos.y },
           allyPos: { x: allyPos.x, y: allyPos.y, name: allyShort },
           opponentPos: { x: stopX, y: stopY, name: markerShort },
           trailFrom: pPos,
@@ -484,17 +516,23 @@ export function buildImmersivePlayBreakdown(params: {
             ? `${markerShort} supera ${player.surname} e marca para o ${opponent.shortName}!`
             : isGkPostSaved
             ? `A bola explode no travessão e sai pela linha de fundo!`
+            : isDefensiveFail
+            ? `Atacante do ${opponent.shortName} escapa da marcação perto da área!`
             : isNearMiss
             ? `${gkShort} evita o gol por centímetros!`
             : isBadShotMiss
             ? `A finalização sai sem direção pela linha de fundo!`
             : `${markerShort} trava o lance e recupera`,
           ball: { x: stopX, y: stopY },
-          playerPos: { x: clampCoord(pPos.x + (player.position === 'GOL' ? 0 : 4), 8, 86), y: pPos.y },
+          playerPos: { x: clampCoord(pPos.x + (player.position === 'GOL' || isDefensiveFail ? 0 : 4), 8, 86), y: pPos.y },
           allyPos: { x: allyPos.x, y: allyPos.y, name: allyShort },
           opponentPos: { x: stopX, y: stopY, name: markerShort },
           trailFrom: pPos,
-          trailStyle: isShotFail || isGkConceded || isGkPostSaved ? 'shot' : 'tackle',
+          trailStyle: isDefensiveFail
+            ? 'dribble'
+            : isShotFail || isGkConceded || isGkPostSaved
+            ? 'shot'
+            : 'tackle',
           flash: isRed || isYellow ? 'card' : isNearMiss || isGkPostSaved ? 'save' : 'miss',
         },
       ],
@@ -509,6 +547,8 @@ export function buildImmersivePlayBreakdown(params: {
     lideranca: 'VOZ DE COMANDO',
     great_play: option.actionType === 'desarme'
       ? 'DESARME LIMPO'
+      : isDefensiveAction
+      ? 'BLOQUEIO / MARCAÇÃO'
       : option.actionType === 'drible'
       ? 'DRIBLE DE GALA'
       : option.actionType === 'torcida'
@@ -530,7 +570,7 @@ export function buildImmersivePlayBreakdown(params: {
       : 'DEFESAÇA!'
     : badgeMap[result.impact] || 'JOGADA DECISIVA';
   const cleanTitle = stripBracketTags(result.title) || badge;
-  const isTackle = option.actionType === 'desarme' || option.actionType === 'dividida_firme';
+  const isTackle = option.actionType === 'desarme' || option.actionType === 'dividida_firme' || isDefensiveAction;
   const advX = isGkSaveSuccess ? pPos.x : clampCoord(pPos.x + (isTackle ? 5 : 8), 26, 86);
   const advY = isGkSaveSuccess ? pPos.y : clampCoord(pPos.y + (pPos.y > 55 ? -6 : 5), 20, 82);
 

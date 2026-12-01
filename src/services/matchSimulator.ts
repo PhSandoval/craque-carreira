@@ -1607,6 +1607,45 @@ export function findNamedTeammateInTexts(
   return undefined;
 }
 
+export function isDefensiveMatchOption(
+  option: MatchDecisionOption,
+  moment?: MatchDecisionMoment | null
+): boolean {
+  if (
+    option.actionType === 'finalizacao' ||
+    option.actionType === 'drible' ||
+    option.actionType === 'cruzamento'
+  ) {
+    return false;
+  }
+  if (option.actionType === 'desarme' || option.actionType === 'posicionamento') {
+    return true;
+  }
+  if (
+    option.primaryStat &&
+    ['marking', 'tackling', 'positioning', 'defense'].includes(option.primaryStat)
+  ) {
+    return true;
+  }
+  if (
+    /(travar o chute|bloquear o chute|bloquear a finaliza|bloquear o avan[çc]o|fechar o [âa]ngulo|fechar espa[çc]o|marca[çc][ãa]o cerrada|marcar |fazer a cobertura|cobertura defensiva|acompanhar o atacante|cortar o passe|interceptar|desarme|bote no ch[ãa]o)/i.test(
+      option.label
+    )
+  ) {
+    return true;
+  }
+  if (
+    moment?.possession === 'away' &&
+    option.actionType !== 'passe' &&
+    option.actionType !== 'retencao' &&
+    option.actionType !== 'torcida' &&
+    option.actionType !== 'lideranca'
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Resolve o resultado de uma escolha do atleta considerando estilo, atributos e leitura contextual
  * Retorna título expressivo e texto de narração gerado especificamente de acordo com a decisão tomada!
@@ -1974,32 +2013,36 @@ export function resolveDecision(
     let teammateMissed = false;
     let involvedTeammate: string | undefined;
 
+    const isDefensiveAction = isDefensiveMatchOption(option, moment);
+
     const labelLower = option.label.toLowerCase();
     const narrativeLower = (option.successNarrative || '').toLowerCase();
 
     const isGoalOutcome =
-      option.successImpact === 'goal' ||
-      (option.successImpact === undefined &&
-        (option.actionType === 'finalizacao' ||
-          narrativeLower.includes('[gol!]') ||
-          option.id.includes('shoot') ||
-          option.id.includes('volley') ||
-          option.id.includes('first_time') ||
-          option.id.includes('curl')));
+      !isDefensiveAction &&
+      (option.successImpact === 'goal' ||
+        (option.successImpact === undefined &&
+          (option.actionType === 'finalizacao' ||
+            narrativeLower.includes('[gol!]') ||
+            option.id.includes('shoot') ||
+            option.id.includes('volley') ||
+            option.id.includes('first_time') ||
+            option.id.includes('curl'))));
 
     const isAssistOutcome =
-      option.successImpact === 'assist' ||
-      (option.successImpact === undefined &&
-        !isGoalOutcome &&
-        (narrativeLower.includes('[assistência]') ||
-          ((option.actionType === 'passe' || option.actionType === 'cruzamento') &&
-            !narrativeLower.includes('[desarme]') &&
-            !narrativeLower.includes('[passe]') &&
-            !option.id.includes('safe') &&
-            !option.id.includes('clear') &&
-            !option.id.includes('back') &&
-            !option.id.includes('throw') &&
-            !labelLower.includes('linha de passe'))));
+      !isDefensiveAction &&
+      (option.successImpact === 'assist' ||
+        (option.successImpact === undefined &&
+          !isGoalOutcome &&
+          (narrativeLower.includes('[assistência]') ||
+            ((option.actionType === 'passe' || option.actionType === 'cruzamento') &&
+              !narrativeLower.includes('[desarme]') &&
+              !narrativeLower.includes('[passe]') &&
+              !option.id.includes('safe') &&
+              !option.id.includes('clear') &&
+              !option.id.includes('back') &&
+              !option.id.includes('throw') &&
+              !labelLower.includes('linha de passe')))));
 
     if (isGoalOutcome) {
       impact = 'goal';
@@ -2075,6 +2118,21 @@ export function resolveDecision(
           ? `Você executou a jogada ensaiada no tempo certo, ${teammateName} soltou a bomba na falta, mas ${oppGk} salvou e deu rebote na área!`
           : `Passe milimétrico deixando ${teammateName} em ótima condição, mas ${oppGk} salvou no reflexo e a bola voltou viva perto da área!`;
       }
+    } else if (isDefensiveAction) {
+      impact = 'great_play';
+      const isTackleMove =
+        option.actionType === 'desarme' ||
+        labelLower.includes('desarme') ||
+        labelLower.includes('carrinho');
+      title = isTackleMove
+        ? '[DESARME] DESARME MONUMENTAL!'
+        : '[DEFESA] MARCAÇÃO & BLOQUEIO IMPECÁVEL!';
+      ratingDelta = 0.45;
+      if (!text) {
+        text = isTackleMove
+          ? `[DESARME] Tempo de bola impecável! Você aplicou ${option.label} no segundo exato, tomou a bola limpa de ${oppDef} e frustrou o ataque rival sob aplausos!`
+          : `[DEFESA] Leitura defensiva de alto nível! Você executou ${option.label} no tempo exato, travou o avanço do ${oppName} e neutralizou o perigo sob aplausos!`;
+      }
     } else if (
       option.actionType === 'drible' ||
       option.id.includes('dribble') ||
@@ -2088,17 +2146,6 @@ export function resolveDecision(
       ratingDelta = 0.5;
       if (!text) {
         text = `[PRESSÃO] Habilidade pura em campo! Você executou ${option.label}, deixou ${oppDef} rodando no chão e incendiou o estádio com seu estilo ${player.playStyleName}!`;
-      }
-    } else if (
-      option.actionType === 'desarme' ||
-      labelLower.includes('desarme') ||
-      labelLower.includes('carrinho')
-    ) {
-      impact = 'great_play';
-      title = '[DESARME] DESARME MONUMENTAL!';
-      ratingDelta = 0.4;
-      if (!text) {
-        text = `[DESARME] Tempo de bola impecável! Você aplicou ${option.label} no segundo exato, tomou a bola limpa de ${oppDef} e frustrou o ataque rival sob aplausos!`;
       }
     } else if (option.actionType === 'torcida') {
       impact = 'great_play';
@@ -2141,6 +2188,7 @@ export function resolveDecision(
 
     const missMargin = roll - evaluation.totalChance;
     const labelLower = option.label.toLowerCase();
+    const isDefensiveAction = isDefensiveMatchOption(option, moment);
 
     const isDrawingFoul =
       option.actionType !== 'finalizacao' &&
@@ -2170,12 +2218,19 @@ export function resolveDecision(
       if (!text) {
         text = `[FALTA] Na tentativa de ${option.label}, você chegou uma fração de segundo atrasado no combate e atingiu o marcador rival por baixo. O árbitro parou a jogada e aplicou cartão amarelo.`;
       }
+    } else if (isDefensiveAction) {
+      impact = 'turnover';
+      cardType = 'none';
+      ratingDelta = -0.3;
+      title = '[MARCAÇÃO SUPERADA] ATACANTE RIVAL LEVA A MELHOR!';
+      if (!text) {
+        text = `Na tentativa de ${option.label}, o ataque do ${oppName} deu um corte seco, escapou da sua marcação e encontrou espaço perigoso perto da área!`;
+      }
     } else if (
       option.actionType === 'finalizacao' ||
-      labelLower.includes('chute') ||
-      labelLower.includes('voleio') ||
-      labelLower.includes('bomba') ||
-      labelLower.includes('cobrança')
+      /(chutar|finalizar|voleio|bomba|bicicleta|cavadinha|por cobertura|chute colocado|chute cruzado|chute forte|cobran[çc]a de falta|cobran[çc]a direta|bater .* falta)/i.test(
+        labelLower
+      )
     ) {
       const isBadMissNarrative = /(isolou|arquibancada|muito longe|por cima longe|pegou mal|furou|mascou|travou na barreira|explodiu na barreira|na barreira|errou feio|fraco nas m[ãa]os|sem dire[çc][ãa]o|desperdi[çc]ou)/i.test(text);
       const isBadMiss = isBadMissNarrative || missMargin >= 24;
