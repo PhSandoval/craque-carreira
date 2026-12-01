@@ -1,6 +1,7 @@
 import React from 'react';
 import { PlayerProfile, Club } from '../types';
 import { CLUBS, getTransferOffersForPlayer, WORLD_TRANSFERS_FEED } from '../data/clubs';
+import { LEAGUES } from '../data/leagues';
 import { getSavedClubSignings } from '../services/clubTransferAIService';
 import { ensurePlayerEconomy, calculateContractOffer, formatEurCurrency } from '../services/economyAndContractService';
 import { evaluatePlayerTransferStatus, getAvailableLoanOrSaleOffers, getUserRecentMinutesAvg } from '../services/playingTimeService';
@@ -45,11 +46,11 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
     ? getAvailableLoanOrSaleOffers(player)
     : [];
 
-  // Clubes que monitoram o jogador (excluindo o clube atual)
+  // Clubes que monitoram o jogador (excluindo o clube atual e clubes fora de ligas jogáveis)
   const interestedClubs = offersClubNames
     .filter(name => name !== player.currentClub)
     .map(name => CLUBS[name])
-    .filter((c): c is Club => !!c);
+    .filter((c): c is Club => Boolean(c && !c.isContinentalOnly && LEAGUES[c.leagueId]));
 
   const clubSignings = getSavedClubSignings();
 
@@ -108,7 +109,7 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
                 <span>{player.currentClub}</span>
               </h3>
               <p className="text-xs text-slate-300">
-                Camisa #{player.number} • {player.ovr} OVR • Salário atual: <strong className="text-emerald-400">{formatEurCurrency(player.contract?.monthlySalaryEur || 15000)} / mês</strong> ({player.contract?.yearsRemaining || 3} ano(s))
+                Camisa #{player.number} • {player.ovr} OVR • Salário atual: <strong className="text-emerald-400">{formatEurCurrency(player.contract?.monthlySalaryEur || 15000)} / mês</strong> ({player.contract?.yearsRemaining === 0 ? 'Contrato expirado — Agente Livre' : `${player.contract?.yearsRemaining ?? 3} ano(s)`})
               </p>
             </div>
 
@@ -328,7 +329,7 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
 
                         <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px]">
                           <span className="text-slate-400">Previsão de Oferta:</span>
-                          <span className="text-emerald-400 font-bold">Fim de 2026 (Rodada 38)</span>
+                          <span className="text-emerald-400 font-bold">Fim de {player.seasonYear} (Rodada 38)</span>
                         </div>
                       </div>
                     );

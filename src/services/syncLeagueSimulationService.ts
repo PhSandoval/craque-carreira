@@ -1,5 +1,5 @@
 import { Club, LeagueStanding, PlayerProfile } from '../types';
-import { CLUBS } from '../data/clubs';
+import { CLUBS, ensureCompleteClubSquad } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
 import { applyRealSquad2026ToClub } from '../data/realSquads2026';
 import { SUPPLEMENTAL_LEAGUE_TABLES, CONTINENTAL_ONLY_CLUBS, getClubCompetitions } from './tournamentService';
@@ -194,6 +194,7 @@ export function ensureSupplementalClubsHydrated(): void {
           ]
         };
         applyRealSquad2026ToClub(newClub);
+        ensureCompleteClubSquad(newClub);
         (CLUBS as any)[entry.name] = newClub;
         if (!CLUBS[entry.id]) (CLUBS as any)[entry.id] = newClub;
       }
@@ -243,10 +244,13 @@ export function ensureSupplementalClubsHydrated(): void {
         ]
       };
       applyRealSquad2026ToClub(contClub);
+      ensureCompleteClubSquad(contClub);
       (CLUBS as any)[cEntry.name] = contClub;
       if (!CLUBS[cEntry.id]) (CLUBS as any)[cEntry.id] = contClub;
     });
   }
+
+  Object.values(CLUBS).forEach(ensureCompleteClubSquad);
 }
 
 /**

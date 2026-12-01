@@ -137,6 +137,121 @@ export function hydrateFMAttributes(
   return hydrated;
 }
 
+const POSITION_OVR_WEIGHTS: Record<Position, Array<[keyof PlayerAttributes, number]>> = {
+  GOL: [
+    ['reflexes', 0.24],
+    ['handling', 0.20],
+    ['positioning', 0.18],
+    ['oneOnOne', 0.16],
+    ['aerialReach', 0.12],
+    ['passing', 0.10],
+  ],
+  ZAG: [
+    ['tackling', 0.28],
+    ['marking', 0.20],
+    ['positioning', 0.18],
+    ['strength', 0.16],
+    ['heading', 0.10],
+    ['passing', 0.08],
+  ],
+  LE: [
+    ['tackling', 0.22],
+    ['pace', 0.20],
+    ['stamina', 0.16],
+    ['crossing', 0.14],
+    ['passing', 0.14],
+    ['positioning', 0.14],
+  ],
+  LD: [
+    ['tackling', 0.22],
+    ['pace', 0.20],
+    ['stamina', 0.16],
+    ['crossing', 0.14],
+    ['passing', 0.14],
+    ['positioning', 0.14],
+  ],
+  VOL: [
+    ['tackling', 0.22],
+    ['positioning', 0.18],
+    ['passing', 0.18],
+    ['stamina', 0.16],
+    ['vision', 0.14],
+    ['strength', 0.12],
+  ],
+  MC: [
+    ['passing', 0.24],
+    ['vision', 0.20],
+    ['stamina', 0.16],
+    ['dribbling', 0.14],
+    ['decisions', 0.14],
+    ['tackling', 0.12],
+  ],
+  MEI: [
+    ['vision', 0.24],
+    ['passing', 0.22],
+    ['dribbling', 0.20],
+    ['finishing', 0.14],
+    ['composure', 0.12],
+    ['pace', 0.08],
+  ],
+  PE: [
+    ['pace', 0.22],
+    ['dribbling', 0.22],
+    ['finishing', 0.16],
+    ['crossing', 0.14],
+    ['passing', 0.14],
+    ['agility', 0.12],
+  ],
+  PD: [
+    ['pace', 0.22],
+    ['dribbling', 0.22],
+    ['finishing', 0.16],
+    ['crossing', 0.14],
+    ['passing', 0.14],
+    ['agility', 0.12],
+  ],
+  ME: [
+    ['pace', 0.22],
+    ['dribbling', 0.22],
+    ['finishing', 0.16],
+    ['crossing', 0.14],
+    ['passing', 0.14],
+    ['agility', 0.12],
+  ],
+  MD: [
+    ['pace', 0.22],
+    ['dribbling', 0.22],
+    ['finishing', 0.16],
+    ['crossing', 0.14],
+    ['passing', 0.14],
+    ['agility', 0.12],
+  ],
+  CA: [
+    ['finishing', 0.28],
+    ['offTheBall', 0.16],
+    ['composure', 0.14],
+    ['pace', 0.14],
+    ['strength', 0.14],
+    ['dribbling', 0.14],
+  ],
+};
+
+/**
+ * Calcula o OVR oficial ponderado pelos atributos reais da posição do atleta (escala FM).
+ */
+export function computePositionOvr(
+  rawAttrs: Partial<PlayerAttributes>,
+  position: Position
+): number {
+  const hydrated = hydrateFMAttributes(rawAttrs, position);
+  const weights = POSITION_OVR_WEIGHTS[position] || POSITION_OVR_WEIGHTS.MC;
+  let weighted = 0;
+  for (const [key, w] of weights) {
+    weighted += ((hydrated[key] as number) ?? 65) * w;
+  }
+  return Math.min(99, Math.max(50, Math.round(weighted)));
+}
+
 /**
  * Cores e badges no estilo Football Manager oficial
  */

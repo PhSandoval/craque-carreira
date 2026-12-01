@@ -641,6 +641,233 @@ export const App: React.FC = () => {
     setShowMatchModal(true);
   };
 
+  const finalizeSeasonRollover = (postMatchEcon: PlayerProfile) => {
+    const seasonAvgRating = postMatchEcon.currentSeasonStats.games > 0
+      ? Number((postMatchEcon.currentSeasonStats.ratingSum / postMatchEcon.currentSeasonStats.games).toFixed(1))
+      : 7.0;
+
+    const currentClubEnd = findClub(postMatchEcon.currentClub);
+    const finalStandings = getSynchronizedLeagueStandings(currentClubEnd.leagueId || 'serie_a', {
+      ...postMatchEcon,
+      currentMatchDay: 39
+    });
+    const wonLeagueTitle = finalStandings[0]?.clubId === currentClubEnd.id || finalStandings[0]?.clubName === postMatchEcon.currentClub;
+
+    const consolidatedSeasonTitles = [...(postMatchEcon.seasonTitlesWon || [])];
+    let updatedTrophiesTotal = postMatchEcon.careerTotals.trophies || 0;
+    if (wonLeagueTitle) {
+      const leagueTrophyLabel = `Campeão do ${currentClubEnd.league} (${postMatchEcon.seasonYear})`;
+      if (!consolidatedSeasonTitles.includes(leagueTrophyLabel)) {
+        consolidatedSeasonTitles.push(leagueTrophyLabel);
+        updatedTrophiesTotal += 1;
+      }
+    }
+
+    // Premiações Oficiais de Fim de Temporada (Artilheiro, Garçom, MVP, Revelação, XI Ideal, Bola de Ouro)
+    const endAwards = evaluateEndOfSeasonAwards(postMatchEcon, wonLeagueTitle);
+    endAwards.awards.forEach(aw => {
+      if (aw.category === 'top_scorer' || aw.category === 'mvp' || aw.category === 'ballon_dor') {
+        consolidatedSeasonTitles.push(aw.title);
+      }
+    });
+    updatedTrophiesTotal += endAwards.trophiesBonus;
+
+    const prevAwards = postMatchEcon.awards || {
+      motmCount: 0,
+      seasonMotmCount: 0,
+      potmHistory: [],
+      seasonAwards: [],
+      ballonDorCount: 0
+    };
+    const updatedAwards = {
+      ...prevAwards,
+      seasonMotmCount: 0,
+      seasonAwards: [...prevAwards.seasonAwards, ...endAwards.awards],
+      ballonDorCount: prevAwards.ballonDorCount + (endAwards.wonBallonDor ? 1 : 0)
+    };
+
+    const newHistoryRecord = {
+      age: postMatchEcon.age,
+      club: postMatchEcon.currentClub,
+      ovr: postMatchEcon.ovr,
+      games: postMatchEcon.currentSeasonStats.games,
+      goals: postMatchEcon.currentSeasonStats.goals,
+      assists: postMatchEcon.currentSeasonStats.assists,
+      ratingAvg: seasonAvgRating,
+      titlesWon: consolidatedSeasonTitles
+    };
+
+    const seasonMilestone = createMemory(postMatchEcon, {
+      title: wonLeagueTitle
+        ? `🏆 CAMPEÃO NACIONAL! Fim de Temporada aos ${postMatchEcon.age} anos`
+        : `Fim de Temporada aos ${postMatchEcon.age} anos`,
+      description: `Fechou o ano com ${postMatchEcon.currentSeasonStats.games} jogos, ${postMatchEcon.currentSeasonStats.goals} gols e ${postMatchEcon.currentSeasonStats.assists} assistências pelo ${postMatchEcon.currentClub}.`,
+      category: 'milestone',
+      impactSummary: consolidatedSeasonTitles.length > 0
+        ? `Conquistas do ano: ${consolidatedSeasonTitles.join(', ')}`
+        : `Temporada consolidada no currículo profissional`,
+      tags: ['temporada', postMatchEcon.currentClub.toLowerCase()],
+      importance: wonLeagueTitle ? 'lendaria' : 'alta'
+    });
+
+    const endMemories = [seasonMilestone, ...postMatchEcon.memories];
+    if (endAwards.memory) endMemories.unshift(endAwards.memory);
+    const endNews = [...(postMatchEcon.newsFeed || [])];
+    if (endAwards.newsArticle) endNews.unshift(endAwards.newsArticle);
+
+    const nextContractYears = postMatchEcon.contract
+      ? Math.max(0, postMatchEcon.contract.yearsRemaining - 1)
+      : undefined;
+    const contractExpired = nextContractYears === 0;
+    const contractNotice = contractExpired
+      ? '\n\nSeu contrato expirou — você está livre no mercado para renovar ou assinar com outro clube!'
+      : '';
+
+    const nextSeasonYear = postMatchEcon.seasonYear + 1;
+    const isReturningFromLoan = Boolean(
+      postMatchEcon.loanStatus && nextSeasonYear >= postMatchEcon.loanStatus.returnSeasonYear
+    );
+
+    if (wonLeagueTitle || endAwards.awards.length > 0) {
+      triggerHaptic('trophy_award');
+      enqueuePopup({
+        id: `popup_endseason_${Date.now()}`,
+        category: 'award',
+        badge: endAwards.wonBallonDor ? 'Bola de Ouro!' : `Temporada ${postMatchEcon.seasonYear}`,
+        title: endAwards.wonBallonDor
+          ? `🥇 BOLA DE OURO ${postMatchEcon.seasonYear}!`
+          : `🏆 Encerramento da Temporada ${postMatchEcon.seasonYear}`,
+        subtitle: wonLeagueTitle ? `Campeão com o ${postMatchEcon.currentClub}!` : 'Premiações & Janela Aberta',
+        description:
+          (endAwards.awards.length > 0
+            ? `Premiações conquistadas: ${endAwards.awards.map(a => a.title).join(' • ')}.\n\nA janela de transferências está aberta para avaliar propostas ou renovar seu contrato!`
+            : `Campeão com o ${postMatchEcon.currentClub}! A janela de transferências está aberta.`) +
+          contractNotice,
+        primaryActionLabel: 'Abrir Mercado da Bola',
+        onPrimaryAction: () => {
+          setMercadoSubTab('transfer');
+          setActiveTab('mercado');
+        },
+        secondaryActionLabel: 'Ver Resumo'
+      });
+    } else {
+      enqueuePopup({
+        id: `popup_window_end_${Date.now()}`,
+        category: 'transfer_window',
+        badge: `Fim da Temporada ${postMatchEcon.seasonYear}`,
+        title: contractExpired ? 'Fim de Temporada · Contrato Expirado!' : 'Janela de Transferências Aberta!',
+        description:
+          `Você encerrou as 38 rodadas pelo ${postMatchEcon.currentClub}. Confira propostas de novos clubes ou renove seu vínculo na aba Mercado.` +
+          contractNotice,
+        primaryActionLabel: 'Abrir Mercado',
+        onPrimaryAction: () => {
+          setMercadoSubTab('transfer');
+          setActiveTab('mercado');
+        },
+        secondaryActionLabel: 'Continuar no Resumo'
+      });
+    }
+
+    // Envelhecimento Biológico & Curva de Desenvolvimento Anual
+    const yearlyProg = calculatePlayerYearlyProgression(postMatchEcon, seasonAvgRating);
+
+    const agedPlayerCandidate = {
+      ...postMatchEcon,
+      age: postMatchEcon.age + 1,
+      ovr: yearlyProg.newOvr,
+      marketValueEur: Number((postMatchEcon.marketValueEur + endAwards.marketValueBonus).toFixed(1)),
+      attributes: yearlyProg.newAttributes,
+      awards: updatedAwards,
+      contract: postMatchEcon.contract && nextContractYears !== undefined
+        ? { ...postMatchEcon.contract, yearsRemaining: nextContractYears }
+        : undefined,
+      careerTotals: {
+        ...postMatchEcon.careerTotals,
+        trophies: updatedTrophiesTotal
+      }
+    };
+    const transRec = checkPositionTransitionOpportunity(agedPlayerCandidate);
+    if (transRec.eligible) {
+      setTransitionRecommendation(transRec);
+      setShowTransitionModal(true);
+    }
+
+    // Simulação Profunda do Universo do Futebol (com Acesso/Rebaixamento, Regens e Transferências)
+    simulateWorldSeasonAdvance(postMatchEcon.seasonYear, postMatchEcon.currentClub, postMatchEcon);
+    const refreshedClubAfterPromo = findClub(postMatchEcon.currentClub);
+
+    let nextClubName = refreshedClubAfterPromo.name;
+    let nextLoanStatus = postMatchEcon.loanStatus;
+    let nextAffinities = postMatchEcon.teammateAffinities;
+
+    if (isReturningFromLoan && postMatchEcon.loanStatus) {
+      const parentObj = findClub(postMatchEcon.loanStatus.parentClub);
+      nextClubName = parentObj.name;
+      nextLoanStatus = null;
+      nextAffinities = undefined;
+
+      const returnMem = createMemory(agedPlayerCandidate, {
+        title: `Fim de Empréstimo: Retorno ao ${parentObj.name}`,
+        description: `Após temporada emprestado ao ${postMatchEcon.currentClub}, você se reapresenta ao ${parentObj.name} (${parentObj.league}) mais experiente para brigar por espaço.`,
+        category: 'transfer',
+        impactSummary: `Retorno oficial ao clube de origem em ${nextSeasonYear}`,
+        tags: ['emprestimo', 'retorno', parentObj.shortName.toLowerCase()],
+        importance: 'alta'
+      });
+      endMemories.unshift(returnMem);
+      endNews.unshift({
+        id: `news_loan_ret_${Date.now()}`,
+        round: 1,
+        matchDay: 1,
+        dateStr: new Date().toLocaleDateString('pt-BR'),
+        outlet: 'ge.globo',
+        category: 'transfer',
+        categoryLabel: 'Retorno de Empréstimo',
+        headline: `${parentObj.shortName} reintegra ${postMatchEcon.surname} após fim do empréstimo`,
+        snippet: `Com o encerramento da temporada no ${postMatchEcon.currentClub}, o atleta volta ao elenco do ${parentObj.name} para ${nextSeasonYear}.`
+      });
+
+      enqueuePopup({
+        id: `popup_loan_return_${Date.now()}`,
+        category: 'transfer_window',
+        badge: 'Retorno de Empréstimo',
+        title: `Você voltou ao ${parentObj.name}!`,
+        subtitle: parentObj.league,
+        description: `O período de empréstimo ao ${postMatchEcon.currentClub} terminou e você se reapresentou ao ${parentObj.name} para a temporada ${nextSeasonYear}.`,
+        primaryActionLabel: 'Continuar'
+      });
+    }
+
+    setPlayer({
+      ...agedPlayerCandidate,
+      currentClub: nextClubName,
+      loanStatus: nextLoanStatus,
+      teammateAffinities: nextAffinities,
+      seasonYear: nextSeasonYear,
+      currentMatchDay: 1,
+      currentWeekDay: 1,
+      history: [...postMatchEcon.history, newHistoryRecord],
+      memories: endMemories,
+      newsFeed: endNews.slice(0, 25),
+      weeklyTrainingDone: false,
+      weeklyPhysioDone: false,
+      trainingVerdict: undefined,
+      lastTrainingResult: undefined,
+      eliminatedCompetitions: [],
+      seasonTitlesWon: [],
+      suspensionRoundsRemaining: 0,
+      suspensionReason: undefined,
+      currentSeasonStats: {
+        games: 0,
+        goals: 0,
+        assists: 0,
+        yellowCards: 0,
+        redCards: 0,
+        ratingSum: 0
+      }
+    });
+  };
+
   const handleMatchComplete = (updatedPlayer: PlayerProfile, outcome: MatchOutcome) => {
     const pStats = outcome.playerStats || { goals: 0, assists: 0, rating: 6.5, yellowCard: false, redCard: false };
     const completedMatchDay = player?.currentMatchDay || Math.max(1, (updatedPlayer.currentMatchDay || 2) - 1);
@@ -655,168 +882,7 @@ export const App: React.FC = () => {
 
     // Verifica se a temporada acabou (Rodada 38 concluída)
     if (postMatchEcon.currentMatchDay > 38) {
-      // Registra a temporada no histórico anual
-      const seasonAvgRating = postMatchEcon.currentSeasonStats.games > 0
-        ? Number((postMatchEcon.currentSeasonStats.ratingSum / postMatchEcon.currentSeasonStats.games).toFixed(1))
-        : 7.0;
-
-      const currentClubEnd = findClub(postMatchEcon.currentClub);
-      const finalStandings = getSynchronizedLeagueStandings(currentClubEnd.leagueId || 'serie_a', {
-        ...postMatchEcon,
-        currentMatchDay: 39
-      });
-      const wonLeagueTitle = finalStandings[0]?.clubId === currentClubEnd.id || finalStandings[0]?.clubName === postMatchEcon.currentClub;
-
-      const consolidatedSeasonTitles = [...(postMatchEcon.seasonTitlesWon || [])];
-      let updatedTrophiesTotal = postMatchEcon.careerTotals.trophies || 0;
-      if (wonLeagueTitle) {
-        const leagueTrophyLabel = `Campeão do ${currentClubEnd.league} (${postMatchEcon.seasonYear})`;
-        if (!consolidatedSeasonTitles.includes(leagueTrophyLabel)) {
-          consolidatedSeasonTitles.push(leagueTrophyLabel);
-          updatedTrophiesTotal += 1;
-        }
-      }
-
-      // Premiações Oficiais de Fim de Temporada (Artilheiro, Garçom, MVP, Revelação, XI Ideal, Bola de Ouro)
-      const endAwards = evaluateEndOfSeasonAwards(postMatchEcon, wonLeagueTitle);
-      endAwards.awards.forEach(aw => {
-        if (aw.category === 'top_scorer' || aw.category === 'mvp' || aw.category === 'ballon_dor') {
-          consolidatedSeasonTitles.push(aw.title);
-        }
-      });
-      updatedTrophiesTotal += endAwards.trophiesBonus;
-
-      const prevAwards = postMatchEcon.awards || {
-        motmCount: 0,
-        seasonMotmCount: 0,
-        potmHistory: [],
-        seasonAwards: [],
-        ballonDorCount: 0
-      };
-      const updatedAwards = {
-        ...prevAwards,
-        seasonMotmCount: 0,
-        seasonAwards: [...prevAwards.seasonAwards, ...endAwards.awards],
-        ballonDorCount: prevAwards.ballonDorCount + (endAwards.wonBallonDor ? 1 : 0)
-      };
-
-      const newHistoryRecord = {
-        age: postMatchEcon.age,
-        club: postMatchEcon.currentClub,
-        ovr: postMatchEcon.ovr,
-        games: postMatchEcon.currentSeasonStats.games,
-        goals: postMatchEcon.currentSeasonStats.goals,
-        assists: postMatchEcon.currentSeasonStats.assists,
-        ratingAvg: seasonAvgRating,
-        titlesWon: consolidatedSeasonTitles
-      };
-
-      const seasonMilestone = createMemory(postMatchEcon, {
-        title: wonLeagueTitle
-          ? `🏆 CAMPEÃO NACIONAL! Fim de Temporada aos ${postMatchEcon.age} anos`
-          : `Fim de Temporada aos ${postMatchEcon.age} anos`,
-        description: `Fechou o ano com ${postMatchEcon.currentSeasonStats.games} jogos, ${postMatchEcon.currentSeasonStats.goals} gols e ${postMatchEcon.currentSeasonStats.assists} assistências pelo ${postMatchEcon.currentClub}.`,
-        category: 'milestone',
-        impactSummary: consolidatedSeasonTitles.length > 0
-          ? `Conquistas do ano: ${consolidatedSeasonTitles.join(', ')}`
-          : `Temporada consolidada no currículo profissional`,
-        tags: ['temporada', postMatchEcon.currentClub.toLowerCase()],
-        importance: wonLeagueTitle ? 'lendaria' : 'alta'
-      });
-
-      const endMemories = [seasonMilestone, ...postMatchEcon.memories];
-      if (endAwards.memory) endMemories.unshift(endAwards.memory);
-      const endNews = [...(postMatchEcon.newsFeed || [])];
-      if (endAwards.newsArticle) endNews.unshift(endAwards.newsArticle);
-
-      if (wonLeagueTitle || endAwards.awards.length > 0) {
-        triggerHaptic('trophy_award');
-        enqueuePopup({
-          id: `popup_endseason_${Date.now()}`,
-          category: 'award',
-          badge: endAwards.wonBallonDor ? 'Bola de Ouro!' : `Temporada ${postMatchEcon.seasonYear}`,
-          title: endAwards.wonBallonDor
-            ? `🥇 BOLA DE OURO ${postMatchEcon.seasonYear}!`
-            : `🏆 Encerramento da Temporada ${postMatchEcon.seasonYear}`,
-          subtitle: wonLeagueTitle ? `Campeão com o ${postMatchEcon.currentClub}!` : 'Premiações & Janela Aberta',
-          description: endAwards.awards.length > 0
-            ? `Premiações conquistadas: ${endAwards.awards.map(a => a.title).join(' • ')}.\n\nA janela de transferências está aberta para avaliar propostas ou renovar seu contrato!`
-            : `Campeão com o ${postMatchEcon.currentClub}! A janela de transferências está aberta.`,
-          primaryActionLabel: 'Abrir Mercado da Bola',
-          onPrimaryAction: () => {
-            setMercadoSubTab('transfer');
-            setActiveTab('mercado');
-          },
-          secondaryActionLabel: 'Ver Resumo'
-        });
-      } else {
-        enqueuePopup({
-          id: `popup_window_end_${Date.now()}`,
-          category: 'transfer_window',
-          badge: `Fim da Temporada ${postMatchEcon.seasonYear}`,
-          title: 'Janela de Transferências Aberta!',
-          description: `Você encerrou as 38 rodadas pelo ${postMatchEcon.currentClub}. Confira propostas de novos clubes ou renove seu vínculo na aba Mercado.`,
-          primaryActionLabel: 'Abrir Mercado',
-          onPrimaryAction: () => {
-            setMercadoSubTab('transfer');
-            setActiveTab('mercado');
-          },
-          secondaryActionLabel: 'Continuar no Resumo'
-        });
-      }
-
-      // Envelhecimento Biológico & Curva de Desenvolvimento Anual
-      const yearlyProg = calculatePlayerYearlyProgression(postMatchEcon, seasonAvgRating);
-
-      const agedPlayerCandidate = {
-        ...postMatchEcon,
-        age: postMatchEcon.age + 1,
-        ovr: yearlyProg.newOvr,
-        marketValueEur: Number((postMatchEcon.marketValueEur + endAwards.marketValueBonus).toFixed(1)),
-        attributes: yearlyProg.newAttributes,
-        awards: updatedAwards,
-        contract: postMatchEcon.contract
-          ? { ...postMatchEcon.contract, yearsRemaining: Math.max(1, postMatchEcon.contract.yearsRemaining - 1) }
-          : undefined,
-        careerTotals: {
-          ...postMatchEcon.careerTotals,
-          trophies: updatedTrophiesTotal
-        }
-      };
-      const transRec = checkPositionTransitionOpportunity(agedPlayerCandidate);
-      if (transRec.eligible) {
-        setTransitionRecommendation(transRec);
-        setShowTransitionModal(true);
-      }
-
-      // Simulação Profunda do Universo do Futebol (com Acesso/Rebaixamento, Regens e Transferências)
-      simulateWorldSeasonAdvance(postMatchEcon.seasonYear, postMatchEcon.currentClub, postMatchEcon);
-      const refreshedClubAfterPromo = findClub(postMatchEcon.currentClub);
-
-      setPlayer({
-        ...agedPlayerCandidate,
-        currentClub: refreshedClubAfterPromo.name,
-        seasonYear: postMatchEcon.seasonYear + 1,
-        currentWeekDay: 1,
-        history: [...postMatchEcon.history, newHistoryRecord],
-        memories: endMemories,
-        newsFeed: endNews.slice(0, 25),
-        weeklyTrainingDone: false,
-        trainingVerdict: undefined,
-        lastTrainingResult: undefined,
-        eliminatedCompetitions: [],
-        seasonTitlesWon: [],
-        suspensionRoundsRemaining: 0,
-        suspensionReason: undefined,
-        currentSeasonStats: {
-          games: 0,
-          goals: 0,
-          assists: 0,
-          yellowCards: 0,
-          redCards: 0,
-          ratingSum: 0
-        }
-      });
+      finalizeSeasonRollover(postMatchEcon);
     } else {
       // 1. Se o jogador já estava lesionado em rodadas anteriores (NÃO na partida que acabou de disputar), avança o tempo de recuperação no DM
       let postInjuryPlayer = postMatchEcon;
@@ -927,6 +993,7 @@ export const App: React.FC = () => {
         currentMatchDay: safeMatchDay,
         currentWeekDay: 1,
         weeklyTrainingDone: false,
+        weeklyPhysioDone: false,
         trainingVerdict: undefined,
         lastTrainingResult: undefined
       };
@@ -1064,6 +1131,8 @@ export const App: React.FC = () => {
         currentMatchDay: nextMatchDay,
         currentWeekDay: 1,
         energy: 100,
+        weeklyPhysioDone: false,
+        teammateAffinities: undefined,
         transferStatus: 'rotacao',
         lastMarketDecisionRound: ensuredPlayer.currentMatchDay,
         loanStatus: {
@@ -1183,7 +1252,9 @@ export const App: React.FC = () => {
         currentMatchDay: nextMatchDay,
         currentWeekDay: 1,
         energy: 100,
+        weeklyPhysioDone: false,
         loanStatus: null,
+        teammateAffinities: undefined,
         transferStatus: 'rotacao',
         lastMarketDecisionRound: ensuredPlayer.currentMatchDay,
         contract: nextContract,
@@ -1193,9 +1264,11 @@ export const App: React.FC = () => {
           coach: 65,
           fans: 70,
           board: 75,
-          teammates: 65
+          teammates: 65,
+          veteransRespect: 65,
+          partyCliqueChemistry: 65
         },
-        rivals: [...ensuredPlayer.rivals, oldClub],
+        rivals: Array.from(new Set([...ensuredPlayer.rivals, oldClub])),
         memories: [mem, ...ensuredPlayer.memories]
       });
       setActiveTab('resumo');
@@ -1257,9 +1330,10 @@ export const App: React.FC = () => {
       };
 
       const skippedEntry = buildSkippedEntry('suspension');
-      const nextPlayerWithHistory: PlayerProfile = {
+      const skippedRoundNum = player.currentMatchDay || 1;
+      const nextPlayerBase: PlayerProfile = {
         ...player,
-        currentMatchDay: player.currentMatchDay + 1,
+        currentMatchDay: skippedRoundNum + 1,
         currentWeekDay: 1,
         suspensionRoundsRemaining: remaining,
         suspensionReason: remaining === 0 ? undefined : player.suspensionReason,
@@ -1267,14 +1341,22 @@ export const App: React.FC = () => {
         matchHistory: [...(player.matchHistory || []), skippedEntry],
         newsFeed: [suspArticle, ...(player.newsFeed || [])].slice(0, 25),
         weeklyTrainingDone: false,
+        weeklyPhysioDone: false,
         trainingVerdict: undefined,
         lastTrainingResult: undefined
       };
+      const nextPlayerWithHistory = processPostMatchEconomy(nextPlayerBase, skippedRoundNum, 0, false).updatedPlayer;
 
       try {
         const completedRounds = getCompletedLeagueRoundsForPlayer(nextPlayerWithHistory);
         syncActiveLeaguesUpToRound(completedRounds, nextPlayerWithHistory);
       } catch {}
+
+      if (nextPlayerWithHistory.currentMatchDay > 38) {
+        finalizeSeasonRollover(nextPlayerWithHistory);
+        setActiveTab('resumo');
+        return;
+      }
 
       setPlayer(nextPlayerWithHistory);
       setActiveTab('resumo');
@@ -1293,7 +1375,7 @@ export const App: React.FC = () => {
 
     const playerClub = findClub(player.currentClub);
 
-    // Avança 1 rodada do protocolo de recuperação no DM
+    // Avança 1 rodada do protocolo de recuperação no DM (já cria memória de superação quando curado)
     const adv = advanceInjuryRound(player);
     const healed = adv.healed;
     const updated = adv.updatedPlayer;
@@ -1323,38 +1405,35 @@ export const App: React.FC = () => {
       }
     };
 
-    const newMemories = [...(updated.memories || [])];
-    if (healed) {
-      newMemories.unshift(createMemory(player, {
-        title: 'Alta Médica & Superação de Lesão',
-        description: `Concluiu o protocolo do DM com sucesso após superar ${player.activeInjury.name}. 100% liberado para atuar.`,
-        category: 'milestone',
-        impactSummary: 'Retorno oficial aos treinamentos e escalações',
-        tags: ['alta_medica', 'dm', 'superacao'],
-        importance: 'media'
-      }));
-    }
-
     const skippedInj = buildSkippedEntry('injury');
-    const safeMatchDay = player.currentMatchDay + 1;
-    const nextInjPlayer: PlayerProfile = {
+    const skippedInjRound = player.currentMatchDay || 1;
+    const safeMatchDay = skippedInjRound + 1;
+    const nextInjBase: PlayerProfile = {
       ...updated,
       currentMatchDay: safeMatchDay,
       currentWeekDay: 1,
       energy: Math.min(100, (updated.energy || 75) + 30), // Descanso total na tribuna recupera energia!
       matchHistory: [...(updated.matchHistory || []), skippedInj],
       newsFeed: [newsArticle, ...(updated.newsFeed || [])].slice(0, 25),
-      memories: newMemories,
+      memories: [...(updated.memories || [])],
       weeklyTrainingDone: false,
+      weeklyPhysioDone: false,
       trainingVerdict: undefined,
       lastTrainingResult: undefined
     };
+    const nextInjPlayer = processPostMatchEconomy(nextInjBase, skippedInjRound, 0, false).updatedPlayer;
 
     // Sincroniza simulação das ligas apenas se a rodada pulada for de liga
     try {
       const completedRounds = getCompletedLeagueRoundsForPlayer(nextInjPlayer);
       syncActiveLeaguesUpToRound(completedRounds, nextInjPlayer);
     } catch {}
+
+    if (nextInjPlayer.currentMatchDay > 38) {
+      finalizeSeasonRollover(nextInjPlayer);
+      setActiveTab('resumo');
+      return;
+    }
 
     setPlayer(nextInjPlayer);
     setActiveTab('resumo');

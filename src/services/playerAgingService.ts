@@ -1,5 +1,6 @@
 import { PlayerProfile, Position, PlayerAttributes, MemoryEvent } from '../types';
 import { createMemory } from './careerMemory';
+import { hydrateFMAttributes, computePositionOvr } from './footballManagerAttributes';
 
 /**
  * SERVIÇO DE ENVELHECIMENTO, EVOLUÇÃO E ADAPTAÇÃO TÁTICA DE POSIÇÃO
@@ -128,25 +129,36 @@ export function applyPositionTransition(
   newPosition: Position
 ): PlayerProfile {
   const oldPos = player.position;
-  const newAttrs: PlayerAttributes = { ...player.attributes };
+  const newAttrs: PlayerAttributes = hydrateFMAttributes(player.attributes, player.position);
+  const bumpAttr = (k: keyof PlayerAttributes, d: number) => {
+    const curr = (newAttrs[k] as number) ?? 65;
+    (newAttrs[k] as number) = Math.min(99, Math.max(35, curr + d));
+  };
 
-  // Rebalanceamento biomecânico inteligente:
-  // Alivia o peso da velocidade pura e potencializa visão e passe!
+  // Rebalanceamento biomecânico inteligente sincronizado com atributos FM
   if (newPosition === 'MC' || newPosition === 'VOL' || newPosition === 'MEI') {
-    newAttrs.vision = Math.min(99, (newAttrs.vision || 70) + 4);
-    newAttrs.passing = Math.min(99, (newAttrs.passing || 70) + 3);
+    bumpAttr('vision', 4);
+    bumpAttr('decisions', 3);
+    bumpAttr('passing', 3);
+    bumpAttr('positioning', 2);
   } else if (newPosition === 'CA') {
-    newAttrs.finalization = Math.min(99, (newAttrs.finalization || 70) + 4);
-    newAttrs.physical = Math.min(99, (newAttrs.physical || 70) + 2);
+    bumpAttr('finalization', 4);
+    bumpAttr('finishing', 4);
+    bumpAttr('offTheBall', 3);
+    bumpAttr('physical', 2);
+    bumpAttr('strength', 2);
   } else if (newPosition === 'ZAG') {
-    newAttrs.defense = Math.min(99, (newAttrs.defense || 70) + 5);
-    newAttrs.physical = Math.min(99, (newAttrs.physical || 70) + 3);
+    bumpAttr('defense', 5);
+    bumpAttr('tackling', 5);
+    bumpAttr('marking', 5);
+    bumpAttr('positioning', 4);
+    bumpAttr('physical', 3);
+    bumpAttr('strength', 3);
   }
 
-  // Recalcula o OVR adaptado à nova função
-  const recalculatedOvr = Math.round(
-    (newAttrs.finalization + newAttrs.passing + newAttrs.dribbling + newAttrs.pace + newAttrs.defense + newAttrs.physical + newAttrs.vision) / 7
-  );
+  // Preserva o patamar conquistado pelo veterano sem colapsar o OVR pela troca de função
+  const weightedOvr = computePositionOvr(newAttrs, newPosition);
+  const recalculatedOvr = Math.min(99, Math.max(Math.round(player.ovr) - 1, weightedOvr));
 
   const transitionMemory = createMemory(player, {
     title: `Transição de Posição aos ${player.age} anos: de ${oldPos} para ${newPosition}`,
@@ -179,37 +191,91 @@ export function calculatePlayerYearlyProgression(
   ageCategory: 'jovem' | 'auge' | 'maturidade' | 'veterano';
 } {
   const age = player.age + 1; // Idade após a virada
-  let attrs = { ...player.attributes };
+  const attrs: PlayerAttributes = hydrateFMAttributes(player.attributes, player.position);
+  const bump = (key: keyof PlayerAttributes, delta: number, min = 35, max = 99) => {
+    const curr = (attrs[key] as number) ?? 65;
+    (attrs[key] as number) = Math.min(max, Math.max(min, curr + delta));
+  };
+
   let ovrDelta = 0;
   let summary = '';
   let category: 'jovem' | 'auge' | 'maturidade' | 'veterano' = 'auge';
 
   const isGoodSeason = seasonAverageRating >= 7.0;
   const isMasterclassSeason = seasonAverageRating >= 7.8;
+  const isGK = player.position === 'GOL';
+  const isDef = ['ZAG', 'LE', 'LD', 'VOL'].includes(player.position);
 
-  // 1. FASE JOVEM PROMESSA (16 a 21 anos) - Desenvolvimento Acelerado!
+  // 1. FASE JOVEM PROMESSA (16 a 21 anos) - Desenvolvimento Acelerado por Posição!
   if (age <= 21) {
     category = 'jovem';
     const boost = isMasterclassSeason ? 4 : isGoodSeason ? 3 : 2;
     ovrDelta = boost;
 
-    attrs.pace = Math.min(99, attrs.pace + 2);
-    attrs.dribbling = Math.min(99, attrs.dribbling + 3);
-    attrs.finalization = Math.min(99, attrs.finalization + 2);
-    attrs.passing = Math.min(99, attrs.passing + 2);
-    attrs.physical = Math.min(99, attrs.physical + 2);
-    attrs.vision = Math.min(99, attrs.vision + 2);
-
-    summary = `Fase de explosão biológica aos ${age} anos! Seu desenvolvimento foi acelerado (+${ovrDelta} OVR), com ganhos notáveis em arranque, drible e resistência física.`;
+    if (isGK) {
+      bump('reflexes', 3);
+      bump('handling', 2);
+      bump('oneOnOne', 2);
+      bump('aerialReach', 2);
+      bump('positioning', 2);
+      bump('passing', 2);
+      bump('defense', 2);
+      bump('physical', 2);
+      bump('vision', 2);
+      summary = `Evolução notável debaixo das traves aos ${age} anos (+${ovrDelta} OVR), com saltos em reflexos, segurança de mãos e posicionamento.`;
+    } else if (isDef) {
+      bump('defense', 3);
+      bump('tackling', 3);
+      bump('marking', 3);
+      bump('positioning', 2);
+      bump('heading', 2);
+      bump('physical', 2);
+      bump('strength', 2);
+      bump('stamina', 2);
+      bump('passing', 2);
+      bump('vision', 2);
+      bump('pace', 1);
+      bump('acceleration', 1);
+      summary = `Consolidação defensiva aos ${age} anos (+${ovrDelta} OVR), com ganhos expressivos em desarme, marcação, posicionamento e força física.`;
+    } else {
+      bump('pace', 2);
+      bump('acceleration', 2);
+      bump('dribbling', 3);
+      bump('agility', 2);
+      bump('finalization', 2);
+      bump('finishing', 2);
+      bump('passing', 2);
+      bump('vision', 2);
+      bump('physical', 2);
+      bump('stamina', 2);
+      summary = `Fase de explosão biológica aos ${age} anos! Seu desenvolvimento foi acelerado (+${ovrDelta} OVR), com ganhos notáveis em arranque, drible e resistência física.`;
+    }
   }
   // 2. FASE DO AUGE DA CARREIRA (22 a 28 anos) - Força Máxima
   else if (age <= 28) {
     category = 'auge';
     ovrDelta = isMasterclassSeason ? 2 : isGoodSeason ? 1 : 0;
 
-    attrs.passing = Math.min(99, attrs.passing + 1);
-    attrs.finalization = Math.min(99, attrs.finalization + 1);
-    attrs.vision = Math.min(99, attrs.vision + 1);
+    if (isGK) {
+      bump('reflexes', 1);
+      bump('handling', 1);
+      bump('positioning', 1);
+      bump('composure', 1);
+      bump('defense', 1);
+    } else if (isDef) {
+      bump('defense', 1);
+      bump('tackling', 1);
+      bump('marking', 1);
+      bump('positioning', 1);
+      bump('passing', 1);
+    } else {
+      bump('finalization', 1);
+      bump('finishing', 1);
+      bump('passing', 1);
+      bump('vision', 1);
+      bump('composure', 1);
+      bump('decisions', 1);
+    }
 
     summary = `No auge físico e maturidade técnica da carreira aos ${age} anos (+${ovrDelta} OVR). Estabilidade de elite em todos os fundamentos.`;
   }
@@ -218,26 +284,38 @@ export function calculatePlayerYearlyProgression(
     category = 'maturidade';
     ovrDelta = isMasterclassSeason ? 1 : 0;
 
-    attrs.pace = Math.max(40, attrs.pace - 1);
-    attrs.vision = Math.min(99, attrs.vision + 2);
-    attrs.passing = Math.min(99, attrs.passing + 1);
+    if (!isGK) {
+      bump('pace', -1, 40);
+      bump('acceleration', -1, 40);
+    }
+    bump('vision', 2);
+    bump('decisions', 2);
+    bump('composure', 2);
+    bump('positioning', 2);
+    bump('passing', 1);
 
-    summary = `Maturidade tática aos ${age} anos. Pequena perda natural de velocidade pura (-1), compensada com visão periférica aguçada e passes milimétricos.`;
+    summary = `Maturidade tática aos ${age} anos. Leve ajuste físico compensado por leitura de jogo aguçada, compostura e passes milimétricos.`;
   }
-  // 4. FASE VETERANO (33+ anos) - Declínio Físico Realista
+  // 4. FASE VETERANO (33+ anos) - Declínio Físico Realista em legados e FM
   else {
     category = 'veterano';
     ovrDelta = isMasterclassSeason ? 0 : -1;
 
-    attrs.pace = Math.max(35, attrs.pace - 3);
-    attrs.physical = Math.max(45, attrs.physical - 2);
-    attrs.vision = Math.min(99, attrs.vision + 1);
-    attrs.passing = Math.min(99, attrs.passing + 1);
+    bump('pace', -3, 35);
+    bump('acceleration', -3, 35);
+    bump('physical', -2, 42);
+    bump('stamina', -2, 40);
+    bump('strength', -1, 45);
+    bump('agility', -2, 38);
+    bump('vision', 1);
+    bump('composure', 1);
+    bump('positioning', 1);
+    bump('passing', 1);
 
-    summary = `Veterano consagrado aos ${age} anos. O declínio físico se acentua (-3 Velocidade, -2 Físico), mas a inteligência com a bola permanece intacta.`;
+    summary = `Veterano consagrado aos ${age} anos. O declínio físico se acentua (-3 Velocidade/Aceleração, -2 Físico/Resistência), mas a inteligência com a bola permanece intacta.`;
   }
 
-  const calculatedOvr = Math.min(99, Math.max(50, player.ovr + ovrDelta));
+  const calculatedOvr = Math.min(99, Math.max(50, Math.round(player.ovr + ovrDelta)));
 
   return {
     newOvr: calculatedOvr,

@@ -978,6 +978,13 @@ export function applyWeeklyRestRecovery(player: PlayerProfile): PlayerProfile {
  * Não contém emojis. Restaura energia física do atleta com responsabilidade.
  */
 export function applyWeeklyPhysioRecovery(player: PlayerProfile): { updatedPlayer: PlayerProfile; message: string } {
+  if (player.weeklyPhysioDone) {
+    return {
+      updatedPlayer: player,
+      message: 'Você já realizou a sessão gratuita de fisioterapia do CT nesta rodada. Próxima sessão liberada após o jogo.'
+    };
+  }
+
   const currentEnergy = player.energy;
   if (currentEnergy >= 100) {
     return {
@@ -989,7 +996,8 @@ export function applyWeeklyPhysioRecovery(player: PlayerProfile): { updatedPlaye
   const restored = Math.min(100, currentEnergy + 30);
   const updatedPlayer: PlayerProfile = {
     ...player,
-    energy: restored
+    energy: restored,
+    weeklyPhysioDone: true
   };
 
   return {

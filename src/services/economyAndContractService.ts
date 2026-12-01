@@ -9,6 +9,7 @@ import {
 } from '../types';
 import { findClub } from '../data/clubs';
 import { createMemory } from './careerMemory';
+import { hydrateFMAttributes, computePositionOvr } from './footballManagerAttributes';
 
 export interface ContractOfferDetails {
   monthlySalaryEur: number;
@@ -333,10 +334,12 @@ export function purchaseStrategicInvestment(
   if (investmentId === 'private_physio') {
     const newEnergy = Math.min(100, (updated.energy || 75) + 35);
     let activeInjury = updated.activeInjury || null;
+    let injuryHistory = [...(updated.injuryHistory || [])];
     let injuryMsg = '';
     if (activeInjury) {
       const nextRounds = activeInjury.roundsRemaining - 1;
       if (nextRounds <= 0) {
+        injuryHistory.push(activeInjury);
         activeInjury = null;
         injuryMsg = ' Tratamento intensivo acelerou sua ALTA MÉDICA!';
       } else {
@@ -344,28 +347,26 @@ export function purchaseStrategicInvestment(
         injuryMsg = ` Recuperação no DM adiantada (restam ${nextRounds} rodada(s)).`;
       }
     }
-    updated = { ...updated, energy: newEnergy, activeInjury };
+    updated = { ...updated, energy: newEnergy, activeInjury, injuryHistory };
     msg = `Fisioterapia particular concluída! Energia em ${newEnergy}%.${injuryMsg}`;
   } else if (investmentId === 'personal_trainer') {
     const pos = updated.position;
     const targetStats: Array<keyof PlayerAttributes> =
       pos === 'GOL'
-        ? ['reflexes', 'passing']
+        ? ['reflexes', 'handling', 'passing']
         : pos === 'ZAG' || pos === 'VOL' || pos === 'LE' || pos === 'LD'
-        ? ['defense', 'physical']
+        ? ['defense', 'tackling', 'marking', 'physical', 'strength']
         : pos === 'MEI' || pos === 'MC' || pos === 'ME' || pos === 'MD'
-        ? ['passing', 'vision']
-        : ['finalization', 'dribbling'];
+        ? ['passing', 'vision', 'decisions']
+        : ['finalization', 'finishing', 'dribbling', 'firstTouch'];
 
-    const newAttrs = { ...updated.attributes };
+    const newAttrs = hydrateFMAttributes(updated.attributes, pos);
     targetStats.forEach(st => {
       const curr = (newAttrs[st] as number) ?? 65;
       (newAttrs[st] as number) = Math.min(99, curr + 1);
     });
-    const avg = Math.round(
-      (newAttrs.finalization + newAttrs.passing + newAttrs.dribbling + newAttrs.pace + newAttrs.defense + newAttrs.physical + newAttrs.vision) / 7
-    );
-    const nextOvr = Math.min(99, Math.max(updated.ovr, avg));
+    const weightedOvr = computePositionOvr(newAttrs, pos);
+    const nextOvr = Math.min(99, Math.max(updated.ovr, weightedOvr));
     updated = {
       ...updated,
       attributes: newAttrs,
@@ -440,17 +441,19 @@ export function registerSponsorshipFromOpportunity(
   const player = ensurePlayerEconomy(rawPlayer);
   const lowered = chosenOptionLabel.toLowerCase();
   const isRefusal =
-    lowered.includes('recus') ||
-    lowered.includes('rejeit') ||
-    lowered.includes('focar apenas no futebol') ||
-    lowered.includes('não assinar') ||
-    lowered.includes('declinar');
+    /(recus|rejeit|focar apenas no futebol|não assinar|nao assinar|declinar|adiar|depois|gest[ãa]o independente|empres[áa]rio atual|não agora|nao agora|sem compromisso|preservar foco|cancelar|abrir m[ãa]o|evitar)/i.test(
+      lowered
+    );
 
   if (opportunity.type !== 'sponsorship' || isRefusal) {
     return { updatedPlayer: player };
   }
 
   const brand = detectBrandFromOpportunity(opportunity);
+  const existing = (player.activeSponsors || []).filter(s => s.brand !== brand);
+  if (existing.length >= 3) {
+    return { updatedPlayer: player };
+  }
   const club = findClub(player.currentClub);
   const prestige = club.prestige || 3;
   const monthlyEur = Math.min(
@@ -460,7 +463,6 @@ export function registerSponsorshipFromOpportunity(
   const goalBonusEur = Math.max(2500, Math.round((monthlyEur * 0.22) / 500) * 500);
   const signingAdvance = monthlyEur * 2;
 
-  const existing = (player.activeSponsors || []).filter(s => s.brand !== brand);
   const newDeal: SponsorshipDeal = {
     id: `sp_${Date.now()}`,
     brand,

@@ -23,6 +23,7 @@ import {
   CoreAttributeKey
 } from '../data/archetypes';
 import { triggerHaptic } from '../services/hapticsService';
+import { computePositionOvr } from '../services/footballManagerAttributes';
 import {
   Search,
   Check,
@@ -180,16 +181,17 @@ export const PlayerIdentitySetup: React.FC<PlayerIdentitySetupProps> = ({
     [selectedPosition]
   );
 
-  const ageBonus = (startingAge - 17) * 2;
-  const previewOvr = Math.min(
-    99,
-    Math.max(
-      55,
-      Math.round(
-        CORE_KEYS.reduce((acc, k) => acc + finalAttributes[k], 0) / CORE_KEYS.length + ageBonus
-      )
-    )
-  );
+  const ageBonus = Math.max(0, (startingAge - 17) * 2);
+  const agedAttributes = useMemo(() => {
+    const out = { ...finalAttributes };
+    if (ageBonus > 0) {
+      CORE_KEYS.forEach(k => {
+        out[k] = Math.min(99, out[k] + ageBonus);
+      });
+    }
+    return out;
+  }, [finalAttributes, ageBonus]);
+  const previewOvr = computePositionOvr(agedAttributes, selectedPosition);
 
   const adjustAttributePoint = (key: CoreAttributeKey, delta: number) => {
     const curr = allocatedPoints[key] || 0;
@@ -265,7 +267,7 @@ export const PlayerIdentitySetup: React.FC<PlayerIdentitySetupProps> = ({
       moral: 85,
       lifestylePersona: 'disciplinado_extremo',
       lifestylePersonaLabel: 'Profissional Obsessivo (Zero Festas)',
-      attributes: finalAttributes,
+      attributes: agedAttributes,
       relationships: {
         coach: 65,
         fans: 75,

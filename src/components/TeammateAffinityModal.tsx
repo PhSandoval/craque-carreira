@@ -8,7 +8,9 @@ import {
   LIFESTYLE_PERSONAS,
   LifestylePersonaMeta,
   setPlayerLifestylePersona,
-  resolvePartyInvitationDilemma
+  resolvePartyInvitationDilemma,
+  MAX_SOCIAL_INTERACTIONS_PER_ROUND,
+  PARTY_DILEMMA_COOLDOWN_ROUNDS
 } from '../services/teammateAffinityService';
 import { 
   Users, 
@@ -111,6 +113,17 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
       setFeedbackMessage(null);
     }, 4500);
   };
+
+  const currentRound = player.currentMatchDay || 1;
+  const interactionsUsed =
+    player.socialInteractionsRound === currentRound ? (player.socialInteractionsUsed || 0) : 0;
+  const interactionsLeft = Math.max(0, MAX_SOCIAL_INTERACTIONS_PER_ROUND - interactionsUsed);
+  const personaLockedThisSeason = player.lastPersonaChangeSeason === player.seasonYear;
+  const partyOnCooldown =
+    player.lastPartyDilemmaRound !== undefined &&
+    currentRound >= player.lastPartyDilemmaRound &&
+    currentRound - player.lastPartyDilemmaRound < PARTY_DILEMMA_COOLDOWN_ROUNDS;
+  const partyUnlockRound = (player.lastPartyDilemmaRound ?? 1) + PARTY_DILEMMA_COOLDOWN_ROUNDS;
 
   const currentPersona = LIFESTYLE_PERSONAS.find(p => p.id === (player.lifestylePersona || selectedPersonaId)) || LIFESTYLE_PERSONAS[0];
 
@@ -305,15 +318,20 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {LIFESTYLE_PERSONAS.map(persona => {
                   const isSelected = (player.lifestylePersona || selectedPersonaId) === persona.id;
+                  const isBlocked = isSelected || personaLockedThisSeason;
 
                   return (
                     <div
                       key={persona.id}
-                      onClick={() => handleSelectPersona(persona.id)}
-                      className={`p-4 rounded-2xl border cursor-pointer transition-all flex flex-col justify-between space-y-3 ${
+                      onClick={() => {
+                        if (!isBlocked) handleSelectPersona(persona.id);
+                      }}
+                      className={`p-4 rounded-2xl border transition-all flex flex-col justify-between space-y-3 ${
                         isSelected
                           ? 'bg-[#1a2332] border-emerald-500 shadow-lg shadow-emerald-950/40 ring-1 ring-emerald-500/50'
-                          : 'bg-[#181d28] border-slate-800 hover:border-slate-700 hover:bg-[#1b212e]'
+                          : isBlocked
+                          ? 'bg-[#181d28] border-slate-800/70 opacity-70 cursor-not-allowed'
+                          : 'bg-[#181d28] border-slate-800 hover:border-slate-700 hover:bg-[#1b212e] cursor-pointer'
                       }`}
                     >
                       <div className="space-y-1.5">
@@ -362,13 +380,16 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
 
                       <button
                         type="button"
+                        disabled={isBlocked}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleSelectPersona(persona.id);
+                          if (!isBlocked) handleSelectPersona(persona.id);
                         }}
                         className={`w-full py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
                           isSelected
-                            ? 'bg-emerald-500 text-black shadow-md'
+                            ? 'bg-emerald-500 text-black shadow-md cursor-default'
+                            : isBlocked
+                            ? 'bg-slate-800/70 text-slate-500 cursor-not-allowed'
                             : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white'
                         }`}
                       >
@@ -377,6 +398,8 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
                             <Check className="w-3.5 h-3.5" />
                             <span>Conduta Adotada</span>
                           </>
+                        ) : personaLockedThisSeason ? (
+                          <span>Alterável na Próxima Temporada</span>
                         ) : (
                           <span>Adotar Esta Conduta</span>
                         )}
@@ -425,8 +448,9 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
                   Eles vêm até o seu armário cobrar sua presença: <span className="italic text-purple-300">"Bora monstro, vitória merecida, você não vai amarelar e ficar dormindo hoje de novo, né?!"</span>
                 </p>
                 <div className="text-[11px] text-slate-400 pt-1 border-t border-slate-800/80">
-                  Enquanto isso, o capitão experiente de 34 anos e o preparador físico observam do outro lado do vestiário. 
-                  Qual decisão você toma?
+                  {partyOnCooldown
+                    ? `Decisão já registrada nesta sequência. Próximo convite social disponível a partir da Rodada ${partyUnlockRound}.`
+                    : 'Enquanto isso, o capitão experiente de 34 anos e o preparador físico observam do outro lado do vestiário. Qual decisão você toma?'}
                 </div>
               </div>
 
@@ -460,10 +484,15 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
 
                   <button
                     type="button"
+                    disabled={partyOnCooldown}
                     onClick={() => handleResolveDilemma('decline_focus')}
-                    className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-black font-extrabold text-xs transition-colors flex items-center justify-center gap-1.5"
+                    className={`w-full py-2 rounded-xl font-extrabold text-xs transition-colors flex items-center justify-center gap-1.5 ${
+                      partyOnCooldown
+                        ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-black'
+                    }`}
                   >
-                    <span>Escolher: Dormir Cedo & Foco Total</span>
+                    <span>{partyOnCooldown ? `Disponível na Rodada ${partyUnlockRound}` : 'Escolher: Dormir Cedo & Foco Total'}</span>
                   </button>
                 </div>
 
@@ -495,10 +524,15 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
 
                   <button
                     type="button"
+                    disabled={partyOnCooldown}
                     onClick={() => handleResolveDilemma('accept_party')}
-                    className="w-full py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-extrabold text-xs transition-colors flex items-center justify-center gap-1.5"
+                    className={`w-full py-2 rounded-xl font-extrabold text-xs transition-colors flex items-center justify-center gap-1.5 ${
+                      partyOnCooldown
+                        ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        : 'bg-purple-600 hover:bg-purple-500 text-white'
+                    }`}
                   >
-                    <span>Escolher: Colar no Camarote com o Bonde</span>
+                    <span>{partyOnCooldown ? `Disponível na Rodada ${partyUnlockRound}` : 'Escolher: Colar no Camarote com o Bonde'}</span>
                   </button>
                 </div>
 
@@ -529,10 +563,15 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
 
                   <button
                     type="button"
+                    disabled={partyOnCooldown}
                     onClick={() => handleResolveDilemma('diplomatic_short')}
-                    className="w-full py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs transition-colors flex items-center justify-center gap-1.5"
+                    className={`w-full py-2 rounded-xl font-extrabold text-xs transition-colors flex items-center justify-center gap-1.5 ${
+                      partyOnCooldown
+                        ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        : 'bg-sky-600 hover:bg-sky-500 text-white'
+                    }`}
                   >
-                    <span>Escolher: Passagem Rápida e Educada</span>
+                    <span>{partyOnCooldown ? `Disponível na Rodada ${partyUnlockRound}` : 'Escolher: Passagem Rápida e Educada'}</span>
                   </button>
                 </div>
 
@@ -546,6 +585,13 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
               
               {/* Barra de Filtros */}
               <div className="bg-[#181d28] p-3 rounded-2xl border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
+                  interactionsLeft > 0
+                    ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60'
+                    : 'bg-slate-900 text-slate-400 border-slate-700'
+                }`}>
+                  {interactionsLeft}/{MAX_SOCIAL_INTERACTIONS_PER_ROUND} interações restantes nesta rodada
+                </span>
                 
                 {/* Filtro por Facção/Ala */}
                 <div className="flex items-center gap-1.5">
@@ -779,8 +825,13 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
                         <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
+                            disabled={interactionsLeft <= 0}
                             onClick={() => handleInteract(teammate.playerId, 'chat')}
-                            className="flex-1 py-1.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                            className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                              interactionsLeft <= 0
+                                ? 'bg-slate-800/50 text-slate-500 cursor-not-allowed'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                            }`}
                             title="Bater papo informal e descontraído no CT"
                           >
                             <MessageSquare className="w-3 h-3 text-sky-400" />
@@ -789,8 +840,13 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
 
                           <button
                             type="button"
+                            disabled={interactionsLeft <= 0}
                             onClick={() => handleInteract(teammate.playerId, 'train')}
-                            className="flex-1 py-1.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                            className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                              interactionsLeft <= 0
+                                ? 'bg-slate-800/50 text-slate-500 cursor-not-allowed'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                            }`}
                             title="Treinar tabelas e triangulações juntos"
                           >
                             <Dumbbell className="w-3 h-3 text-emerald-400" />
@@ -799,8 +855,13 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
 
                           <button
                             type="button"
+                            disabled={interactionsLeft <= 0}
                             onClick={() => handleInteract(teammate.playerId, 'praise')}
-                            className="flex-1 py-1.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                            className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                              interactionsLeft <= 0
+                                ? 'bg-slate-800/50 text-slate-500 cursor-not-allowed'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                            }`}
                             title="Elogiar o companheiro em entrevista para a imprensa"
                           >
                             <Megaphone className="w-3 h-3 text-amber-400" />
@@ -810,8 +871,13 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
                           {isLow && (
                             <button
                               type="button"
+                              disabled={interactionsLeft <= 0}
                               onClick={() => handleInteract(teammate.playerId, 'resolve_friction')}
-                              className="w-full py-1.5 px-2 rounded-xl bg-rose-900/60 hover:bg-rose-800 border border-rose-700 text-rose-100 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                              className={`w-full py-1.5 px-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                                interactionsLeft <= 0
+                                  ? 'bg-slate-800/50 border-slate-700 text-slate-500 cursor-not-allowed'
+                                  : 'bg-rose-900/60 hover:bg-rose-800 border-rose-700 text-rose-100'
+                              }`}
                               title="Conversa franca no vestiário para aparar arestas"
                             >
                               <Handshake className="w-3.5 h-3.5 text-rose-300" />

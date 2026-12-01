@@ -143,6 +143,11 @@ export interface PlayerProfile {
   teammateAffinities?: Record<string, TeammateAffinity>;
   newsFeed?: NewsArticle[];
   weeklyTrainingDone?: boolean;
+  weeklyPhysioDone?: boolean;
+  lastPersonaChangeSeason?: number;
+  lastPartyDilemmaRound?: number;
+  socialInteractionsRound?: number;
+  socialInteractionsUsed?: number;
   trainingVerdict?: {
     routineTitle: string;
     coachFeedback: string;

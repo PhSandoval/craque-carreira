@@ -876,25 +876,31 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
                 <div className="flex items-center justify-between">
                   <div>
                     <h5 className="text-xs sm:text-sm font-bold text-white">Sessão Especial de Crioterapia e Liberação Muscular</h5>
-                    <p className="text-xs text-slate-400">Recupera +30% de energia imediatamente sem desgaste de atributos.</p>
+                    <p className="text-xs text-slate-400">Recupera +30% de energia imediatamente sem desgaste de atributos (Limite: 1 sessão por rodada).</p>
                   </div>
-                  <span className="text-xs font-bold text-emerald-400 font-mono bg-emerald-950 px-2 py-1 rounded border border-emerald-800">
+                  <span className="text-xs font-bold text-emerald-400 font-mono bg-emerald-950 px-2 py-1 rounded border border-emerald-800 shrink-0">
                     +30% Fôlego
                   </span>
                 </div>
 
                 <button
                   type="button"
-                  disabled={player.energy >= 100}
+                  disabled={Boolean(player.weeklyPhysioDone) || player.energy >= 100}
                   onClick={handlePhysioSession}
                   className={`w-full py-2.5 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 ${
-                    player.energy >= 100
+                    player.weeklyPhysioDone || player.energy >= 100
                       ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
                       : 'bg-teal-400 hover:bg-teal-300 text-black shadow-md'
                   }`}
                 >
                   <HeartPulse className="w-4 h-4" />
-                  <span>{player.energy >= 100 ? 'Energia Já Está em 100%' : 'Executar Fisioterapia Muscular'}</span>
+                  <span>
+                    {player.weeklyPhysioDone
+                      ? 'Fisioterapia Semanal Já Realizada (1 de 1)'
+                      : player.energy >= 100
+                      ? 'Energia Já Está em 100%'
+                      : 'Executar Fisioterapia Muscular'}
+                  </span>
                 </button>
               </div>
             </div>

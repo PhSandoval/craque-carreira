@@ -1953,7 +1953,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
     if (playerRating >= 8.0) {
       newMarketValue += 0.3;
-      if (player.currentSeasonStats.games % 5 === 0) newOvr += 1;
+      if (player.currentSeasonStats.games > 0 && player.currentSeasonStats.games % 5 === 0) {
+        newOvr = Math.min(99, Number((newOvr + 1).toFixed(1)));
+      }
     } else if (playerRating < 5.5) {
       newMarketValue = Math.max(0.5, newMarketValue - 0.1);
     }

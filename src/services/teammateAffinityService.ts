@@ -218,13 +218,31 @@ export function getOrInitTeammateAffinities(
   return affinities;
 }
 
+export const MAX_SOCIAL_INTERACTIONS_PER_ROUND = 2;
+export const PARTY_DILEMMA_COOLDOWN_ROUNDS = 4;
+
 /**
  * Altera a postura/personalidade extracampo do atleta e recalcula as relações com o elenco
+ * Limitado a 1 mudança por temporada para evitar farm infinito.
  */
 export function setPlayerLifestylePersona(
   player: PlayerProfile,
   personaId: LifestylePersonaMeta['id']
 ): { updatedPlayer: PlayerProfile; message: string } {
+  if (player.lifestylePersona === personaId) {
+    return {
+      updatedPlayer: player,
+      message: 'Essa já é a sua postura atual no vestiário.'
+    };
+  }
+
+  if (player.lastPersonaChangeSeason === player.seasonYear) {
+    return {
+      updatedPlayer: player,
+      message: 'Você já definiu sua postura de vestiário nesta temporada. Uma nova alteração só será liberada na próxima temporada.'
+    };
+  }
+
   const meta = LIFESTYLE_PERSONAS.find(p => p.id === personaId) || LIFESTYLE_PERSONAS[0];
   const affinities = getOrInitTeammateAffinities(player);
   const updatedAffinities: Record<string, TeammateAffinity> = {};
@@ -288,6 +306,7 @@ export function setPlayerLifestylePersona(
     ...player,
     lifestylePersona: personaId,
     lifestylePersonaLabel: meta.title,
+    lastPersonaChangeSeason: player.seasonYear,
     relationships: {
       ...player.relationships,
       coach: newCoachTrust,
@@ -310,6 +329,20 @@ export function resolvePartyInvitationDilemma(
   player: PlayerProfile,
   choice: 'decline_focus' | 'accept_party' | 'diplomatic_short'
 ): { updatedPlayer: PlayerProfile; resultMessage: string; memoryTitle: string } {
+  const currentRound = player.currentMatchDay || 1;
+  if (
+    player.lastPartyDilemmaRound !== undefined &&
+    currentRound >= player.lastPartyDilemmaRound &&
+    currentRound - player.lastPartyDilemmaRound < PARTY_DILEMMA_COOLDOWN_ROUNDS
+  ) {
+    const unlockRound = player.lastPartyDilemmaRound + PARTY_DILEMMA_COOLDOWN_ROUNDS;
+    return {
+      updatedPlayer: player,
+      resultMessage: `Sem novos convites nesta semana. Próximo dilema social liberado na Rodada ${unlockRound}.`,
+      memoryTitle: ''
+    };
+  }
+
   const affinities = getOrInitTeammateAffinities(player);
   const updatedAffinities: Record<string, TeammateAffinity> = {};
 
@@ -318,6 +351,8 @@ export function resolvePartyInvitationDilemma(
   let memoryDesc = '';
   let energyChange = 0;
   let coachChange = 0;
+  let veteransChange = 0;
+  let partyChange = 0;
 
   if (choice === 'decline_focus') {
     // RECUSAR A FESTA E FOCAR NO REPOUSO (Cenário do usuário)
@@ -325,6 +360,8 @@ export function resolvePartyInvitationDilemma(
     memoryTitle = 'Compromisso com o Treino: Recusa à Noitada';
     memoryDesc = `Convidado pelos atletas festeiros para um camarote após a vitória, o jogador recusou o convite e permaneceu focado na recuperação física. Ganhou respeito dos líderes e confiança da comissão técnica.`;
     coachChange = +10;
+    veteransChange = +8;
+    partyChange = -6;
     energyChange = 0;
 
     for (const [id, t] of Object.entries(affinities)) {
@@ -350,6 +387,8 @@ export function resolvePartyInvitationDilemma(
     memoryTitle = 'Noitada no Camarote com os Companheiros';
     memoryDesc = `O atleta compareceu à festa VIP com os atacantes do time. Teve grande química com a ala jovem, mas sentiu desgaste físico no dia seguinte e recebeu advertência dos veteranos.`;
     coachChange = -10;
+    veteransChange = -8;
+    partyChange = +10;
     energyChange = -15;
 
     for (const [id, t] of Object.entries(affinities)) {
@@ -376,6 +415,8 @@ export function resolvePartyInvitationDilemma(
     memoryTitle = 'Presença Diplomática na Festa';
     memoryDesc = `Marcou presença cordial na comemoração sem exageros, preservando o fôlego e mantendo boa convivência com todos os grupos do vestiário.`;
     coachChange = +3;
+    veteransChange = +2;
+    partyChange = +2;
     energyChange = -5;
 
     for (const [id, t] of Object.entries(affinities)) {
@@ -398,9 +439,12 @@ export function resolvePartyInvitationDilemma(
   const updatedPlayer: PlayerProfile = {
     ...player,
     energy: Math.max(15, player.energy + energyChange),
+    lastPartyDilemmaRound: currentRound,
     relationships: {
       ...player.relationships,
-      coach: Math.min(100, Math.max(10, player.relationships.coach + coachChange))
+      coach: Math.min(100, Math.max(10, player.relationships.coach + coachChange)),
+      veteransRespect: Math.min(100, Math.max(10, (player.relationships.veteransRespect ?? 65) + veteransChange)),
+      partyCliqueChemistry: Math.min(100, Math.max(10, (player.relationships.partyCliqueChemistry ?? 60) + partyChange))
     },
     teammateAffinities: updatedAffinities,
     memories: [mem, ...player.memories]
@@ -417,6 +461,16 @@ export function interactWithTeammate(
   teammateId: string,
   action: 'chat' | 'train' | 'praise' | 'resolve_friction'
 ): { updatedPlayer: PlayerProfile; resultMessage: string; affinityDelta: number } {
+  const currentRound = player.currentMatchDay || 1;
+  const usedThisRound = player.socialInteractionsRound === currentRound ? (player.socialInteractionsUsed || 0) : 0;
+  if (usedThisRound >= MAX_SOCIAL_INTERACTIONS_PER_ROUND) {
+    return {
+      updatedPlayer: player,
+      resultMessage: 'Limite de 2 interações de vestiário por rodada atingido. Novas conversas liberadas após a partida.',
+      affinityDelta: 0
+    };
+  }
+
   const affinities = getOrInitTeammateAffinities(player);
   const target = affinities[teammateId];
 
@@ -427,6 +481,7 @@ export function interactWithTeammate(
   let delta = 0;
   let message = '';
   let interactionLog = '';
+  let nextFrictionReason = target.frictionReason;
 
   if (action === 'chat') {
     delta = 8;
@@ -444,7 +499,7 @@ export function interactWithTeammate(
     delta = 25;
     message = `Conversa franca de vestiário com ${target.name}! As diferenças de conduta foram superadas em prol do time (+${delta}% de afinidade).`;
     interactionLog = `Apararam as arestas em conversa madura no vestiário`;
-    target.frictionReason = undefined;
+    nextFrictionReason = undefined;
   }
 
   const newScore = Math.min(100, Math.max(10, target.affinity + delta));
@@ -457,6 +512,7 @@ export function interactWithTeammate(
     affinity: newScore,
     level: newLevel,
     chemistryBonus: newChemistryBonus,
+    frictionReason: nextFrictionReason,
     lastInteraction: interactionLog,
     relationshipTitle: 
       newLevel === 'alta' && target.level !== 'alta' 
@@ -485,6 +541,8 @@ export function interactWithTeammate(
     ...player,
     teammateAffinities: updatedAffinities,
     memories: newMemories,
+    socialInteractionsRound: currentRound,
+    socialInteractionsUsed: usedThisRound + 1,
     relationships: {
       ...player.relationships,
       teammates: Math.min(100, (player.relationships.teammates || 70) + 2)

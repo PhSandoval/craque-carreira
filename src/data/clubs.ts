@@ -1,4 +1,4 @@
-import { Club, WorldTransferEvent } from '../types';
+import { Club, Position, WorldTransferEvent } from '../types';
 import { LEAGUES } from './leagues';
 import { applyRealSquad2026ToClub } from './realSquads2026';
 
@@ -7730,8 +7730,118 @@ const RAW_CLUBS: Record<string, Club> = {
   },
 };
 
+const FILLER_FIRST_NAMES: Record<string, string[]> = {
+  'Brasil': ['Lucas', 'Gabriel', 'Matheus', 'Rafael', 'Bruno', 'Thiago', 'Diego', 'Leonardo', 'Guilherme', 'Henrique', 'Danilo'],
+  'Portugal': ['João', 'Diogo', 'Tiago', 'André', 'Gonçalo', 'Pedro', 'Filipe', 'Ricardo', 'Miguel', 'Duarte', 'Tomás'],
+  'Turquia': ['Emre', 'Kerem', 'Hakan', 'Yusuf', 'Mert', 'Ahmet', 'Caner', 'Kaan', 'Burak', 'Arda', 'Onur'],
+  'Bélgica': ['Lucas', 'Thomas', 'Wout', 'Joris', 'Kobe', 'Jonas', 'Pieter', 'Niels', 'Dries', 'Sander', 'Mathieu'],
+  'Estados Unidos': ['Tyler', 'Noah', 'Caleb', 'Ethan', 'Mason', 'Brenden', 'Cole', 'Jordan', 'Walker', 'Julian', 'Grant'],
+  'Default': ['Alex', 'Daniel', 'Marco', 'Lukas', 'David', 'Victor', 'Adrian', 'Ivan', 'Simon', 'Tomas', 'Carlos']
+};
+
+const FILLER_LAST_NAMES: Record<string, string[]> = {
+  'Brasil': ['Silva', 'Oliveira', 'Costa', 'Almeida', 'Cardoso', 'Ribeiro', 'Teixeira', 'Mendes', 'Barbosa', 'Ferreira', 'Monteiro'],
+  'Portugal': ['Gonçalves', 'Ferreira', 'Pereira', 'Martins', 'Sousa', 'Nunes', 'Mendes', 'Correia', 'Tavarez', 'Lopes', 'Pinto'],
+  'Turquia': ['Yılmaz', 'Demir', 'Kaya', 'Çelik', 'Şahin', 'Yıldız', 'Aydın', 'Öztürk', 'Arslan', 'Koç', 'Aksoy'],
+  'Bélgica': ['Peeters', 'Janssens', 'Maes', 'Jacobs', 'Mertens', 'Willems', 'Claes', 'Vermeulen', 'Wouters', 'De Smet', 'Hendrickx'],
+  'Estados Unidos': ['Miller', 'Brooks', 'Turner', 'Carter', 'Morris', 'Adams', 'Cooper', 'Reynolds', 'Parker', 'Watson', 'Hayes'],
+  'Default': ['Martins', 'Vargas', 'Novak', 'Keller', 'Rossi', 'Navarro', 'Bauer', 'Moreau', 'Santos', 'Meyer', 'Nilsen']
+};
+
+/**
+ * Garante que todo clube possua ao menos 1 goleiro (GOL) e no mínimo 11 jogadores no elenco,
+ * preservando integralmente todos os atletas reais já cadastrados.
+ */
+export function ensureCompleteClubSquad(club: Club): void {
+  if (!club) return;
+  if (!Array.isArray(club.squad)) club.squad = [];
+
+  const country = club.country || 'Brasil';
+  const flag = club.squad[0]?.flag || COUNTRY_FLAGS[country] || '⚽';
+  const existing = club.squad;
+  const avgOvr = existing.length > 0
+    ? Math.round(existing.reduce((s, p) => s + (p.ovr || 70), 0) / existing.length)
+    : Math.min(82, Math.max(64, 61 + (club.prestige || 2) * 4));
+  const usedNames = new Set(existing.map(p => p.name.toLowerCase()));
+
+  const firsts = FILLER_FIRST_NAMES[country] || FILLER_FIRST_NAMES.Default;
+  const lasts = FILLER_LAST_NAMES[country] || FILLER_LAST_NAMES.Default;
+  let hash = 0;
+  for (let i = 0; i < club.id.length; i++) hash = (hash * 31 + club.id.charCodeAt(i)) >>> 0;
+
+  let slotSeed = 0;
+  const nextUniqueName = () => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const idx = hash + slotSeed + attempt;
+      const candidate = `${firsts[idx % firsts.length]} ${lasts[(idx * 3 + 2) % lasts.length]}`;
+      if (!usedNames.has(candidate.toLowerCase())) {
+        usedNames.add(candidate.toLowerCase());
+        slotSeed++;
+        return candidate;
+      }
+    }
+    slotSeed++;
+    return `${firsts[slotSeed % firsts.length]} ${club.shortName}`;
+  };
+
+  // 1. Garante ao menos 1 Goleiro (GOL)
+  if (!existing.some(p => p.position === 'GOL')) {
+    existing.unshift({
+      id: `${club.id}_gk_auto`,
+      name: nextUniqueName(),
+      position: 'GOL',
+      ovr: Math.min(88, Math.max(62, avgOvr - 1)),
+      age: 26,
+      nationality: country,
+      flag,
+      marketValueEur: Number(Math.max(0.5, (club.prestige || 2) * 0.9).toFixed(1))
+    });
+  }
+
+  // 2. Completa posições faltantes até atingir no mínimo 11 jogadores
+  const targetPositions: Position[] = ['LD', 'ZAG', 'ZAG', 'LE', 'VOL', 'MC', 'MEI', 'PE', 'PD', 'CA'];
+  let fillIdx = 0;
+  for (const pos of targetPositions) {
+    if (existing.length >= 11) break;
+    const countPos = existing.filter(p => p.position === pos).length;
+    const needed = pos === 'ZAG' ? 2 : 1;
+    if (countPos < needed) {
+      fillIdx++;
+      existing.push({
+        id: `${club.id}_fill_${pos.toLowerCase()}_${fillIdx}`,
+        name: nextUniqueName(),
+        position: pos,
+        ovr: Math.min(86, Math.max(62, avgOvr - ((fillIdx % 3) === 0 ? 1 : 0))),
+        age: 22 + ((hash + fillIdx) % 8),
+        nationality: country,
+        flag,
+        marketValueEur: Number(Math.max(0.4, (club.prestige || 2) * 0.8).toFixed(1))
+      });
+    }
+  }
+
+  const extraPool: Position[] = ['ZAG', 'MC', 'VOL', 'PE', 'CA', 'LD'];
+  while (existing.length < 11) {
+    fillIdx++;
+    const pos = extraPool[fillIdx % extraPool.length];
+    existing.push({
+      id: `${club.id}_fill_ex_${fillIdx}`,
+      name: nextUniqueName(),
+      position: pos,
+      ovr: Math.min(85, Math.max(61, avgOvr - 1)),
+      age: 21 + ((hash + fillIdx) % 9),
+      nationality: country,
+      flag,
+      marketValueEur: Number(Math.max(0.4, (club.prestige || 2) * 0.7).toFixed(1))
+    });
+  }
+}
+
 // Aplica o plantel oficial completo e técnicos atualizados (2026) em todos os clubes cadastrados
-Object.values(RAW_CLUBS).forEach(applyRealSquad2026ToClub);
+Object.values(RAW_CLUBS).forEach(club => {
+  applyRealSquad2026ToClub(club);
+  ensureCompleteClubSquad(club);
+});
 
 /**
  * Proxy inteligente que busca clubes por qualquer chave:
