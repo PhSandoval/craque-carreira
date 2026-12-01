@@ -2,6 +2,7 @@ import { PlayerProfile, PlayerInjury, InjuryCause, InjuryLevel, NewsArticle } fr
 import { CLUBS } from '../data/clubs';
 import { createMemory } from './careerMemory';
 import { getPositionShortRole } from '../utils/playerDisplay';
+import { hydrateFMAttributes } from './footballManagerAttributes';
 
 /**
  * SERVIÇO DE LESÕES, DEPARTAMENTO MÉDICO (DM) & BIOMECÂNICA ESPORTIVA
@@ -190,6 +191,53 @@ export interface InMatchInjuryContext {
 /**
  * Avalia se há ocorrência de lesão em um momento de jogo
  */
+/**
+ * Probabilidades calibradas POR LANCE de decisão (o atleta tem ~3 a 5 lances por jogo).
+ * Meta realista: ~1% a 2% de lesão por jogo descansado, ~8% a 12% exausto,
+ * e risco alto apenas quando o atleta insiste em jogar no sacrifício.
+ */
+export const INJURY_RISK_PER_DECISION = {
+  sacrifice: 0.12,
+  extremeFatigue: 0.06,
+  violentContact: 0.035,
+  sprintTired: 0.03,
+  sprintFresh: 0.006,
+  baseline: 0.003
+} as const;
+
+const INJURY_GRADE_WEIGHTS: Record<1 | 2 | 3, number> = { 1: 0.72, 2: 0.23, 3: 0.05 };
+
+/**
+ * Proteção física: atletas com força/resistência altas sofrem menos lesões musculares.
+ * Retorna multiplicador entre 0.65 (muito resistente) e 1.15 (frágil).
+ */
+export function getPhysicalInjuryResistance(player: PlayerProfile): number {
+  const attrs = hydrateFMAttributes(player.attributes, player.position);
+  const avg = ((attrs.stamina ?? 60) + (attrs.strength ?? 60) + (attrs.physical ?? 60)) / 3;
+  return Math.min(1.15, Math.max(0.65, 1 - (avg - 65) * 0.012));
+}
+
+function hadRecentSevereInjury(player: PlayerProfile): boolean {
+  const history = player.injuryHistory || [];
+  const last = history[history.length - 1];
+  if (!last || last.grade !== 3) return false;
+  const currentRound = player.currentMatchDay || 1;
+  const roundsSince = currentRound - (last.occurredAtRound || 0);
+  return roundsSince >= 0 && roundsSince <= 10;
+}
+
+function pickWeightedTemplate(candidates: InjuryTemplate[], allowSevere: boolean): InjuryTemplate {
+  const pool = allowSevere ? candidates : candidates.filter(t => t.grade !== 3);
+  const usable = pool.length > 0 ? pool : candidates;
+  const total = usable.reduce((acc, t) => acc + INJURY_GRADE_WEIGHTS[t.grade], 0);
+  let roll = Math.random() * total;
+  for (const t of usable) {
+    roll -= INJURY_GRADE_WEIGHTS[t.grade];
+    if (roll <= 0) return t;
+  }
+  return usable[usable.length - 1];
+}
+
 export function evaluateInMatchInjuryRisk(
   player: PlayerProfile,
   minute: number,
@@ -203,32 +251,39 @@ export function evaluateInMatchInjuryRisk(
   }
 
   const energy = player.energy ?? 80;
+  const labelLower = actionChosenLabel.toLowerCase();
+  const isSacrifice = Boolean(player.activeInjury?.isPlayingOnSacrifice);
   let injuryChance = 0;
   let probableCause: InjuryCause = 'fadiga_sobrecarga';
 
-  // 1. Jogando no sacrifício: risco altíssimo de recidiva / agravamento
-  if (player.activeInjury?.isPlayingOnSacrifice) {
-    injuryChance = 0.35; // 35% de chance de agravar
+  // 1. Jogando no sacrifício: risco real de agravamento da lesão existente
+  if (isSacrifice && player.activeInjury) {
+    injuryChance = INJURY_RISK_PER_DECISION.sacrifice;
     probableCause = player.activeInjury.cause;
-  } 
-  // 2. Fadiga extrema (energia < 55% no final do jogo)
+  }
+  // 2. Fadiga extrema (energia < 55% na reta final do jogo)
   else if (energy < 55 && minute >= 65) {
-    injuryChance = 0.22; // 22% de chance se exaurido
+    injuryChance = INJURY_RISK_PER_DECISION.extremeFatigue;
     probableCause = 'fadiga_sobrecarga';
   }
-  // 3. Entrada violenta ou choque direto em dividida
-  else if (isViolentFoul || context?.isGoalkeeperInvolved || actionChosenLabel.toLowerCase().includes('corpo') || actionChosenLabel.toLowerCase().includes('dividida')) {
-    injuryChance = 0.18;
+  // 3. Contato físico real: falta dura, dividida firme ou choque na saída do goleiro
+  else if (isViolentFoul || context?.isGoalkeeperInvolved) {
+    injuryChance = INJURY_RISK_PER_DECISION.violentContact;
     probableCause = 'entrada_violenta';
   }
-  // 4. Arrancada explosiva com energia abaixo de 70%
-  else if (actionChosenLabel.toLowerCase().includes('velocidade') || actionChosenLabel.toLowerCase().includes('arrancada') || actionChosenLabel.toLowerCase().includes('contra-ataque')) {
-    injuryChance = energy < 70 ? 0.16 : 0.06;
+  // 4. Arrancada explosiva (risco maior apenas se cansado)
+  else if (/velocidade|arrancada|contra-ataque|sprint|explos/.test(labelLower)) {
+    injuryChance = energy < 70 ? INJURY_RISK_PER_DECISION.sprintTired : INJURY_RISK_PER_DECISION.sprintFresh;
     probableCause = 'sprint_explosivo';
   } else {
-    // Risco basal muito baixo em condições normais (1.5%)
-    injuryChance = 0.015;
+    // Risco basal mínimo em condições normais
+    injuryChance = INJURY_RISK_PER_DECISION.baseline;
     probableCause = Math.random() > 0.5 ? 'gramado_ruim' : 'sprint_explosivo';
+  }
+
+  // Atributos físicos protegem contra lesões musculares (não reduz agravamento do sacrifício)
+  if (!isSacrifice && probableCause !== 'entrada_violenta') {
+    injuryChance *= getPhysicalInjuryResistance(player);
   }
 
   // Sorteia se a lesão se materializa
@@ -238,22 +293,43 @@ export function evaluateInMatchInjuryRisk(
 
   // Filtra templates compatíveis com a causa provável
   const candidates = INJURY_TEMPLATES.filter(t => t.cause === probableCause);
-  const selectedTemplate = candidates[Math.floor(Math.random() * candidates.length)] || INJURY_TEMPLATES[0];
+  let selectedTemplate: InjuryTemplate;
+  if (isSacrifice && player.activeInjury) {
+    // Agravamento nunca pode deixar a lesão mais leve do que já era
+    const currentGrade = player.activeInjury.grade;
+    const worse = candidates.filter(t => t.grade >= currentGrade);
+    selectedTemplate = worse.length > 0
+      ? worse.find(t => t.grade === Math.min(3, currentGrade + 1)) || worse[worse.length - 1]
+      : candidates[candidates.length - 1] || INJURY_TEMPLATES[0];
+  } else {
+    selectedTemplate = candidates.length > 0
+      ? pickWeightedTemplate(candidates, !hadRecentSevereInjury(player))
+      : INJURY_TEMPLATES[0];
+  }
 
   let dynamicCauseTitle = selectedTemplate.causeTitle;
   let dynamicCauseDescription = selectedTemplate.causeDescription;
   let dynamicDoctorReport = selectedTemplate.doctorReport;
 
-  // Personalização Contextual Hiper-Realista: adapta se o lance envolveu o goleiro adversário
-  if (context?.isGoalkeeperInvolved) {
+  if (isSacrifice && player.activeInjury) {
+    dynamicCauseTitle = `Agravamento por Atuar no Sacrifício`;
+    dynamicCauseDescription = `O atleta insistiu em jogar com ${player.activeInjury.name.toLowerCase()} e a região voltou a ceder em campo, agravando o quadro.`;
+  }
+
+  // Personalização Contextual: choque com o goleiro gera trauma na tíbia/tornozelo (nunca para o próprio goleiro)
+  if (context?.isGoalkeeperInvolved && player.position !== 'GOL' && selectedTemplate.bodyPart === 'tornozelo' && !isSacrifice) {
     const gkName = context.opponentPlayerName || 'o goleiro';
     dynamicCauseTitle = `Choque Traumático com o Goleiro ${gkName}`;
     dynamicCauseDescription = `O goleiro ${gkName} saiu arrojado aos seus pés e tocou na bola com o carrinho; no choque frontal da inércia em velocidade, você sofreu o impacto direto na perna. O árbitro mandou o jogo seguir (sem falta, bola limpa!), mas a pancada gerou trauma ósseo na tíbia.`;
     dynamicDoctorReport = `Radiografia descartou fratura óssea. Diagnosticada contusão periosteal na tíbia com hematoma localizado decorrente do choque limpo com o goleiro ${gkName}.`;
-  } else if (context?.opponentPlayerName && selectedTemplate.cause === 'entrada_violenta') {
+  } else if (context?.opponentPlayerName && selectedTemplate.cause === 'entrada_violenta' && !isSacrifice) {
     dynamicCauseTitle = `Trauma Direto após Dividida Ríspida com ${context.opponentPlayerName}`;
     dynamicCauseDescription = `Disputa acirrada pela posse de bola na intermediária contra ${context.opponentPlayerName}. O árbitro julgou o lance, mas a pancada gerou inchaço e dor imediata.`;
   }
+
+  const finalRounds = isSacrifice && player.activeInjury
+    ? Math.max(selectedTemplate.rounds, player.activeInjury.roundsRemaining + 1)
+    : selectedTemplate.rounds;
 
   const injury: PlayerInjury = {
     id: `inj_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -263,8 +339,8 @@ export function evaluateInMatchInjuryRisk(
     causeDescription: dynamicCauseDescription,
     level: selectedTemplate.level,
     grade: selectedTemplate.grade,
-    roundsRemaining: selectedTemplate.rounds,
-    initialRounds: selectedTemplate.rounds,
+    roundsRemaining: finalRounds,
+    initialRounds: finalRounds,
     isSacrificeAllowed: selectedTemplate.isSacrificeAllowed,
     doctorReport: dynamicDoctorReport,
     occurredAtRound: player.currentMatchDay || 1,

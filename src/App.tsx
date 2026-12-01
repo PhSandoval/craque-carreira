@@ -803,6 +803,7 @@ export const App: React.FC = () => {
         newsFeed: endNews.slice(0, 25),
         weeklyTrainingDone: false,
         trainingVerdict: undefined,
+        lastTrainingResult: undefined,
         eliminatedCompetitions: [],
         seasonTitlesWon: [],
         suspensionRoundsRemaining: 0,
@@ -926,7 +927,8 @@ export const App: React.FC = () => {
         currentMatchDay: safeMatchDay,
         currentWeekDay: 1,
         weeklyTrainingDone: false,
-        trainingVerdict: undefined
+        trainingVerdict: undefined,
+        lastTrainingResult: undefined
       };
 
       const hasBlockingPopup =
@@ -1265,7 +1267,8 @@ export const App: React.FC = () => {
         matchHistory: [...(player.matchHistory || []), skippedEntry],
         newsFeed: [suspArticle, ...(player.newsFeed || [])].slice(0, 25),
         weeklyTrainingDone: false,
-        trainingVerdict: undefined
+        trainingVerdict: undefined,
+        lastTrainingResult: undefined
       };
 
       try {
@@ -1343,7 +1346,8 @@ export const App: React.FC = () => {
       newsFeed: [newsArticle, ...(updated.newsFeed || [])].slice(0, 25),
       memories: newMemories,
       weeklyTrainingDone: false,
-      trainingVerdict: undefined
+      trainingVerdict: undefined,
+      lastTrainingResult: undefined
     };
 
     // Sincroniza simulação das ligas apenas se a rodada pulada for de liga

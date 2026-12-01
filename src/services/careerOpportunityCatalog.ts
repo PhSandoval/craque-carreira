@@ -186,6 +186,7 @@ interface ScenarioBuildCtx {
 interface OpportunityScenario {
   key: string;
   theme: 'locker_room' | 'sponsorship' | 'scout';
+  isEligible?: (player: PlayerProfile) => boolean;
   build: (ctx: ScenarioBuildCtx) => CareerOpportunity;
 }
 
@@ -260,6 +261,7 @@ const OPPORTUNITY_SCENARIOS: OpportunityScenario[] = [
   {
     key: 'locker_setpiece_dispute',
     theme: 'locker_room',
+    isEligible: (p) => p.position !== 'GOL' && p.position !== 'ZAG',
     build: ({ player, round, coachName, starPlayer }) => ({
       id: `proc_locker_setpiece_${round}_${Date.now()}`,
       type: 'locker_room',
@@ -582,36 +584,59 @@ const OPPORTUNITY_SCENARIOS: OpportunityScenario[] = [
     key: 'sponsor_boots_contract',
     theme: 'sponsorship',
     build: ({ player, round, eligibility }) => {
+      const isGK = player.position === 'GOL';
+      const isCB = player.position === 'ZAG';
       const brands = [
-        { brand: 'Nike', boot: 'Mercurial Superfly Elite', bonus: 1.2 },
-        { brand: 'Adidas', boot: 'F50 / Predator Elite FT', bonus: 1.1 },
-        { brand: 'Puma', boot: 'Future Ultimate DNA', bonus: 1.0 },
-        { brand: 'New Balance', boot: 'Tekela Pro Signature', bonus: 0.9 }
+        { brand: 'Nike', boot: 'Mercurial Superfly Elite', glove: 'Vapor Grip3 Pro', bonus: 1.2 },
+        { brand: 'Adidas', boot: 'F50 / Predator Elite FT', glove: 'Predator Pro GK', bonus: 1.1 },
+        { brand: 'Puma', boot: 'Future Ultimate DNA', glove: 'Future Ultimate NC', bonus: 1.0 },
+        { brand: 'New Balance', boot: 'Tekela Pro Signature', glove: 'Furon Destroy GK Pro', bonus: 0.9 }
       ];
       const sp = brands[(round + (player.number || 1)) % brands.length];
+      const gearItem = isGK ? sp.glove : sp.boot;
       return {
         id: `proc_sponsor_boots_${round}_${Date.now()}`,
         type: 'sponsorship',
-        title: `Contrato de Material Esportivo: Convite Oficial da ${sp.brand}!`,
-        subtitle: `Chuteiras Exclusivas (${sp.boot}) • ${eligibility.seasonGames} Jogos Analisados`,
-        description: `Após sua sequência recente em campo (média ${eligibility.recentAvgRating.toFixed(1)}), representantes da ${sp.brand} formalizaram oferta ao seu empresário para fornecer modelos personalizados da linha ${sp.boot}, além de bonificações por metas esportivas.`,
+        title: isGK
+          ? `Contrato de Luvas & Material Esportivo: Convite Oficial da ${sp.brand}!`
+          : `Contrato de Material Esportivo: Convite Oficial da ${sp.brand}!`,
+        subtitle: isGK
+          ? `Luvas Exclusivas (${sp.glove}) • ${eligibility.seasonGames} Jogos Analisados`
+          : `Chuteiras Exclusivas (${sp.boot}) • ${eligibility.seasonGames} Jogos Analisados`,
+        description: isGK
+          ? `Após sua sequência segura debaixo das traves (média ${eligibility.recentAvgRating.toFixed(1)}), representantes da ${sp.brand} formalizaram oferta ao seu empresário para fornecer luvas personalizadas da linha ${sp.glove}, além de bonificações por metas defensivas.`
+          : `Após sua sequência recente em campo (média ${eligibility.recentAvgRating.toFixed(1)}), representantes da ${sp.brand} formalizaram oferta ao seu empresário para fornecer modelos personalizados da linha ${sp.boot}, além de bonificações por metas esportivas.`,
         source: 'Mesa de Negociações Comerciais',
-        badge: '👟 CONTRATO DE CHUTEIRAS',
+        badge: isGK ? '🧤 CONTRATO DE LUVAS' : '👟 CONTRATO DE CHUTEIRAS',
         badgeColor: '#10B981',
         options: [
           {
             id: 'boots_goals',
-            label: `Exigir Bônus Alto por Gols e Assistências com a ${sp.brand}`,
-            description: 'Trocar o fixo seguro por premiação agressiva ligada ao seu desempenho decisivo.',
+            label: isGK
+              ? `Exigir Bônus Alto por Jogos Sem Sofrer Gol (Clean Sheets) com a ${sp.brand}`
+              : isCB
+              ? `Exigir Bônus Alto por Jogos Sem Sofrer Gol e Desarmes com a ${sp.brand}`
+              : `Exigir Bônus Alto por Gols e Assistências com a ${sp.brand}`,
+            description: isGK
+              ? 'Trocar o fixo seguro por premiação agressiva ligada a defesas difíceis e metas invictas.'
+              : isCB
+              ? 'Trocar o fixo seguro por premiação ligada a solidez defensiva e cortes decisivos.'
+              : 'Trocar o fixo seguro por premiação agressiva ligada ao seu desempenho decisivo.',
             risk: 'medio',
-            consequenceText: 'Valoriza muito seu passe e sua moral, mas exige entrega constante no último terço.',
+            consequenceText: isGK
+              ? 'Valoriza muito seu passe e sua moral, mas exige entrega constante debaixo das traves.'
+              : isCB
+              ? 'Valoriza muito seu passe e sua moral, mas exige consistência defensiva nas partidas grandes.'
+              : 'Valoriza muito seu passe e sua moral, mas exige entrega constante no último terço.',
             effects: {
               moralDelta: 10,
               fansTrustDelta: 6,
               marketValueDeltaEur: sp.bonus,
               tagEarned: `#Atleta${sp.brand.replace(/\s+/g, '')}`,
-              memoryTitle: `Assinou contrato de chuteiras com a ${sp.brand}`,
-              memoryDesc: `Escolheu cláusula ousada por metas com a linha ${sp.boot}.`
+              memoryTitle: isGK
+                ? `Assinou contrato de luvas com a ${sp.brand}`
+                : `Assinou contrato de chuteiras com a ${sp.brand}`,
+              memoryDesc: `Escolheu cláusula ousada por metas com a linha ${gearItem}.`
             }
           },
           {
@@ -632,7 +657,9 @@ const OPPORTUNITY_SCENARIOS: OpportunityScenario[] = [
           },
           {
             id: 'boots_charity',
-            label: 'Condicionar à Doação de Pares para Sua Escolinha de Origem',
+            label: isGK
+              ? 'Condicionar à Doação de Luvas e Chuteiras para Sua Escolinha de Origem'
+              : 'Condicionar à Doação de Pares para Sua Escolinha de Origem',
             description: 'Pedir menos bônus pessoal em troca de material completo para jovens da base.',
             risk: 'baixo',
             consequenceText: 'Repercussão gigante entre torcedores e elogios unânimes no vestiário.',
@@ -642,7 +669,7 @@ const OPPORTUNITY_SCENARIOS: OpportunityScenario[] = [
               moralDelta: 8,
               tagEarned: '#OrgulhoDaOrigem',
               memoryTitle: 'Incluiu contrapartida social em acordo com fornecedora',
-              memoryDesc: `Levou chuteiras da ${sp.brand} para crianças da base.`
+              memoryDesc: `Levou equipamentos da ${sp.brand} para crianças da base.`
             }
           }
         ]
@@ -1236,7 +1263,7 @@ export function pickProceduralCareerOpportunity(
   const youngMate = squad.find(s => s.age <= 22 && notUser(s))?.name || 'Companheiro da Base';
 
   const eligibleScenarios = OPPORTUNITY_SCENARIOS.filter(sc =>
-    eligibility.allowedThemes.includes(sc.theme)
+    eligibility.allowedThemes.includes(sc.theme) && (!sc.isEligible || sc.isEligible(player))
   );
 
   const recentKeys = getRecentOpportunityKeys();

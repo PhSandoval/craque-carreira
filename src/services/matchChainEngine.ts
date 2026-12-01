@@ -78,12 +78,13 @@ export function computeFreeKickAuthority(
   if (fkStat >= 80) score += 16;
   else if (fkStat < 60) score -= 18;
 
-  // Famas & treino semanal
+  // Famas & treino semanal da rodada atual
   if (famas.includes('fame_setpiece_specialist')) score += 16;
-  if (
+  const isCurrentRoundSetPieceTraining =
+    player.lastTrainingResult?.round === (player.currentMatchDay || 1) &&
     player.lastTrainingResult?.focusId === 'focus_set_pieces' &&
-    (player.lastTrainingResult.outcomeType === 'crit_success' || player.lastTrainingResult.outcomeType === 'success')
-  ) {
+    (player.lastTrainingResult.outcomeType === 'crit_success' || player.lastTrainingResult.outcomeType === 'success');
+  if (isCurrentRoundSetPieceTraining) {
     score += 10;
   }
   if (famas.includes('fame_clutch_star')) score += 6;

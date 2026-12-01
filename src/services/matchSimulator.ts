@@ -79,6 +79,102 @@ export interface DecisionEvaluation {
   actionCategory: 'finalizacao' | 'drible' | 'passe' | 'cruzamento' | 'tatica' | 'raca';
   actionCategoryLabel: string;
   styleSynergyTag?: string;
+  chemistryBonus?: number;
+  chemistryMateName?: string;
+  chemistryTag?: string;
+}
+
+export interface ChemistryEvaluationContext {
+  moment?: MatchDecisionMoment | null;
+  lineup?: MatchLineupPlayer[];
+}
+
+function normalizeNameForChemistry(text: string): string {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+/**
+ * Química real em campo: a afinidade com o companheiro envolvido no lance altera a chance de sucesso.
+ * - Companheiro citado no lance (nome no texto): efeito cheio.
+ * - Passes/cruzamentos/tabelas sem nome: efeito pela média de afinidade com os companheiros em campo (metade do peso).
+ */
+export function getOptionChemistryBonus(
+  player: PlayerProfile,
+  option: MatchDecisionOption,
+  ctx?: ChemistryEvaluationContext
+): { bonus: number; mateName?: string; tag?: string } {
+  // Compatibilidade com tags explícitas geradas por IA
+  if (option.label.includes('[Alta Afinidade]')) return { bonus: 8, tag: 'Alta afinidade' };
+  if (option.label.includes('[Atrito]')) return { bonus: -7, tag: 'Atrito no vestiário' };
+
+  const affinities = Object.values(player.teammateAffinities || {});
+  if (affinities.length === 0) return { bonus: 0 };
+
+  const findAffinity = (name: string) => {
+    const norm = normalizeNameForChemistry(name);
+    return affinities.find(a => normalizeNameForChemistry(a.name) === norm);
+  };
+
+  const scoreToBonus = (aff: number): number => {
+    if (aff >= 80) return 8;
+    if (aff >= 65) return 4;
+    if (aff < 30) return -7;
+    if (aff < 45) return -3;
+    return 0;
+  };
+
+  const texts = [option.label, option.description, option.successNarrative, ctx?.moment?.situationText];
+  const lineup = ctx?.lineup || [];
+
+  let namedMate: string | undefined;
+  if (lineup.length > 0) {
+    namedMate = findNamedTeammateInTexts(texts, lineup)?.name;
+  }
+  if (!namedMate) {
+    const joined = normalizeNameForChemistry(texts.filter(Boolean).join(' '));
+    const hit = [...affinities]
+      .sort((a, b) => b.name.length - a.name.length)
+      .find(a => {
+        const n = normalizeNameForChemistry(a.name);
+        return n.length >= 4 && new RegExp(`(^|[^a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(joined);
+      });
+    namedMate = hit?.name;
+  }
+
+  if (namedMate) {
+    const aff = findAffinity(namedMate);
+    if (aff) {
+      const bonus = scoreToBonus(aff.affinity);
+      return {
+        bonus,
+        mateName: namedMate,
+        tag: bonus > 0 ? `Entrosamento com ${namedMate}` : bonus < 0 ? `Atrito com ${namedMate}` : undefined
+      };
+    }
+  }
+
+  const isCollectivePlay =
+    option.actionType === 'passe' ||
+    option.actionType === 'cruzamento' ||
+    /tabela|tabelinha|triangula|companheiro|parede|um-dois|jogada ensaiada/i.test(option.label);
+
+  if (isCollectivePlay) {
+    const onPitchNames = lineup.length > 0
+      ? lineup.filter(p => !p.isUserPlayer && !p.isSubstituted).map(p => p.name)
+      : [];
+    const relevant = onPitchNames.length > 0
+      ? onPitchNames.map(findAffinity).filter((a): a is NonNullable<typeof a> => Boolean(a))
+      : affinities;
+    if (relevant.length === 0) return { bonus: 0 };
+    const avg = relevant.reduce((acc, a) => acc + a.affinity, 0) / relevant.length;
+    const bonus = Math.round(scoreToBonus(avg) / 2);
+    return {
+      bonus,
+      tag: bonus > 0 ? 'Elenco entrosado' : bonus < 0 ? 'Elenco desentrosado' : undefined
+    };
+  }
+
+  return { bonus: 0 };
 }
 
 /**
@@ -90,7 +186,8 @@ export interface DecisionEvaluation {
  */
 export function evaluateOptionSuitability(
   player: PlayerProfile,
-  option: MatchDecisionOption
+  option: MatchDecisionOption,
+  chemistryCtx?: ChemistryEvaluationContext
 ): DecisionEvaluation {
   const pStatKey = option.primaryStat || option.requiredStat || 'passing';
   const sStatKey = option.secondaryStat || pStatKey;
@@ -104,8 +201,18 @@ export function evaluateOptionSuitability(
   if (player.activeInjury) {
     const debuff = player.activeInjury.statDebuff;
     if (debuff) {
-      if (pStatKey === debuff.stat) primaryVal = Math.max(25, primaryVal - debuff.penalty);
-      if (sStatKey === debuff.stat) secondaryVal = Math.max(25, secondaryVal - debuff.penalty);
+      const debuffAliases: Record<string, string[]> = {
+        physical: ['physical', 'strength', 'stamina', 'balance'],
+        finalization: ['finalization', 'finishing', 'longShots'],
+        pace: ['pace', 'acceleration'],
+        dribbling: ['dribbling', 'agility', 'firstTouch'],
+        passing: ['passing', 'crossing', 'vision'],
+        defense: ['defense', 'tackling', 'marking', 'positioning'],
+      };
+      const matchesDebuff = (key: string) =>
+        key === debuff.stat || (debuffAliases[debuff.stat]?.includes(key) ?? false);
+      if (matchesDebuff(pStatKey)) primaryVal = Math.max(25, primaryVal - debuff.penalty);
+      if (matchesDebuff(sStatKey)) secondaryVal = Math.max(25, secondaryVal - debuff.penalty);
     }
     // Dor e limitação articular geral ao atuar lesionado
     primaryVal = Math.max(25, primaryVal - 4);
@@ -137,13 +244,9 @@ export function evaluateOptionSuitability(
   // 3. Modificador de Fôlego e Energia
   const energyMod = player.energy >= 80 ? 4 : player.energy < 50 ? -8 : 0;
 
-  // 4. Bônus de Química & Afinidade com o Companheiro de Lance
-  let chemistryBonus = 0;
-  if (option.label.includes('[Alta Afinidade]')) {
-    chemistryBonus = 10;
-  } else if (option.label.includes('[Atrito]')) {
-    chemistryBonus = -8;
-  }
+  // 4. Bônus de Química & Afinidade com o Companheiro de Lance (afinidade real do vestiário)
+  const chemistry = getOptionChemistryBonus(player, option, chemistryCtx);
+  const chemistryBonus = chemistry.bonus;
 
   // Chance de sucesso calculada dinamicamente (20% a 94%), descontando limitação por lesão se houver
   const totalChance = Math.min(
@@ -227,7 +330,10 @@ export function evaluateOptionSuitability(
     suitabilityType: 'balanced',
     actionCategory,
     actionCategoryLabel,
-    styleSynergyTag
+    styleSynergyTag,
+    chemistryBonus,
+    chemistryMateName: chemistry.mateName,
+    chemistryTag: chemistry.tag
   };
 }
 
@@ -1659,7 +1765,7 @@ export function resolveDecision(
   opponent?: Club | null,
   activeLineups?: { home?: MatchLineupPlayer[]; away?: MatchLineupPlayer[] }
 ): DecisionResolutionResult {
-  const evaluation = evaluateOptionSuitability(player, option);
+  const evaluation = evaluateOptionSuitability(player, option, { moment, lineup: activeLineups?.home });
   const roll = Math.random() * 100;
   const isSuccess = roll < evaluation.totalChance;
 

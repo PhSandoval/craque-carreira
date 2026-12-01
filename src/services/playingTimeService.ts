@@ -234,12 +234,16 @@ export function calculateDynamicPlayingTime(params: {
 
   // 6. Confiança do técnico, treino semanal e postura extracampo
   score += Math.round((coachTrust - 60) * 0.4);
-  if (player.lastTrainingResult?.outcomeType === 'crit_success') {
+  const currentRoundTraining =
+    player.lastTrainingResult && player.lastTrainingResult.round === (player.currentMatchDay || 1)
+      ? player.lastTrainingResult
+      : undefined;
+  if (currentRoundTraining?.outcomeType === 'crit_success') {
     score += 10;
     reasons.push('Treino de gala na semana subiu sua cotação');
-  } else if (player.lastTrainingResult?.outcomeType === 'success') {
+  } else if (currentRoundTraining?.outcomeType === 'success') {
     score += 5;
-  } else if (player.lastTrainingResult?.outcomeType === 'negative') {
+  } else if (currentRoundTraining?.outcomeType === 'negative') {
     score -= 8;
   }
 

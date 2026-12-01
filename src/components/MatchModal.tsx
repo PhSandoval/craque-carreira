@@ -445,6 +445,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   const pendingChainRef = useRef<PendingChainEvent | null>(null);
   const activeChainKindRef = useRef<PendingChainEvent['kind'] | undefined>(undefined);
   const prefetchRequestIdRef = useRef<number>(0);
+  const liveTeammateAffinitiesRef = useRef(player.teammateAffinities);
 
   const getActiveSeniorLeader = (): ActiveSeniorLeader | undefined => {
     const activeMates = homeLineupRef.current.filter(
@@ -1269,7 +1270,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
   const handleChooseOption = (option: MatchDecisionMoment['options'][0]) => {
     if (!activeMoment) return;
-    const effectiveMatchPlayer = matchInjury ? { ...player, activeInjury: matchInjury } : player;
+    const baseMatchPlayer = {
+      ...player,
+      teammateAffinities: liveTeammateAffinitiesRef.current ?? player.teammateAffinities,
+    };
+    const effectiveMatchPlayer = matchInjury
+      ? { ...baseMatchPlayer, activeInjury: matchInjury }
+      : baseMatchPlayer;
     const result = resolveDecision(
       effectiveMatchPlayer,
       option,
@@ -1331,32 +1338,59 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     // Aplica bônus de união e química do vestiário se comprou briga pelo companheiro
     if (result.lockerRoomBonus) {
       const oppDefName = opponent?.squad?.find(p => p.position === 'ZAG' || p.position === 'VOL')?.name || 'marcador rival';
-      recordBrawlTeammateDefense(player, oppDefName, result.lockerRoomBonus);
+      const defended = recordBrawlTeammateDefense(
+        { ...player, teammateAffinities: liveTeammateAffinitiesRef.current ?? player.teammateAffinities },
+        oppDefName,
+        result.lockerRoomBonus
+      );
+      liveTeammateAffinitiesRef.current = defended.teammateAffinities;
     }
 
-    // Avaliação Biomecânica de Risco de Lesão (fadiga acumulada, dividida dura ou sprint)
-    if (!matchInjury) {
+    // Avaliação Biomecânica de Risco de Lesão (fadiga acumulada, contato físico real ou sprint)
+    // Também reavalia quando o atleta voltou no sacrifício nesta mesma partida (risco de agravamento)
+    if (!matchInjury || matchInjury.isPlayingOnSacrifice) {
       const oppGkObj = opponent?.squad?.find(p => p.position === 'GOL');
       const oppDefObj = opponent?.squad?.find(p => p.position === 'ZAG' || p.position === 'VOL');
-      const isGk = activeMoment.situationText.toLowerCase().includes('goleiro') || 
-                   result.text.toLowerCase().includes('goleiro') ||
-                   (oppGkObj && (activeMoment.situationText.toLowerCase().includes(oppGkObj.name.toLowerCase()) || result.text.toLowerCase().includes(oppGkObj.name.toLowerCase())));
+      const situationLower = activeMoment.situationText.toLowerCase();
+      const labelLowerInj = option.label.toLowerCase();
+
+      // Choque com goleiro só existe em disputa 1x1 / saída do goleiro que falhou (nunca em passe, falta ou assistência)
+      const isGk =
+        player.position !== 'GOL' &&
+        !result.success &&
+        (option.actionType === 'finalizacao' || option.actionType === 'drible') &&
+        /(sa[ií]da do goleiro|goleiro sai|goleiro saiu|1x1|cara a cara|mano a mano)/i.test(`${situationLower} ${result.text}`);
+
+      // Contato violento real: cartão, falta dura, ou dividida/desarme/briga que deu errado
+      const isRealContact =
+        result.impact === 'yellow_card' ||
+        result.impact === 'red_card' ||
+        result.cardType === 'yellow' ||
+        result.cardType === 'red' ||
+        (!result.success &&
+          (option.actionType === 'dividida_firme' ||
+            option.actionType === 'desarme' ||
+            option.actionType === 'briga' ||
+            /(carrinho|dividida|trombada|choque)/.test(labelLowerInj)));
+
+      const injuryEvalPlayer = matchInjury ? { ...player, activeInjury: matchInjury } : player;
 
       const inMatchInjury = evaluateInMatchInjuryRisk(
-        player,
+        injuryEvalPlayer,
         activeMoment.minute,
         option.label,
-        !result.success || result.impact === 'turnover' || result.impact === 'yellow_card',
+        isRealContact,
         {
           opponentClub: opponent.shortName,
           opponentPlayerName: isGk ? (oppGkObj?.name || 'Goleiro') : (oppDefObj?.name || 'Zagueiro'),
-          isGoalkeeperInvolved: !!isGk,
+          isGoalkeeperInvolved: isGk,
           situationText: activeMoment.situationText,
           decisionTitle: result.title,
           isCleanPlayByOpponent: !result.success || result.impact === 'turnover'
         }
       );
       if (inMatchInjury) {
+        const wasAggravation = Boolean(matchInjury);
         setMatchInjury(inMatchInjury);
         triggerHaptic('injury');
         setCommentaryFeed(feed => [
@@ -1364,7 +1398,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           {
             id: 'comm_inj_' + activeMoment.minute,
             minute: activeMoment.minute,
-            text: `[ATENDIMENTO MÉDICO] Preocupação no gramado! ${player.surname} sentiu a ${inMatchInjury.bodyPart} (${inMatchInjury.name}) e cai no gramado!`,
+            text: wasAggravation
+              ? `[ATENDIMENTO MÉDICO] A lesão de ${player.surname} se agravou após insistir no sacrifício (${inMatchInjury.name})!`
+              : `[ATENDIMENTO MÉDICO] Preocupação no gramado! ${player.surname} sentiu a ${inMatchInjury.bodyPart} (${inMatchInjury.name}) e cai no gramado!`,
             type: 'danger'
           }
         ]);
@@ -2049,7 +2085,10 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       || homeLineupRef.current.find(p => !p.isUserPlayer && (p.position === 'CA' || p.position === 'PE' || p.position === 'PD'))?.name;
 
     const playerWithTeammates = recordMatchTeammateChemistry(
-      player,
+      {
+        ...player,
+        teammateAffinities: liveTeammateAffinitiesRef.current ?? player.teammateAffinities,
+      },
       playerGoals > 0 ? realAssister : undefined,
       playerAssists > 0 ? realScorerFromAssist : undefined
     );
@@ -2746,8 +2785,17 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                     </div>
 
                     {activeMoment.options.map(option => {
-                      const effectiveMatchPlayer = matchInjury ? { ...player, activeInjury: matchInjury } : player;
-                      const evalInfo = evaluateOptionSuitability(effectiveMatchPlayer, option);
+                      const baseMatchPlayer = {
+                        ...player,
+                        teammateAffinities: liveTeammateAffinitiesRef.current ?? player.teammateAffinities,
+                      };
+                      const effectiveMatchPlayer = matchInjury
+                        ? { ...baseMatchPlayer, activeInjury: matchInjury }
+                        : baseMatchPlayer;
+                      const evalInfo = evaluateOptionSuitability(effectiveMatchPlayer, option, {
+                        moment: activeMoment,
+                        lineup: homeLineupRef.current,
+                      });
 
                       return (
                         <button
@@ -2770,6 +2818,15 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                               {evalInfo.hasStyleSynergy && (
                                 <span className="text-[9px] font-semibold text-amber-300">
                                   ⚡ Estilo compatível
+                                </span>
+                              )}
+                              {evalInfo.chemistryTag && (
+                                <span
+                                  className={`text-[9px] font-semibold ${
+                                    (evalInfo.chemistryBonus ?? 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                                  }`}
+                                >
+                                  {evalInfo.chemistryTag}
                                 </span>
                               )}
                             </div>

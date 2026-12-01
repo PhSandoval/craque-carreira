@@ -312,17 +312,21 @@ export function calculateCoachMatchDecision(
     }
   }
 
-  // 4. Impacto do treino semanal
+  // 4. Impacto do treino semanal (apenas da rodada atual)
+  const currentRoundTraining =
+    player.lastTrainingResult && player.lastTrainingResult.round === (player.currentMatchDay || 1)
+      ? player.lastTrainingResult
+      : undefined;
   let trainingBonus = 0;
   let trainingText = 'Nenhum foco de treino executado antes desta partida.';
-  if (player.lastTrainingResult) {
-    if (player.lastTrainingResult.outcomeType === 'crit_success') {
+  if (currentRoundTraining) {
+    if (currentRoundTraining.outcomeType === 'crit_success') {
       trainingBonus = +15;
-      trainingText = `Treino de gala nesta semana (${player.lastTrainingResult.focusTitle}) encheu os olhos do treinador (+15% moral).`;
-    } else if (player.lastTrainingResult.outcomeType === 'success') {
+      trainingText = `Treino de gala nesta semana (${currentRoundTraining.focusTitle}) encheu os olhos do treinador (+15% moral).`;
+    } else if (currentRoundTraining.outcomeType === 'success') {
       trainingBonus = +8;
-      trainingText = `Evolução sólida no treino de ${player.lastTrainingResult.focusTitle} somou pontos com o técnico (+8% moral).`;
-    } else if (player.lastTrainingResult.outcomeType === 'negative') {
+      trainingText = `Evolução sólida no treino de ${currentRoundTraining.focusTitle} somou pontos com o técnico (+8% moral).`;
+    } else if (currentRoundTraining.outcomeType === 'negative') {
       trainingBonus = -10;
       trainingText = `Dificuldade ou desgaste excessivo no treino gerou alerta na comissão técnica (-10% moral).`;
     }
@@ -438,7 +442,7 @@ export function calculateCoachMatchDecision(
         text: `Energia física: ${energy}% (${energy >= 65 ? 'Liberado para 90 min' : 'Gestão de carga ativada'})`
       },
       trainingFactor: {
-        completed: !!player.lastTrainingResult,
+        completed: Boolean(currentRoundTraining),
         impactText: trainingText
       },
       conductFactor: {

@@ -35,9 +35,16 @@ export function computePlayerReputations(player: PlayerProfile): PlayerReputatio
   const games = player.currentSeasonStats?.games || 0;
   const careerGames = player.careerTotals?.games || 0;
   const avgRating = games > 0 ? player.currentSeasonStats.ratingSum / games : 6.5;
+  const isCurrentRoundTraining = Boolean(
+    player.lastTrainingResult && player.lastTrainingResult.round === (player.currentMatchDay || 1)
+  );
 
-  // 1. Especialista em Bola Parada
-  if ((fm.freeKicks ?? 0) >= 76 || player.lastTrainingResult?.focusId === 'focus_set_pieces') {
+  // 1. Especialista em Bola Parada (não se aplica a Goleiros)
+  if (
+    player.position !== 'GOL' &&
+    ((fm.freeKicks ?? 0) >= 76 ||
+      (isCurrentRoundTraining && player.lastTrainingResult?.focusId === 'focus_set_pieces'))
+  ) {
     badges.push({
       id: 'fame_setpiece_specialist',
       label: 'Especialista em Bola Parada',
@@ -82,9 +89,9 @@ export function computePlayerReputations(player: PlayerProfile): PlayerReputatio
     });
   }
 
-  // 3. Fama disciplinar / temperamento
-  const hasHotheadMemory = (player.memories || []).some(m =>
-    /expuls|briga|confus/i.test(m.title || '')
+  // 3. Fama disciplinar / temperamento (considera apenas a temporada atual para não travar a carreira inteira)
+  const hasHotheadMemory = (player.memories || []).some(
+    m => m.seasonYear === player.seasonYear && /expuls|briga|confus/i.test(m.title || '')
   );
   if (
     (player.currentSeasonStats?.yellowCards || 0) >= 3 ||
@@ -141,8 +148,8 @@ export function computePlayerReputations(player: PlayerProfile): PlayerReputatio
     });
   }
 
-  // 7. Destaque semanal no CT
-  if (player.lastTrainingResult?.outcomeType === 'crit_success') {
+  // 7. Destaque semanal no CT (apenas na rodada em curso)
+  if (isCurrentRoundTraining && player.lastTrainingResult?.outcomeType === 'crit_success') {
     badges.push({
       id: 'fame_training_hot',
       label: 'Em Alta no CT',
