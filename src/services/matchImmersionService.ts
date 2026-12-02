@@ -180,6 +180,10 @@ function clampCoord(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
+function pickVariant<T>(items: T[], seed: number): T {
+  return items[Math.abs(seed) % items.length];
+}
+
 export function buildImmersivePlayBreakdown(params: {
   moment: MatchDecisionMoment;
   option: MatchDecisionOption;
@@ -216,14 +220,53 @@ export function buildImmersivePlayBreakdown(params: {
   const oppPos = fieldCtx.opponentCoords;
   const allyPos = { x: fieldCtx.allyCoords.x, y: fieldCtx.allyCoords.y };
   const isDefensiveAction = isDefensiveMatchOption(option, moment);
+  const narrationSeed = moment.minute * 31 + option.label.length * 7 + (player.surname?.length || 3);
 
   // 1. GOLAÇO DO USUÁRIO
   if (result.impact === 'goal') {
+    const isSetPieceOrFirstTime = /(falta|p[eê]nalti|cabece|bomba|fora da [áa]rea|primeira|escanteio|voleio|bicicleta)/i.test(
+      option.label
+    );
     const buildText = assisterName
-      ? `${assisterName} encontrou espaço na entrelinha e rolou a bola na medida para você dominar em ${fieldCtx.zoneLabel.toLowerCase()}.`
-      : `Você atacou o espaço vazio em ${fieldCtx.zoneLabel.toLowerCase()} e ficou em condições de definir diante da zaga do ${opponent.shortName}.`;
+      ? pickVariant(
+          [
+            `${assisterName} encontrou espaço na entrelinha e serviu na medida para você atacar em ${fieldCtx.zoneLabel.toLowerCase()}.`,
+            `Jogada trabalhada: ${assisterName} clareou a defesa do ${opponent.shortName} e deixou a bola limpa para você definir.`,
+            `${assisterName} percebeu sua movimentação em ${fieldCtx.zoneLabel.toLowerCase()} e colocou você de frente para o gol.`,
+            `Abertura cirúrgica de ${assisterName} quebrando a marcação e acionando você na zona decisiva.`
+          ],
+          narrationSeed
+        )
+      : pickVariant(
+          [
+            `Você atacou o espaço vazio em ${fieldCtx.zoneLabel.toLowerCase()} e ficou em condições de definir diante da zaga do ${opponent.shortName}.`,
+            `Leitura rápida em ${fieldCtx.zoneLabel.toLowerCase()}: você se desmarcou de ${fieldCtx.opponentCoords.name} e pediu no tempo certo.`,
+            `Em ${fieldCtx.zoneLabel.toLowerCase()}, você ganhou a frente da marcação e abriu janela clara para finalizar.`,
+            `Você sentiu a brecha no sistema defensivo do ${opponent.shortName} e partiu para a definição aos ${moment.minute}'.`
+          ],
+          narrationSeed
+        );
 
-    const actionText = `Sem hesitar, aplicou "${option.label}", deixando ${fieldCtx.opponentCoords.name} para trás antes de armar o pé ${footStr}.`;
+    const actionText = isSetPieceOrFirstTime
+      ? pickVariant(
+          [
+            `Com frieza absoluta, executou "${option.label}" sem dar chance de reação a ${fieldCtx.opponentCoords.name}.`,
+            `Você foi letal na definição: "${option.label}", acertando o tempo perfeito contra ${fieldCtx.gkName}.`,
+            `Escolha cirúrgica ao aplicar "${option.label}" na hora em que o ${opponent.shortName} tentava fechar os espaços.`,
+            `Execução limpa de "${option.label}", tirando totalmente de ${fieldCtx.gkName}.`
+          ],
+          narrationSeed + 1
+        )
+      : pickVariant(
+          [
+            `Sem hesitar, aplicou "${option.label}", deixando ${fieldCtx.opponentCoords.name} para trás antes de armar o pé ${footStr}.`,
+            `Você limpou ${fieldCtx.opponentCoords.name} com "${option.label}" e bateu seco de pé ${footStr}.`,
+            `Decisão corajosa: executou "${option.label}", superou a cobertura e finalizou firme.`,
+            `Com personalidade, você encaixou "${option.label}" e colocou no canto longe de ${fieldCtx.gkName}.`
+          ],
+          narrationSeed + 1
+        );
+
     const outcomeText =
       cleanResultText && /(gol|rede|gaveta|ângulo|goleiro|bola morreu|estufou)/i.test(cleanResultText)
         ? cleanResultText
@@ -235,9 +278,25 @@ export function buildImmersivePlayBreakdown(params: {
     return {
       badge: 'GOOOOL!',
       tone: 'emerald',
-      cleanTitle: `Gol de ${player.surname} no ${stadium}`,
+      cleanTitle: pickVariant(
+        [
+          `Gol de ${player.surname} no ${stadium}`,
+          `${player.surname} estufa as redes do ${opponent.shortName}!`,
+          `Pintura de ${player.surname} aos ${moment.minute}'!`,
+          `Frieza de craque: ${player.surname} marca!`
+        ],
+        narrationSeed + 2
+      ),
       zoneLabel: fieldCtx.zoneLabel,
-      crowdPulse: `Torcida em êxtase total no ${stadium}`,
+      crowdPulse: pickVariant(
+        [
+          `Torcida em êxtase total no ${stadium}`,
+          `Explosão nas arquibancadas com ${player.surname}!`,
+          `${stadium} vem abaixo aos ${moment.minute}'!`,
+          `Grito ensurdecedor de gol no ${stadium}`
+        ],
+        narrationSeed + 3
+      ),
       steps: [
         { label: 'Construção', text: buildText },
         { label: 'Sua Ação', text: actionText },
@@ -245,7 +304,15 @@ export function buildImmersivePlayBreakdown(params: {
       ],
       sidelineReaction: {
         speaker: `Téc. ${coachName}`,
-        quote: `"Isso que eu cobro no treino, ${player.surname}! Leitura rápida e frieza letal na área!"`,
+        quote: pickVariant(
+          [
+            `"Isso que eu cobro no treino, ${player.surname}! Leitura rápida e frieza letal!"`,
+            `"Decisão de gente grande, ${player.surname}! É isso que muda o jogo!"`,
+            `"Bateu com convicção! Continua atacando esse espaço nas costas deles!"`,
+            `"Golaço, ${player.surname}! Você sentiu o cheiro do gol e não perdoou!"`
+          ],
+          narrationSeed + 4
+        ),
       },
       keyframes: [
         {
@@ -291,27 +358,93 @@ export function buildImmersivePlayBreakdown(params: {
   if (result.impact === 'assist') {
     const finalScorer = scorerName || 'seu companheiro de ataque';
     const scorerShort = lastName(finalScorer) || 'Atacante';
-    const isCross = option.actionType === 'cruzamento' || /cruzamento|trivela|segundo pau/i.test(option.label);
+    const isCross =
+      option.actionType === 'cruzamento' || /cruzamento|trivela|segundo pau|al[cç]ar|levantar na [áa]rea/i.test(option.label);
+    const isQuickFreeKick =
+      option.actionType === 'malandragem' ||
+      /(bola parada r[áa]pido|cobran[cç]a r[áa]pida|bater .*r[áa]pido)/i.test(`${option.label} ${cleanResultText}`);
     const alreadyDescribesFinish =
       Boolean(cleanResultText) &&
       (cleanResultText.toLowerCase().includes(finalScorer.toLowerCase()) ||
         cleanResultText.toLowerCase().includes(scorerShort.toLowerCase()) ||
         /\b(gol|golaço|golaco|rede|redes|empurrou|concluiu|fuzilou|guardou|estufou|caixa|marcador)\b/i.test(cleanResultText));
 
+    const assistTitle = isQuickFreeKick
+      ? `Cobrança rápida de ${player.surname} encontra ${scorerShort}`
+      : isCross
+      ? `Cruzamento perfeito de ${player.surname} para ${scorerShort}`
+      : pickVariant(
+          [
+            `Passe milimétrico de ${player.surname} para ${scorerShort}`,
+            `Visão de jogo de ${player.surname} deixa ${scorerShort} na cara do gol`,
+            `Garçom em campo: ${player.surname} serve ${scorerShort}!`,
+            `Assistência decisiva de ${player.surname} para ${scorerShort}`
+          ],
+          narrationSeed
+        );
+
+    const buildAssistText = isQuickFreeKick
+      ? `Enquanto o ${opponent.shortName} ainda reclamava e ajustava a barreira, você notou ${finalScorer} disparando livre às costas de ${fieldCtx.opponentCoords.name}.`
+      : isCross
+      ? `Você ganhou espaço em ${fieldCtx.zoneLabel.toLowerCase()} e observou a chegada de ${finalScorer} atacando a área diante de ${fieldCtx.opponentCoords.name}.`
+      : pickVariant(
+          [
+            `Você levantou a cabeça em ${fieldCtx.zoneLabel.toLowerCase()} e percebeu a infiltração de ${finalScorer} nas costas de ${fieldCtx.opponentCoords.name}.`,
+            `Em ${fieldCtx.zoneLabel.toLowerCase()}, você atraiu ${fieldCtx.opponentCoords.name} e abriu o corredor para ${finalScorer} atacar o espaço.`,
+            `Com leitura rápida no setor (${fieldCtx.zoneLabel.toLowerCase()}), você enxergou o facão de ${finalScorer} antes da cobertura rival.`,
+            `${finalScorer} apontou o movimento em velocidade e você encontrou o tempo exato do passe frente a ${fieldCtx.opponentCoords.name}.`
+          ],
+          narrationSeed + 1
+        );
+
+    const actionAssistText = isQuickFreeKick
+      ? `Sem esperar a recomposição, executou "${option.label}", pegando toda a zaga do ${opponent.shortName} desligada.`
+      : isCross
+      ? `Executou "${option.label}", colocando a bola na medida certa para a chegada do ataque.`
+      : pickVariant(
+          [
+            `Executou "${option.label}", quebrando a linha defensiva do ${opponent.shortName} com precisão.`,
+            `Com um toque refinado em "${option.label}", você fatiou a marcação e deixou o colega em condição clara.`,
+            `Você escolheu "${option.label}" no segundo exato em que ${fieldCtx.opponentCoords.name} deu o bote errado.`,
+            `Passe limpo ao aplicar "${option.label}", desmontando o bloco defensivo do ${opponent.shortName}.`
+          ],
+          narrationSeed + 2
+        );
+
+    const assistQuote = isQuickFreeKick
+      ? `"Que malandragem genial, ${player.surname}! Você bateu antes de todo mundo!"`
+      : pickVariant(
+          [
+            `"Que bola você me deu, ${player.surname}! Era só empurrar pro gol!"`,
+            `"Passe açucarado, ${player.surname}! Você me deixou de frente com o goleiro!"`,
+            `"Quando você olha pra frente assim, ${player.surname}, eu só preciso correr pro abraço!"`,
+            `"Meia assistência dessa é gol praticamente feito, ${player.surname}!"`
+          ],
+          narrationSeed + 3
+        );
+
     return {
       badge: 'ASSISTÊNCIA!',
       tone: 'emerald',
-      cleanTitle: `Passe milimétrico de ${player.surname} para ${scorerShort}`,
+      cleanTitle: assistTitle,
       zoneLabel: fieldCtx.zoneLabel,
-      crowdPulse: `Aplausos de pé para a visão de ${player.surname}`,
+      crowdPulse: pickVariant(
+        [
+          `Aplausos de pé para a visão de ${player.surname}`,
+          `Torcida reconhece o passe cirúrgico de ${player.surname}`,
+          `Passe de maestro inflama o ${stadium}!`,
+          `${stadium} ovaciona a assistência de ${player.surname}`
+        ],
+        narrationSeed + 4
+      ),
       steps: [
         {
           label: 'Construção',
-          text: `Você levantou a cabeça em ${fieldCtx.zoneLabel.toLowerCase()} e percebeu a infiltração de ${finalScorer} nas costas de ${fieldCtx.opponentCoords.name}.`,
+          text: buildAssistText,
         },
         {
           label: 'Sua Ação',
-          text: `Executou "${option.label}", quebrando a linha defensiva do ${opponent.shortName} com precisão.`,
+          text: actionAssistText,
         },
         {
           label: 'Desfecho',
@@ -324,7 +457,7 @@ export function buildImmersivePlayBreakdown(params: {
       ],
       sidelineReaction: {
         speaker: `${scorerShort} (em campo)`,
-        quote: `"Que bola você me deu, ${player.surname}! Era só empurrar pro gol!"`,
+        quote: assistQuote,
       },
       keyframes: [
         {
@@ -564,10 +697,21 @@ export function buildImmersivePlayBreakdown(params: {
     (/defesa|milagre|p[eê]nalti|parede|trav|espalma|soco|encaix/i.test(result.title) ||
       option.actionType === 'posicionamento');
 
+  const isFoulWon =
+    result.success &&
+    (option.actionType === 'malandragem' ||
+      /(cavar.*falta|forçar falta|falta frontal|cavar p[eê]nalti|infração conquistada)/i.test(
+        `${option.label} ${result.title}`
+      ));
+
   const badge = isGkSaveSuccess
     ? /p[eê]nalti/i.test(result.title)
       ? 'PÊNALTI DEFENDIDO!'
       : 'DEFESAÇA!'
+    : isFoulWon
+    ? /p[eê]nalti/i.test(`${option.label} ${result.title}`)
+      ? 'PÊNALTI CAVADO!'
+      : 'FALTA CAVADA!'
     : badgeMap[result.impact] || 'JOGADA DECISIVA';
   const cleanTitle = stripBracketTags(result.title) || badge;
   const isTackle = option.actionType === 'desarme' || option.actionType === 'dividida_firme' || isDefensiveAction;
@@ -579,7 +723,9 @@ export function buildImmersivePlayBreakdown(params: {
     tone: result.impact === 'reclamacao' || result.impact === 'clima_quente' ? 'amber' : 'sky',
     cleanTitle,
     zoneLabel: fieldCtx.zoneLabel,
-    crowdPulse: `Torcida vibra com a entrega de ${player.surname}`,
+    crowdPulse: isFoulWon
+      ? `Torcida aplaude a inteligência de ${player.surname} para ganhar a bola parada`
+      : `Torcida vibra com a entrega de ${player.surname}`,
     steps: [
       {
         label: 'Situação',
@@ -587,7 +733,9 @@ export function buildImmersivePlayBreakdown(params: {
       },
       {
         label: 'Sua Decisão',
-        text: `Você escolheu "${option.label}", executando a jogada com inteligência e firmeza.`,
+        text: isFoulWon
+          ? `Você protegeu a posse com o corpo ao tentar "${option.label}", induzindo ${fieldCtx.opponentCoords.name} ao contato.`
+          : `Você escolheu "${option.label}", executando a jogada com inteligência e firmeza.`,
       },
       {
         label: 'Repercussão',
@@ -598,8 +746,23 @@ export function buildImmersivePlayBreakdown(params: {
       speaker: `Téc. ${coachName}`,
       quote:
         result.impact === 'lideranca' || result.impact === 'catimba'
-          ? `"Personalidade gigante, ${player.surname}! É assim que se ganha jogo grande!"`
-          : `"Boa execução! Mantém a intensidade que o time está mandando no jogo!"`,
+          ? pickVariant(
+              [
+                `"Personalidade gigante, ${player.surname}! É assim que se ganha jogo grande!"`,
+                `"Cabeça fria e liderança no momento certo, ${player.surname}!"`
+              ],
+              narrationSeed
+            )
+          : isFoulWon
+          ? `"Boa proteção de corpo, ${player.surname}! Bola parada perigosa pra gente!"`
+          : pickVariant(
+              [
+                `"Boa execução! Mantém a intensidade que o time está mandando no jogo!"`,
+                `"Leitura inteligente, ${player.surname}! Segue acelerando quando tiver brecha!"`,
+                `"Excelente escolha no lance! É exatamente isso que a equipe precisa!"`
+              ],
+              narrationSeed + 1
+            ),
     },
     keyframes: [
       {

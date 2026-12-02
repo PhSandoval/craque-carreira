@@ -2333,6 +2333,46 @@ function selectScenario(
   return adjacentAnyPoss[0] || eligibleAny[0] || ZONE_SCENARIOS[0];
 }
 
+const CANONICAL_ZONE_COORDS: Record<PitchZoneId, { x: number; y: number }> = {
+  defensive_box: { x: 14, y: 50 },
+  defensive_flank: { x: 24, y: 18 },
+  midfield_build: { x: 44, y: 50 },
+  midfield_flank: { x: 52, y: 18 },
+  midfield_center: { x: 60, y: 50 },
+  attacking_flank: { x: 78, y: 18 },
+  attacking_box: { x: 84, y: 50 }
+};
+
+function syncPitchStateToBlueprint(
+  pitch: LivePitchState,
+  blueprint: ZoneScenarioBlueprint
+): LivePitchState {
+  const zoneMatches = blueprint.zones.includes(pitch.zoneId);
+  const possMatches = blueprint.possessions.includes(pitch.possession);
+  if (zoneMatches && possMatches) return pitch;
+
+  const targetZone = zoneMatches ? pitch.zoneId : blueprint.zones[0];
+  const targetPossession = possMatches ? pitch.possession : blueprint.possessions[0];
+  const baseCoords = CANONICAL_ZONE_COORDS[targetZone];
+  const isFlankZone =
+    targetZone === 'defensive_flank' || targetZone === 'midfield_flank' || targetZone === 'attacking_flank';
+  const nextX = zoneMatches ? pitch.x : baseCoords.x;
+  const nextY = zoneMatches
+    ? pitch.y
+    : isFlankZone && pitch.y > 50
+    ? 100 - baseCoords.y
+    : baseCoords.y;
+
+  const reclassified = classifyBallZone(nextX, nextY, targetPossession);
+  return {
+    x: nextX,
+    y: nextY,
+    possession: targetPossession,
+    zoneId: reclassified.zoneId,
+    zoneLabel: reclassified.zoneLabel
+  };
+}
+
 export function createZoneAwareMoment(
   player: PlayerProfile,
   opponent: Club,
@@ -2349,17 +2389,18 @@ export function createZoneAwareMoment(
       possession: 'home' as const,
       ...classifyBallZone(52, 48, 'home')
     };
-  const effectivePitch = alignPitchStateForPositionDecision(rawPitch, player.position, minute, currentScore);
+  const initialPitch = alignPitchStateForPositionDecision(rawPitch, player.position, minute, currentScore);
 
   const recentGlobal = new Set(getRecentGlobalScenarios());
   const blueprint = selectScenario(
-    effectivePitch.zoneId,
-    effectivePitch.possession,
+    initialPitch.zoneId,
+    initialPitch.possession,
     player.position,
     usedScenarioKeys,
     recentGlobal,
     { minute, player, scoreBefore: currentScore }
   );
+  const effectivePitch = syncPitchStateToBlueprint(initialPitch, blueprint);
 
   usedScenarioKeys.add(blueprint.key);
   rememberGlobalScenario(blueprint.key);

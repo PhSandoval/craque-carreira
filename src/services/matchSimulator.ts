@@ -1844,8 +1844,15 @@ export function resolveDecision(
 
   // ----------------------------------------------------
   // TRATAMENTO NÃO-BINÁRIO ESPECIAL 2: MALANDRAGEM & COBRANÇA RÁPIDA
+  // (Apenas quando a opção é de cobrança rápida/reinício surpresa;
+  //  opções de cavar falta/pênalti seguem o fluxo normal por atributo)
   // ----------------------------------------------------
-  if (option.actionType === 'malandragem') {
+  const isQuickFreeKickTrick =
+    option.actionType === 'malandragem' &&
+    /(cobrar r[áa]pido|bola parada r[áa]pida|bater r[áa]pido|reiniciar r[áa]pido|surpreender na cobran[çc]a)/i.test(
+      `${option.label} ${option.description || ''}`
+    );
+  if (isQuickFreeKickTrick) {
     const trickRoll = Math.random() * 100;
 
     if (trickRoll < 55) {
@@ -2259,6 +2266,17 @@ export function resolveDecision(
       ratingDelta = 0.3;
       if (!text) {
         text = `[PRESSÃO] A torcida atendeu ao seu chamado! As arquibancadas explodiram em festa e empurraram o time com uma energia contagiante!`;
+      }
+    } else if (
+      option.actionType === 'malandragem' ||
+      /(cavar.*falta|forçar falta|falta frontal|cavar p[eê]nalti|esperar o carrinho)/i.test(labelLower)
+    ) {
+      impact = 'great_play';
+      const isPenaltyDraw = /p[eê]nalti/i.test(labelLower);
+      title = isPenaltyDraw ? '[PÊNALTI SOFRIDO!] FALTA NA ÁREA!' : '[FALTA CAVADA!] INFRAÇÃO CONQUISTADA!';
+      ratingDelta = isPenaltyDraw ? 0.5 : 0.35;
+      if (!text) {
+        text = `Malandragem e leitura de corpo! Você protegeu diante de ${oppDef}, forçou o contato e o árbitro marcou a infração para o ${player.currentClub}!`;
       }
     } else {
       impact = 'great_play';
