@@ -1,5 +1,6 @@
 import { CareerOpportunity, PlayerProfile } from '../types';
 import { findClub } from '../data/clubs';
+import { getEffectiveClubCoachName } from './backstageTwistsService';
 
 export interface OpportunityMatchContext {
   opponentName?: string;
@@ -1244,7 +1245,7 @@ export function pickProceduralCareerOpportunity(
 ): CareerOpportunity {
   const eligibility = eligibilityArg || getEligibleOpportunityThemes(player, matchContext);
   const clubObj = findClub(player.currentClub);
-  const coachName = clubObj.coachName || 'Comissão Técnica';
+  const coachName = getEffectiveClubCoachName(player, clubObj);
   const squad = clubObj.squad || [];
 
   const surnameLower = (player.surname || '').toLowerCase();

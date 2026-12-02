@@ -31,10 +31,12 @@ interface MemoryLedgerModalProps {
 }
 
 export const MemoryLedgerModal: React.FC<MemoryLedgerModalProps> = ({ player, onClose, embedded = false }) => {
-  const [activeTab, setActiveTab] = useState<'profile' | 'timeline'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile' | 'narratives' | 'timeline'>('profile');
   
   // Analisa detalhadamente as escolhas, decisões em campo, coletivas e treinos do atleta
   const decisionProfile = analyzePlayerDecisionProfile(player);
+  const allArcs = player.activeArcs || [];
+  const allPromises = player.activePromises || [];
 
   const cardContent = (
     <div
@@ -79,7 +81,7 @@ export const MemoryLedgerModal: React.FC<MemoryLedgerModalProps> = ({ player, on
         </div>
 
         {/* Abas de Navegação */}
-        <div className="flex items-center border-b border-slate-800 bg-[#141822] px-4 sm:px-6">
+        <div className="flex flex-wrap items-center border-b border-slate-800 bg-[#141822] px-4 sm:px-6">
           <button
             type="button"
             onClick={() => setActiveTab('profile')}
@@ -91,6 +93,19 @@ export const MemoryLedgerModal: React.FC<MemoryLedgerModalProps> = ({ player, on
           >
             <Zap className="w-4 h-4 text-amber-400" />
             <span>Perfil & Estilo de Escolhas</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('narratives')}
+            className={`py-3 px-3 sm:px-4 text-xs font-bold flex items-center gap-2 border-b-2 transition-all ${
+              activeTab === 'narratives'
+                ? 'border-purple-500 text-purple-300 bg-purple-950/20'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Target className="w-4 h-4 text-emerald-400" />
+            <span>Arcos & Promessas ({allArcs.length + allPromises.length})</span>
           </button>
 
           <button
@@ -339,6 +354,113 @@ export const MemoryLedgerModal: React.FC<MemoryLedgerModalProps> = ({ player, on
                 </div>
               </div>
 
+            </div>
+          ) : activeTab === 'narratives' ? (
+            /* Aba: Arcos Narrativos & Promessas de Carreira */
+            <div className="space-y-6">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                    <Flame className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Arcos Narrativos ({allArcs.length})</span>
+                  </h3>
+                </div>
+                {allArcs.length === 0 ? (
+                  <div className="text-center py-6 text-xs text-slate-500 bg-[#181d28] rounded-2xl border border-slate-800 p-4">
+                    Nenhum arco multi-semana iniciado ainda. Decisões fortes e bastidores acendem tramas que se desenrolam por várias rodadas.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {[...allArcs]
+                      .sort((a, b) => (a.status === 'active' ? -1 : 1) - (b.status === 'active' ? -1 : 1))
+                      .map(arc => (
+                        <div
+                          key={arc.id}
+                          className="bg-[#181d28] border border-slate-800 rounded-2xl p-4 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-white">{arc.title}</span>
+                            <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                              arc.status === 'active'
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            }`}>
+                              {arc.status === 'active' ? `Cap. ${arc.stage}/${arc.maxStages}` : 'Concluído'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-300">{arc.summary}</p>
+                          <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2 pt-0.5">
+                            <span>Protagonista: {arc.keyActorName}</span>
+                            <span>·</span>
+                            <span>Início: Rodada {arc.startedAtRound}</span>
+                            {arc.lastChoiceSummary && (
+                              <>
+                                <span>·</span>
+                                <span className="text-purple-300 truncate max-w-full">Último passo: {arc.lastChoiceSummary}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                    <Target className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Promessas & Metas ({allPromises.length})</span>
+                  </h3>
+                </div>
+                {allPromises.length === 0 ? (
+                  <div className="text-center py-6 text-xs text-slate-500 bg-[#181d28] rounded-2xl border border-slate-800 p-4">
+                    Nenhuma promessa firmada ainda. Cobre metas na Sala do Técnico ou em reuniões para destravar bônus de prestígio.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {[...allPromises]
+                      .sort((a, b) => (a.status === 'active' ? -1 : 1) - (b.status === 'active' ? -1 : 1))
+                      .map(pr => {
+                        const badgeMap: Record<string, string> = {
+                          active: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                          fulfilled: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                          broken: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+                          expired: 'bg-slate-700/50 text-slate-300 border-slate-600/50',
+                        };
+                        const labelMap: Record<string, string> = {
+                          active: 'Em aberto',
+                          fulfilled: 'Cumprida',
+                          broken: 'Quebrada',
+                          expired: 'Expirada',
+                        };
+                        return (
+                          <div
+                            key={pr.id}
+                            className="bg-[#181d28] border border-slate-800 rounded-2xl p-4 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-bold text-white">{pr.title}</span>
+                              <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${badgeMap[pr.status] || badgeMap.expired}`}>
+                                {labelMap[pr.status] || pr.status}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-300">{pr.description}</p>
+                            <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2 pt-0.5">
+                              <span>Emitente: {pr.issuerName}</span>
+                              <span>·</span>
+                              <span className="text-emerald-300 font-mono">
+                                Progresso: {pr.metric === 'avg_rating' && pr.matchesTracked > 0 ? (pr.currentValue / pr.matchesTracked).toFixed(1) : pr.currentValue}/{pr.targetValue}
+                              </span>
+                              <span>·</span>
+                              <span>Prazo: Rodada {pr.deadlineRound}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             /* Aba: Livro de Fatos Históricos */

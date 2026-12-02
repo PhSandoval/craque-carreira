@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { PlayerProfile, NewsArticle, WeeklyTrainingResult } from '../types';
 import { findClub, getTransferOffersForPlayer } from '../data/clubs';
 import { getNextMatchFixture, getLeagueStandings, getActiveSeasonCompetitions } from '../services/tournamentService';
@@ -14,13 +14,14 @@ import { ClubBadge } from './ClubBadge';
 import { TrophyVisual } from './TrophyVisual';
 import { FMAttributePanel } from './FMAttributePanel';
 import { computePlayerReputations } from '../services/playerFameService';
-import { TrainingAndCalendarModal } from './TrainingAndCalendarModal';
-import { LeaguesAndSquadsModal } from './LeaguesAndSquadsModal';
-import { TransferMarketModal } from './TransferMarketModal';
-import { FinanceAndContractModal } from './FinanceAndContractModal';
-import { TeammateAffinityModal } from './TeammateAffinityModal';
-import { NewsFeedModal } from './NewsFeedModal';
-import { MemoryLedgerModal } from './MemoryLedgerModal';
+
+const TrainingAndCalendarModal = lazy(() => import('./TrainingAndCalendarModal').then(m => ({ default: m.TrainingAndCalendarModal })));
+const LeaguesAndSquadsModal = lazy(() => import('./LeaguesAndSquadsModal').then(m => ({ default: m.LeaguesAndSquadsModal })));
+const TransferMarketModal = lazy(() => import('./TransferMarketModal').then(m => ({ default: m.TransferMarketModal })));
+const FinanceAndContractModal = lazy(() => import('./FinanceAndContractModal').then(m => ({ default: m.FinanceAndContractModal })));
+const TeammateAffinityModal = lazy(() => import('./TeammateAffinityModal').then(m => ({ default: m.TeammateAffinityModal })));
+const NewsFeedModal = lazy(() => import('./NewsFeedModal').then(m => ({ default: m.NewsFeedModal })));
+const MemoryLedgerModal = lazy(() => import('./MemoryLedgerModal').then(m => ({ default: m.MemoryLedgerModal })));
 import {
   Play,
   HeartPulse,
@@ -681,14 +682,16 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
       {/* ===================================================================== */}
       {activeTab === 'treino' && (
         <div className="animate-fadeIn">
-          <TrainingAndCalendarModal
-            embedded
-            player={player}
-            initialTab={trainingSubTab}
-            onUpdatePlayer={onUpdatePlayer}
-            onTrainingCompleted={onTrainingCompleted}
-            onClose={() => switchTab('resumo')}
-          />
+          <Suspense fallback={<div className="p-6 text-center text-xs text-slate-400">Carregando CT...</div>}>
+            <TrainingAndCalendarModal
+              embedded
+              player={player}
+              initialTab={trainingSubTab}
+              onUpdatePlayer={onUpdatePlayer}
+              onTrainingCompleted={onTrainingCompleted}
+              onClose={() => switchTab('resumo')}
+            />
+          </Suspense>
         </div>
       )}
 
@@ -697,11 +700,13 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
       {/* ===================================================================== */}
       {activeTab === 'ligas' && (
         <div className="animate-fadeIn">
-          <LeaguesAndSquadsModal
-            embedded
-            player={player}
-            onClose={() => switchTab('resumo')}
-          />
+          <Suspense fallback={<div className="p-6 text-center text-xs text-slate-400">Carregando ligas...</div>}>
+            <LeaguesAndSquadsModal
+              embedded
+              player={player}
+              onClose={() => switchTab('resumo')}
+            />
+          </Suspense>
         </div>
       )}
 
@@ -735,22 +740,24 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
             </button>
           </div>
 
-          {mercadoSubTab === 'transfer' ? (
-            <TransferMarketModal
-              embedded
-              player={player}
-              onSelectTransferClub={onSelectTransferClub}
-              onAcceptLoan={onAcceptLoan}
-              onClose={() => switchTab('resumo')}
-            />
-          ) : (
-            <FinanceAndContractModal
-              embedded
-              player={player}
-              onUpdatePlayer={onUpdatePlayer}
-              onClose={() => switchTab('resumo')}
-            />
-          )}
+          <Suspense fallback={<div className="p-6 text-center text-xs text-slate-400">Carregando mercado...</div>}>
+            {mercadoSubTab === 'transfer' ? (
+              <TransferMarketModal
+                embedded
+                player={player}
+                onSelectTransferClub={onSelectTransferClub}
+                onAcceptLoan={onAcceptLoan}
+                onClose={() => switchTab('resumo')}
+              />
+            ) : (
+              <FinanceAndContractModal
+                embedded
+                player={player}
+                onUpdatePlayer={onUpdatePlayer}
+                onClose={() => switchTab('resumo')}
+              />
+            )}
+          </Suspense>
         </div>
       )}
 
@@ -953,28 +960,34 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
           )}
 
           {perfilSubTab === 'vestiario' && (
-            <TeammateAffinityModal
-              embedded
-              player={player}
-              onUpdatePlayer={onUpdatePlayer}
-              onClose={() => switchTab('resumo')}
-            />
+            <Suspense fallback={<div className="p-6 text-center text-xs text-slate-400">Carregando vestiário...</div>}>
+              <TeammateAffinityModal
+                embedded
+                player={player}
+                onUpdatePlayer={onUpdatePlayer}
+                onClose={() => switchTab('resumo')}
+              />
+            </Suspense>
           )}
 
           {perfilSubTab === 'imprensa' && (
-            <NewsFeedModal
-              embedded
-              player={player}
-              onClose={() => switchTab('resumo')}
-            />
+            <Suspense fallback={<div className="p-6 text-center text-xs text-slate-400">Carregando imprensa...</div>}>
+              <NewsFeedModal
+                embedded
+                player={player}
+                onClose={() => switchTab('resumo')}
+              />
+            </Suspense>
           )}
 
           {perfilSubTab === 'memorias' && (
-            <MemoryLedgerModal
-              embedded
-              player={player}
-              onClose={() => switchTab('resumo')}
-            />
+            <Suspense fallback={<div className="p-6 text-center text-xs text-slate-400">Carregando dossiê...</div>}>
+              <MemoryLedgerModal
+                embedded
+                player={player}
+                onClose={() => switchTab('resumo')}
+              />
+            </Suspense>
           )}
         </div>
       )}

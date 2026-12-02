@@ -10,13 +10,15 @@ interface MatchLineupSidebarProps {
   bench: MatchLineupPlayer[];
   isHome: boolean;
   isUserTeam: boolean;
+  coachNameOverride?: string;
 }
 
 export const MatchLineupSidebar: React.FC<MatchLineupSidebarProps> = ({
   club,
   lineup,
   bench,
-  isUserTeam
+  isUserTeam,
+  coachNameOverride
 }) => {
   const posOrder: Record<string, number> = {
     GOL: 1,
@@ -53,7 +55,7 @@ export const MatchLineupSidebar: React.FC<MatchLineupSidebarProps> = ({
               )}
             </div>
             <span className="text-[10px] text-slate-400 block truncate">
-              Téc. {club.coachName}
+              Téc. {coachNameOverride || club.coachName}
             </span>
           </div>
         </div>

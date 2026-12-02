@@ -1,6 +1,7 @@
 import { PlayerProfile, MatchOutcome, MatchFixture, PostMatchInterview, PlayerInjury } from '../types';
 import { CLUBS, findClub } from '../data/clubs';
 import { callGeminiJson } from './geminiClient';
+import { getEffectiveClubCoachName } from './backstageTwistsService';
 
 /**
  * SERVIÇO DE ZONA MISTA & ENTREVISTA PÓS-JOGO (FLASH INTERVIEW)
@@ -16,7 +17,7 @@ export async function generateAIPostMatchInterview(
   inMatchInjury?: PlayerInjury | null
 ): Promise<PostMatchInterview> {
   const playerClub = findClub(player.currentClub);
-  const coachName = playerClub?.coachName || 'o treinador';
+  const coachName = getEffectiveClubCoachName(player, playerClub) || 'o treinador';
   const compName = fixture?.competitionName || playerClub?.league || 'Campeonato';
   const stageName = fixture?.stageName || `Rodada ${player.currentMatchDay}`;
   const isWin = outcome.score.playerTeam > outcome.score.opponentTeam;
@@ -144,7 +145,7 @@ export function generatePostMatchInterview(
   const country = opp.country || 'Brasil';
   const playerClubName = player.currentClub;
   const playerClub = CLUBS[playerClubName];
-  const coachName = playerClub?.coachName || 'o treinador';
+  const coachName = getEffectiveClubCoachName(player, playerClub) || 'o treinador';
   const compName = fixture?.competitionName || 'Campeonato';
   const compShort = fixture?.competitionShort || 'Torneio';
   const isFinal = !!fixture?.trophyName;

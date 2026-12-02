@@ -133,7 +133,7 @@ function geminiProxyPlugin(serverApiKey: string, monthlyBudgetUsd: number): Plug
           const temperature = Math.min(1.0, Math.max(0.2, typeof parsedBody.temperature === 'number' ? parsedBody.temperature : 0.75))
 
           const hasValidGameSignature = ALLOWED_PROMPT_PREFIXES.some(prefix => prompt.startsWith(prefix))
-          if (!prompt || prompt.length > 7500 || !hasValidGameSignature) {
+          if (!prompt || prompt.length > 12000 || !hasValidGameSignature) {
             res.statusCode = 400
             res.setHeader('Content-Type', 'application/json')
             res.end(JSON.stringify({ ok: false, error: 'Prompt bloqueado pela política anti-sequestro' }))
@@ -218,6 +218,26 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), geminiProxyPlugin(resolvedKey, monthlyBudgetUsd)],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+              return 'vendor-react';
+            }
+            if (id.includes('node_modules/firebase/') || id.includes('node_modules/@firebase/')) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('node_modules/lucide-react/') || id.includes('node_modules/canvas-confetti/')) {
+              return 'vendor-ui';
+            }
+            if (id.includes('/src/data/realSquads2026')) {
+              return 'data-squads';
+            }
+          }
+        }
+      }
+    },
     server: {
       host: true,
       port: 3000,

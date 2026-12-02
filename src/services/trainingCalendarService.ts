@@ -12,6 +12,7 @@ import { hydrateFMAttributes } from './footballManagerAttributes';
 import { createMemory } from './careerMemory';
 import { hasSeasonalHyperbaricUpgrade } from './economyAndContractService';
 import { getSquadHierarchy } from './squadHierarchyService';
+import { getEffectiveClubCoachName } from './backstageTwistsService';
 
 /**
  * SERVIÇO DE CALENDÁRIO SEMANAL & SISTEMA DE TREINAMENTO BASEADO EM RESULTADOS
@@ -672,7 +673,7 @@ export function executeWeeklyTrainingFocus(
     fullCatalog.find(o => o.id === focusId) ||
     getTrainingFocusOptions(player)[0];
   const club = CLUBS[player.currentClub] || Object.values(CLUBS)[0];
-  const coachName = club.coachName || 'Comissão Técnica';
+  const coachName = getEffectiveClubCoachName(player, club);
 
   // Obtém os atributos atuais hidratados na escala real FM
   const hydrated = hydrateFMAttributes(player.attributes, player.position);

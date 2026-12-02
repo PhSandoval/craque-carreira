@@ -1,5 +1,5 @@
 import React from 'react';
-import { Position, TacticalFormation } from '../types';
+import { MatchWeatherType, Position, TacticalFormation } from '../types';
 import type { MomentFieldContext, PitchKeyframe } from '../services/matchImmersionService';
 
 interface MatchPitchRadarProps {
@@ -22,6 +22,7 @@ interface MatchPitchRadarProps {
   fieldContext?: MomentFieldContext | null;
   possession?: 'home' | 'away';
   liveZoneLabel?: string | null;
+  weatherType?: MatchWeatherType;
 }
 
 interface FormationSlot {
@@ -321,6 +322,7 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
   fieldContext = null,
   possession = 'home',
   liveZoneLabel = null,
+  weatherType = 'normal',
 }) => {
   // 1. Slots oficiais da formação do time da casa (11 vagas)
   const homeTemplate = FORMATION_TEMPLATES[homeFormation] || FORMATION_TEMPLATES['4-3-3'];
@@ -398,6 +400,56 @@ export const MatchPitchRadar: React.FC<MatchPitchRadarProps> = ({
   return (
     <div className="relative w-full h-56 sm:h-72 bg-[#0e2113] rounded-2xl border border-emerald-700/60 shadow-inner overflow-hidden select-none">
       
+      {/* Efeitos Climáticos & Atmosfera do Gramado */}
+      {weatherType === 'chuva_pesada' && (
+        <div className="absolute inset-0 pointer-events-none z-10">
+          <div className="absolute inset-0 bg-sky-950/35" />
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="w-full h-full opacity-55"
+          >
+            <g stroke="rgba(186,230,253,0.45)" strokeWidth="0.35" strokeLinecap="round">
+              <line x1="8" y1="5" x2="4" y2="20" />
+              <line x1="18" y1="18" x2="14" y2="33" />
+              <line x1="27" y1="8" x2="23" y2="24" />
+              <line x1="36" y1="42" x2="32" y2="57" />
+              <line x1="45" y1="14" x2="41" y2="29" />
+              <line x1="54" y1="58" x2="50" y2="73" />
+              <line x1="63" y1="22" x2="59" y2="37" />
+              <line x1="72" y1="68" x2="68" y2="83" />
+              <line x1="82" y1="12" x2="78" y2="27" />
+              <line x1="91" y1="46" x2="87" y2="61" />
+              <line x1="15" y1="64" x2="11" y2="79" />
+              <line x1="40" y1="74" x2="36" y2="89" />
+              <line x1="68" y1="4" x2="64" y2="19" />
+              <line x1="88" y1="78" x2="84" y2="93" />
+            </g>
+          </svg>
+          <span className="absolute top-2 left-2.5 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-sky-950/75 border border-sky-400/30 text-sky-200">
+            🌧️ Campo Encharcado
+          </span>
+        </div>
+      )}
+
+      {weatherType === 'calor_extremo' && (
+        <div className="absolute inset-0 pointer-events-none z-10">
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_86%_14%,rgba(251,191,36,0.24),transparent_58%)]" />
+          <span className="absolute top-2 left-2.5 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-400/30 text-amber-200">
+            ☀️ Calor Forte
+          </span>
+        </div>
+      )}
+
+      {weatherType === 'caldeirao_noturno' && (
+        <div className="absolute inset-0 pointer-events-none z-10">
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_10%_10%,rgba(226,232,240,0.18),transparent_42%),radial-gradient(circle_at_90%_10%,rgba(226,232,240,0.18),transparent_42%),radial-gradient(circle_at_50%_50%,transparent_55%,rgba(2,6,23,0.45))]" />
+          <span className="absolute top-2 left-2.5 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-orange-950/70 border border-orange-400/30 text-orange-200">
+            🔥 Noite de Caldeirão
+          </span>
+        </div>
+      )}
+
       {/* Listras do gramado estilo Premier League */}
       <div className="absolute inset-0 grid grid-cols-10 pointer-events-none opacity-20">
         <div className="bg-black/30" />

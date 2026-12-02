@@ -1,11 +1,12 @@
 import {
+  CareerOpportunity,
   Club,
   MatchFixture,
   MatchWeatherType,
   NewsArticle,
   PlayerProfile,
 } from '../types';
-import { findClub } from '../data/clubs';
+import { CLUBS, findClub } from '../data/clubs';
 import { createMemory } from './careerMemory';
 import { getCoachPersonality } from './coachPersonalityService';
 import { createNarrativeArc } from './narrativeArcService';
@@ -62,13 +63,14 @@ function deterministicHash(str: string): number {
 
 export interface WeeklyTwistResult {
   updatedPlayer: PlayerProfile;
-  popup: {
+  popup?: {
     badge: string;
     title: string;
     subtitle: string;
     description: string;
     category: 'coach_note' | 'injury' | 'transfer_window';
   };
+  opportunity?: CareerOpportunity;
 }
 
 /**
@@ -96,9 +98,16 @@ export function evaluateWeeklyBackstageTwist(
     .filter(m => !m.skippedReason && m.seasonYear === player.seasonYear)
     .slice(-4);
   const recentLosses = recentMatches.filter(m => m.playerTeamScore < m.opponentTeamScore).length;
-  const sackChance = recentLosses >= 2 ? 0.14 : 0.05;
+  const recentAvgRating =
+    recentMatches.length > 0
+      ? recentMatches.reduce((acc, m) => acc + (m.rating || 6.5), 0) / recentMatches.length
+      : 6.5;
 
-  if (!alreadySackedHere && round >= 10 && round <= 32 && roll < sackChance) {
+  const canSack = !alreadySackedHere && round >= 10 && round <= 32;
+  const sackChance = recentLosses >= 2 ? 0.14 : 0.05;
+  const sackEnd = canSack ? sackChance : 0;
+
+  if (canSack && roll < sackEnd) {
     const pool =
       club.country === 'Brasil'
         ? REPLACEMENT_COACH_POOLS.Brasil
@@ -177,14 +186,14 @@ export function evaluateWeeklyBackstageTwist(
     player.clubBackstage?.clubName === club.name &&
     (player.clubBackstage?.starCompetitorInjuredUntilRound || 0) >= round;
   const injChance = nextFixture.isCupKnockout ? 0.28 : 0.16;
-
-  if (
+  const canInjureComp =
     round >= 2 &&
     hierarchy.naturalRole !== 'start' &&
-    hierarchy.topCompetitor &&
-    !compAlreadyOut &&
-    roll < sackChance + injChance
-  ) {
+    Boolean(hierarchy.topCompetitor) &&
+    !compAlreadyOut;
+  const injEnd = sackEnd + (canInjureComp ? injChance : 0);
+
+  if (canInjureComp && roll < injEnd) {
     const injuredName = hierarchy.topCompetitor.name;
     const untilRound = Math.min(38, round + 2);
 
@@ -223,6 +232,154 @@ export function evaluateWeeklyBackstageTwist(
         category: 'injury',
       },
     };
+  }
+
+  // 3. Proposta-relâmpago no meio da semana (abordagem externa fora da janela)
+  const lastFlashRound =
+    player.clubBackstage?.clubName === club.name
+      ? player.clubBackstage?.lastFlashOfferRound ?? -99
+      : -99;
+  const canFlashOffer = round >= 4 && round <= 34 && round - lastFlashRound >= 8;
+  const flashChance =
+    recentAvgRating >= 7.2 || (player.relationships?.coach ?? 65) < 55 ? 0.16 : 0.10;
+  const flashEnd = injEnd + (canFlashOffer ? flashChance : 0);
+
+  if (canFlashOffer && roll < flashEnd) {
+    const minPre = Math.max(45, (player.ovr || 70) - 8);
+    const maxPre = Math.min(99, (player.ovr || 70) + 12);
+    const uniqueClubs = Array.from(
+      new Map(Object.values(CLUBS).map(c => [c.id, c])).values()
+    );
+    const pool = uniqueClubs.filter(
+      c =>
+        !c.isContinentalOnly &&
+        c.name !== club.name &&
+        c.prestige >= minPre &&
+        c.prestige <= maxPre
+    );
+    const rivalsFirst = pool.filter(
+      c => (club.rivalClubs || []).includes(c.name) || c.country !== club.country
+    );
+    const targetPool = rivalsFirst.length > 0 ? rivalsFirst : pool;
+    const targetClub =
+      targetPool[Math.abs(round * 17 + Math.round(player.ovr || 70)) % Math.max(1, targetPool.length)] ||
+      uniqueClubs.find(c => c.name !== club.name && !c.isContinentalOnly);
+
+    if (targetClub) {
+      const oppId = `opp_flash_offer_${round}_${Date.now()}`;
+      const goalTarget = ['GOL', 'ZAG', 'LD', 'LE'].includes(player.position) ? 7.2 : 2;
+      const promiseSpec = ['GOL', 'ZAG', 'LD', 'LE'].includes(player.position)
+        ? {
+            title: `Responder em Campo no ${club.shortName}`,
+            description: `Manter nota média >= 7.2 nos próximos 3 jogos após rejeitar o ${targetClub.shortName}.`,
+            issuer: 'board' as const,
+            issuerName: `Diretoria (${club.shortName})`,
+            metric: 'avg_rating' as const,
+            targetValue: goalTarget,
+            startRound: round,
+            deadlineRound: Math.min(38, round + 2),
+            rewardSummary: '+12% Diretoria, +10% Técnico e +€0.6M de passe',
+            penaltySummary: '-12% Diretoria e desgaste com o presidente',
+          }
+        : {
+            title: `Provar Valor no ${club.shortName}`,
+            description: `Entregar 2 participações em gol (gols/assistências) nos próximos 3 jogos.`,
+            issuer: 'board' as const,
+            issuerName: `Diretoria (${club.shortName})`,
+            metric: 'goal_contributions' as const,
+            targetValue: 2,
+            startRound: round,
+            deadlineRound: Math.min(38, round + 2),
+            rewardSummary: '+12% Diretoria, +10% Torcida e +€0.6M de passe',
+            penaltySummary: '-12% Diretoria e queda de prestígio',
+          };
+
+      const flashOpportunity: CareerOpportunity = {
+        id: oppId,
+        type: 'scout',
+        title: `Proposta-Relâmpago: ${targetClub.name} Sondou seu Staff!`,
+        subtitle: `Bastidores de Mercado • Rodada ${round}`,
+        description: `Fora da janela oficial, um intermediário ligado ao ${targetClub.name} (${targetClub.league}) procurou seu empresário com uma oferta de pré-projeto. Como você responde no meio da semana?`,
+        source: `Diretor de Mercado (${targetClub.shortName})`,
+        badge: 'PROPOSTA-RELÂMPAGO',
+        badgeColor: '#F59E0B',
+        options: [
+          {
+            id: `${oppId}_listen`,
+            label: `Escutar o projeto do ${targetClub.shortName} em sigilo`,
+            description: 'Abrir canal reservado com o intermediário, correndo risco de vazamento no vestiário.',
+            risk: 'alto',
+            consequenceText: `Você autorizou seu empresário a ouvir os números do ${targetClub.name}. A notícia pode explodir nos bastidores a qualquer momento!`,
+            effects: {
+              coachTrustDelta: -6,
+              fansTrustDelta: -4,
+              boardTrustDelta: -4,
+              marketValueDeltaEur: 0.4,
+              startsArcKey: 'secret_agent_talks',
+              memoryTitle: `Sondagem Relâmpago do ${targetClub.shortName}`,
+              memoryDesc: `Ouviu proposta informal do ${targetClub.name} durante a rodada ${round}.`,
+            },
+          },
+          {
+            id: `${oppId}_leverage`,
+            label: 'Levar a sondagem à diretoria e prometer resposta em campo',
+            description: 'Usar o interesse para cobrar valorização firmando meta nos próximos 3 jogos.',
+            risk: 'medio',
+            consequenceText: `A diretoria do ${club.shortName} aceitou o desafio: se cumprir a meta, seu status dispara!`,
+            effects: {
+              boardTrustDelta: -2,
+              coachTrustDelta: 3,
+              moralDelta: 5,
+              createsPromise: promiseSpec,
+            },
+          },
+          {
+            id: `${oppId}_loyal`,
+            label: 'Recusar na hora e reafirmar foco no clube',
+            description: 'Cortar o contato pela raiz para ganhar Moral Máxima com técnico, torcida e diretoria.',
+            risk: 'baixo',
+            consequenceText: `Sua postura firme caiu como música no vestiário do ${club.shortName} e inflamou a torcida!`,
+            effects: {
+              fansTrustDelta: 8,
+              coachTrustDelta: 6,
+              boardTrustDelta: 6,
+              moralDelta: 4,
+              memoryTitle: `Lealdade ao ${club.shortName}`,
+              memoryDesc: `Recusou sondagem relâmpago do ${targetClub.name} na rodada ${round}.`,
+            },
+          },
+        ],
+      };
+
+      const news: NewsArticle = {
+        id: `news_flash_${round}_${Date.now()}`,
+        round,
+        matchDay: round,
+        dateStr: new Date().toLocaleDateString('pt-BR'),
+        outlet: club.country === 'Brasil' ? 'Lance!' : 'Fabrizio Romano',
+        badgeColor: '#F59E0B',
+        category: 'transfer',
+        categoryLabel: 'Bastidores do Mercado',
+        headline: `URGENTE: ${targetClub.shortName} faz sondagem-relâmpago por ${player.surname} no meio da semana!`,
+        snippet: `Com aval do técnico ${currentCoach}, o ${club.shortName} acompanha de perto os contatos do ${targetClub.name} pelo atleta.`,
+      };
+
+      const updatedPlayer: PlayerProfile = {
+        ...player,
+        activeOpportunity: flashOpportunity,
+        clubBackstage: {
+          ...(player.clubBackstage?.clubName === club.name ? player.clubBackstage : { clubName: club.name }),
+          clubName: club.name,
+          lastFlashOfferRound: round,
+        },
+        newsFeed: [news, ...(player.newsFeed || [])].slice(0, 25),
+      };
+
+      return {
+        updatedPlayer,
+        opportunity: flashOpportunity,
+      };
+    }
   }
 
   return null;

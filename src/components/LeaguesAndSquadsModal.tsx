@@ -23,6 +23,7 @@ import {
 } from '../services/syncLeagueSimulationService';
 import { ClubBadge } from './ClubBadge';
 import { TrophyVisual } from './TrophyVisual';
+import { getEffectiveClubCoachName } from '../services/backstageTwistsService';
 import { Shield, Users, Trophy, Star, X, MapPin, DollarSign, Filter, ChevronRight, ChevronLeft, Calendar, Activity, Check, Crown, Flame, Settings, AlertCircle } from 'lucide-react';
 
 interface LeaguesAndSquadsModalProps {
@@ -1176,7 +1177,11 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
               <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/80 text-xs">
                 <div>
                   <span className="text-[10px] text-slate-400 block">COMANDANTE</span>
-                  <span className="font-bold text-slate-200">{activeClub.coachName}</span>
+                  <span className="font-bold text-slate-200">
+                    {activeClub.name === player.currentClub
+                      ? getEffectiveClubCoachName(player, activeClub)
+                      : activeClub.coachName}
+                  </span>
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-400 block">ESTILO DE JOGO</span>

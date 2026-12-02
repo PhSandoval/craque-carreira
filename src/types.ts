@@ -234,7 +234,7 @@ export interface CareerPromise {
   matchesTracked: number;
   startRound: number;
   deadlineRound: number;
-  status: 'active' | 'fulfilled' | 'broken';
+  status: 'active' | 'fulfilled' | 'broken' | 'expired';
   rewardSummary: string;
   penaltySummary: string;
 }
@@ -246,6 +246,7 @@ export interface ClubBackstageState {
   previousCoachName?: string;
   starCompetitorInjuredUntilRound?: number;
   injuredCompetitorName?: string;
+  lastFlashOfferRound?: number;
 }
 
 export interface ProactiveActionCooldowns {

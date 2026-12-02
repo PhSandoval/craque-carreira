@@ -1863,6 +1863,9 @@ function resolveDecisionCore(
   const footStr = player.preferredFoot === 'Esquerda' ? 'esquerdo' : 'direito';
   const oppName = opponent?.shortName || 'adversário';
 
+  const postureCfg = extraContext?.livePosture ? LIVE_POSTURE_CONFIGS[extraContext.livePosture] : undefined;
+  const cardRiskMod = postureCfg?.cardRiskMod || 0;
+
   const statText = evaluation.secondaryStatName !== evaluation.primaryStatName
     ? `${evaluation.primaryStatName} & ${evaluation.secondaryStatName}`
     : evaluation.primaryStatName;
@@ -1872,9 +1875,12 @@ function resolveDecisionCore(
   // ----------------------------------------------------
   if (option.actionType === 'briga') {
     const brawlRoll = Math.random() * 100;
+    const redThreshold = Math.max(5, Math.min(32, 15 + cardRiskMod));
+    const respectBand = Math.max(5, Math.min(32, 20 - cardRiskMod));
+    const yellowCut = 100 - redThreshold - respectBand;
 
-    if (brawlRoll < 65) {
-      // 65%: Confusão com cartão amarelo mútuo & respeito no vestiário
+    if (brawlRoll < yellowCut) {
+      // Confusão com cartão amarelo mútuo & respeito no vestiário
       return {
         success: true,
         impact: 'clima_quente',
@@ -1888,8 +1894,8 @@ function resolveDecisionCore(
         tagSummary: ['Moral com o Vestiário (+16%)', 'Torcida Inflamada (+15%)', 'Cartão Amarelo'],
         evaluation
       };
-    } else if (brawlRoll < 85) {
-      // 20%: Impôs respeito sem tomar cartão!
+    } else if (brawlRoll < yellowCut + respectBand) {
+      // Impôs respeito sem tomar cartão!
       return {
         success: true,
         impact: 'clima_quente',
@@ -1904,7 +1910,7 @@ function resolveDecisionCore(
         evaluation
       };
     } else {
-      // 15%: Perda de cabeça & Cartão Vermelho Direto (Expulsão!)
+      // Perda de cabeça & Cartão Vermelho Direto (Expulsão!)
       return {
         success: false,
         impact: 'red_card',
@@ -1934,9 +1940,11 @@ function resolveDecisionCore(
     );
   if (isQuickFreeKickTrick) {
     const trickRoll = Math.random() * 100;
+    const fkYellowBand = Math.max(12, Math.min(55, 30 + cardRiskMod));
+    const fkSuccessCut = Math.max(35, 85 - fkYellowBand);
 
-    if (trickRoll < 55) {
-      // 55%: Pegou a zaga dormindo -> Criou chance de ouro
+    if (trickRoll < fkSuccessCut) {
+      // Pegou a zaga dormindo -> Criou chance de ouro
       return {
         success: true,
         impact: 'assist',
@@ -1950,7 +1958,7 @@ function resolveDecisionCore(
         evaluation
       };
     } else if (trickRoll < 85) {
-      // 30%: Árbitro mandou aguardar o apito e deu cartão amarelo
+      // Árbitro mandou aguardar o apito e deu cartão amarelo
       return {
         success: false,
         impact: 'yellow_card',
@@ -1964,7 +1972,7 @@ function resolveDecisionCore(
         evaluation
       };
     } else {
-      // 15%: Árbitro apenas mandou voltar o lance
+      // Árbitro apenas mandou voltar o lance
       return {
         success: true,
         impact: 'neutral',
@@ -1983,9 +1991,10 @@ function resolveDecisionCore(
   // ----------------------------------------------------
   if (option.actionType === 'catimba') {
     const clockRoll = Math.random() * 100;
+    const cleanCatimbaCut = Math.max(35, Math.min(85, 65 - cardRiskMod));
 
-    if (clockRoll < 65) {
-      // 65%: Catimba perfeita, gastou tempo com maestria
+    if (clockRoll < cleanCatimbaCut) {
+      // Catimba perfeita, gastou tempo com maestria
       return {
         success: true,
         impact: 'catimba',
@@ -2000,7 +2009,7 @@ function resolveDecisionCore(
         evaluation
       };
     } else {
-      // 35%: Cartão amarelo por retardar o reinício
+      // Cartão amarelo por retardar o reinício
       return {
         success: false,
         impact: 'yellow_card',
@@ -2043,9 +2052,10 @@ function resolveDecisionCore(
     }
 
     const refRoll = Math.random() * 100;
+    const refSuccessCut = Math.max(35, Math.min(80, 60 - cardRiskMod));
 
-    if (refRoll < 60) {
-      // 60%: Pressão psicológica funcionou
+    if (refRoll < refSuccessCut) {
+      // Pressão psicológica funcionou
       return {
         success: true,
         impact: 'reclamacao',
@@ -2059,7 +2069,7 @@ function resolveDecisionCore(
         evaluation
       };
     } else {
-      // 40%: Cartão amarelo por reclamação
+      // Cartão amarelo por reclamação
       return {
         success: false,
         impact: 'yellow_card',
@@ -2080,8 +2090,9 @@ function resolveDecisionCore(
   // ----------------------------------------------------
   if (option.actionType === 'dividida_firme') {
     const tackleRoll = Math.random() * 100;
+    const cleanTackleCut = Math.max(35, Math.min(80, 60 - cardRiskMod));
 
-    if (tackleRoll < 60) {
+    if (tackleRoll < cleanTackleCut) {
       return {
         success: true,
         impact: 'great_play',
@@ -2440,12 +2451,33 @@ function resolveDecisionCore(
       labelLower.includes('falta tática') ||
       labelLower.includes('matar o contra-ataque')
     ) {
+      const avoidCardWithDiscipline = cardRiskMod < 0 && Math.random() * 100 < Math.abs(cardRiskMod) * 8;
+      if (avoidCardWithDiscipline) {
+        impact = 'turnover';
+        cardType = 'none';
+        title = '[FALTA] FALTA PARADA SEM CARTÃO';
+        if (!text) {
+          text = `[FALTA] Você chegou firme na cobertura ao tentar ${option.label}, parou a jogada do ${oppName}, mas o jogo simples evitou o cartão e o juiz deu apenas advertência verbal.`;
+        }
+      } else {
+        impact = 'yellow_card';
+        cardType = 'yellow';
+        title = '[CARTÃO AMARELO] FALTA & CARTÃO AMARELO!';
+        if (!text) {
+          text = `[FALTA] Na tentativa de ${option.label}, você chegou uma fração de segundo atrasado no combate e atingiu o marcador rival por baixo. O árbitro parou a jogada e aplicou cartão amarelo.`;
+        }
+      }
+    } else if (
+      cardRiskMod > 0 &&
+      (option.actionType === 'drible' || option.actionType === 'retencao' || isDefensiveAction) &&
+      missMargin >= 12 &&
+      Math.random() * 100 < cardRiskMod * 1.8
+    ) {
       impact = 'yellow_card';
       cardType = 'yellow';
-      title = '[CARTÃO AMARELO] FALTA & CARTÃO AMARELO!';
-      if (!text) {
-        text = `[FALTA] Na tentativa de ${option.label}, você chegou uma fração de segundo atrasado no combate e atingiu o marcador rival por baixo. O árbitro parou a jogada e aplicou cartão amarelo.`;
-      }
+      ratingDelta = -0.3;
+      title = '[CARTÃO AMARELO] PROVOCAÇÃO EXCESSIVA PUNIDA!';
+      text = `Na tentativa de ${option.label} sob postura provocativa, você deixou o braço no contato com ${oppDef} e o árbitro não hesitou em mostrar o cartão amarelo.`;
     } else if (isDefensiveAction) {
       impact = 'turnover';
       cardType = 'none';

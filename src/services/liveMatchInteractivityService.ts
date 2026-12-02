@@ -384,3 +384,44 @@ export function getHottestMatchRival(
     .sort((a, b) => b.heat - a.heat);
   return candidates[0] || null;
 }
+
+/**
+ * Calcula desgaste real e energia final pós-jogo considerando minutagem, clima, estamina ao vivo e intervalo.
+ */
+export function computeMatchEnergyImpact(params: {
+  startEnergy: number;
+  endStamina: number;
+  minutesPlayed: number;
+  userRestMode: 'start' | 'sub_60' | 'sub_late' | 'bench_unused' | 'rest_full' | 'bench_second_half';
+  weatherStaminaMult: number;
+  halftimeEnergyDelta: number;
+}): { energyUsed: number; energyDelta: number; finalEnergy: number } {
+  const start = Math.max(20, Math.min(100, Math.round(params.startEnergy ?? 80)));
+
+  if (params.userRestMode === 'rest_full') {
+    const energyDelta = 35;
+    return {
+      energyUsed: 0,
+      energyDelta,
+      finalEnergy: Math.min(100, Math.max(20, start + energyDelta)),
+    };
+  }
+
+  if (params.minutesPlayed <= 0) {
+    const energyDelta = 25;
+    return {
+      energyUsed: 0,
+      energyDelta,
+      finalEnergy: Math.min(100, Math.max(20, start + energyDelta)),
+    };
+  }
+
+  const rawDrop = Math.max(0, start - (params.endStamina ?? start));
+  const baseMinutesCost = (Math.min(90, params.minutesPlayed) / 90) * 14 * (params.weatherStaminaMult || 1.0);
+  const blended = Math.round(rawDrop * 0.45 + baseMinutesCost * 0.65 - (params.halftimeEnergyDelta || 0) * 0.35);
+  const energyUsed = Math.max(4, Math.min(34, blended));
+  const energyDelta = -energyUsed;
+  const finalEnergy = Math.min(100, Math.max(20, start + energyDelta));
+
+  return { energyUsed, energyDelta, finalEnergy };
+}

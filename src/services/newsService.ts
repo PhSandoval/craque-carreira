@@ -1,6 +1,7 @@
 import { PlayerProfile, Club, MatchOutcome, NewsArticle } from '../types';
 import { CLUBS } from '../data/clubs';
 import { getPositionShortRole } from '../utils/playerDisplay';
+import { getEffectiveClubCoachName } from './backstageTwistsService';
 
 const OUTLETS = [
   { name: 'ge.globo', badgeColor: 'text-emerald-400 border-emerald-800 bg-emerald-950/60' },
@@ -34,7 +35,7 @@ export function generateMatchNewsArticle(
   const assists = outcome.playerStats.assists > 0;
   const oppName = opponent.shortName || opponent.name;
   const playerClubObj = CLUBS[player.currentClub] || CLUBS['Grêmio Novorizontino'];
-  const coachName = playerClubObj.coachName || 'Eduardo Baptista';
+  const coachName = getEffectiveClubCoachName(player, playerClubObj);
 
   const outletObj = OUTLETS[Math.floor(Math.random() * OUTLETS.length)];
   const fanAccount = FAN_HANDLES[Math.floor(Math.random() * FAN_HANDLES.length)];

@@ -53,6 +53,11 @@ import { CLUBS } from '../data/clubs';
 import { ClubBadge } from './ClubBadge';
 import { MatchPitchRadar, getCoordinatesForPosition } from './MatchPitchRadar';
 import { MatchLineupSidebar } from './MatchLineupSidebar';
+import { MatchIntroView } from './match/MatchIntroView';
+import { MatchHalftimeView } from './match/MatchHalftimeView';
+import { MatchMicroDuelView } from './match/MatchMicroDuelView';
+import { MatchDecisionView } from './match/MatchDecisionView';
+import { MatchPostMatchView } from './match/MatchPostMatchView';
 import {
   evaluatePlayerTransferStatus,
   updateCompetitorFormFromLineup,
@@ -94,6 +99,7 @@ import {
   recordRivalryHeat,
   getHottestMatchRival,
   MatchRivalryHeat,
+  computeMatchEnergyImpact,
 } from '../services/liveMatchInteractivityService';
 import confetti from 'canvas-confetti';
 import { 
@@ -307,6 +313,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   const [halftimeData, setHalftimeData] = useState<HalftimeTalkData | null>(null);
   const [halftimeReaction, setHalftimeReaction] = useState<string | null>(null);
   const secondHalfBonusRef = useRef<number>(0);
+  const halftimeEnergyDeltaRef = useRef<number>(0);
   const [activeMicroDuel, setActiveMicroDuel] = useState<MicroDuelContext | null>(null);
   const [duelCorner, setDuelCorner] = useState<DuelCorner>('left');
   const [duelStyle, setDuelStyle] = useState<DuelStyle>('placed');
@@ -1117,15 +1124,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   };
 
   const handleSkipToNextLance = () => {
-    if (momentMinutes.length > 0) {
-      const nextTargetMin = momentMinutes[0];
-      if (nextTargetMin >= 45) {
-        halftimeDoneRef.current = true;
-      }
-      setMomentMinutes(prev => prev.slice(1));
-
-      // Processa quaisquer acontecimentos da linha do tempo ocorridos até esse minuto
-      const missedEvents = ambientEvents.filter(e => e.minute > currentMinute && e.minute <= nextTargetMin);
+    const applyMissedEventsUpTo = (limitMin: number) => {
+      const missedEvents = ambientEvents.filter(e => e.minute > currentMinute && e.minute <= limitMin);
       let updatedHome = playerScore;
       let updatedAway = opponentScore;
       const missedCommentary: MatchCommentaryItem[] = [];
@@ -1197,6 +1197,54 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       });
       setPlayerScore(updatedHome);
       setOpponentScore(updatedAway);
+      return { updatedHome, updatedAway, missedCommentary };
+    };
+
+    const canTriggerHalftime =
+      currentMinute < 45 &&
+      !halftimeDoneRef.current &&
+      !playerIsSentOffRef.current &&
+      userRestModeRef.current !== 'rest_full' &&
+      (hasSubbedInRef.current || plannedEntryMinute <= 78);
+
+    const nextTargetMin = momentMinutes.length > 0 ? momentMinutes[0] : 90;
+
+    // Ao pular do 1º tempo cruzando os 45', para no intervalo interativo sem descartar o lance futuro!
+    if (canTriggerHalftime && nextTargetMin >= 45) {
+      const { updatedHome, updatedAway, missedCommentary } = applyMissedEventsUpTo(45);
+      halftimeDoneRef.current = true;
+      const userLiveRow = homeLineupRef.current.find(p => p.isUserPlayer);
+      const talk = buildHalftimeTalk({
+        player,
+        opponentShortName: opponent.shortName,
+        coachName: effectiveCoachName,
+        coachPersonality: effectiveCoachPersonality,
+        score: { home: updatedHome, away: updatedAway },
+        liveRating: playerRatingRef.current,
+        liveEnergy: Math.round(userLiveRow?.stamina ?? player.energy ?? 75),
+        weatherLabel: matchWeather.label,
+      });
+      setCurrentMinute(45);
+      setHalftimeData(talk);
+      setHalftimeReaction(null);
+      setIsPaused(true);
+      setStage('halftime_talk');
+      setCommentaryFeed(feed => [
+        ...feed,
+        ...missedCommentary,
+        {
+          id: 'comm_ht',
+          minute: 45,
+          text: `⏱️ Apito do árbitro: Fim do Primeiro Tempo! Instruções táticas no vestiário.`,
+          type: 'whistle'
+        }
+      ]);
+      return;
+    }
+
+    if (momentMinutes.length > 0) {
+      setMomentMinutes(prev => prev.slice(1));
+      const { updatedHome, updatedAway, missedCommentary } = applyMissedEventsUpTo(nextTargetMin);
 
       // Se entrou no 2º tempo ao pular até o lance, marca entrada oficial em campo
       if (userRestModeRef.current !== 'start' && !hasSubbedInRef.current) {
@@ -1369,6 +1417,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     secondHalfBonusRef.current = opt.secondHalfBonus;
 
     if (opt.energyDelta !== 0) {
+      halftimeEnergyDeltaRef.current += opt.energyDelta;
       homeLineupRef.current = homeLineupRef.current.map(p =>
         p.isUserPlayer
           ? { ...p, stamina: Math.max(15, Math.min(100, Number((p.stamina + opt.energyDelta).toFixed(1)))) }
@@ -1734,7 +1783,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       fieldCtx,
       assisterName: resolvedAssisterName,
       scorerName: resolvedScorerName,
-      coachName: hierarchy.coachName || playerClub.coachName || 'Comissão Técnica',
+      coachName: effectiveCoachName,
     });
 
     setLastDecisionTitle(breakdown.cleanTitle);
@@ -2115,6 +2164,20 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       confetti({ particleCount: 95, spread: 80, origin: { y: 0.65 } });
     }
 
+    const finishMinutesPlayed = actualEntryMinuteRef.current === null
+      ? 0
+      : Math.max(1, 90 - actualEntryMinuteRef.current);
+    const finishEndStamina =
+      homeLineupRef.current.find(p => p.isUserPlayer)?.stamina ?? player.energy ?? 75;
+    const finishEnergyImpact = computeMatchEnergyImpact({
+      startEnergy: player.energy ?? 80,
+      endStamina: finishEndStamina,
+      minutesPlayed: finishMinutesPlayed,
+      userRestMode: userRestModeRef.current,
+      weatherStaminaMult: matchWeather.staminaDrainMult,
+      halftimeEnergyDelta: halftimeEnergyDeltaRef.current,
+    });
+
     const outcome: MatchOutcome = {
       opponent,
       isHome: fixture?.isHome ?? true,
@@ -2124,7 +2187,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         goals: playerGoals,
         assists: playerAssists,
         rating: playerRating,
-        energyUsed: 15,
+        energyUsed: finishEnergyImpact.energyUsed,
         yellowCard: playerYellowCards > 0,
         redCard: playerIsSentOff
       },
@@ -2296,6 +2359,17 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       playerAssists > 0 ? realScorerFromAssist : undefined
     );
 
+    const endUserStamina =
+      homeLineupRef.current.find(p => p.isUserPlayer)?.stamina ?? player.energy ?? 75;
+    const energyImpact = computeMatchEnergyImpact({
+      startEnergy: player.energy ?? 80,
+      endStamina: endUserStamina,
+      minutesPlayed,
+      userRestMode,
+      weatherStaminaMult: matchWeather.staminaDrainMult,
+      halftimeEnergyDelta: halftimeEnergyDeltaRef.current,
+    });
+
     const finalOutcome: MatchOutcome = {
       opponent,
       isHome: fixture?.isHome ?? true,
@@ -2305,7 +2379,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         goals: playerGoals,
         assists: playerAssists,
         rating: playerRating,
-        energyUsed: 15,
+        energyUsed: energyImpact.energyUsed,
         yellowCard: playerYellowCards > 0,
         redCard: playerIsSentOff
       },
@@ -2339,11 +2413,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       newMemories.unshift(injMem);
     }
 
-    let energyDelta = didPlay ? (minutesPlayed >= 75 ? -15 : -Math.max(4, Math.round(minutesPlayed / 4))) : 25;
-    if (userRestMode === 'rest_full') {
-      energyDelta = 35; // Poupar recupera +35% de energia!
-    }
-    const finalEnergy = Math.min(100, Math.max(25, player.energy + energyDelta));
+    const finalEnergy = energyImpact.finalEnergy;
 
     // Registra eliminação real em copas de mata-mata ou títulos conquistados na temporada
     const updatedSeasonTitles = [...(player.seasonTitlesWon || [])];
@@ -2627,6 +2697,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                 bench={homeBench}
                 isHome={true}
                 isUserTeam={true}
+                coachNameOverride={effectiveCoachName}
               />
               <MatchLineupSidebar
                 club={opponent}
@@ -2696,6 +2767,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                     fieldContext={stage === 'decision_prompt' ? activeFieldContext : null}
                     possession={activeMoment?.possession || livePitchState.possession}
                     liveZoneLabel={stage === 'simulating' ? livePitchState.zoneLabel : null}
+                    weatherType={matchWeather.type}
                   />
 
                   <div className="flex items-center justify-between pt-2.5 text-xs">
@@ -2767,172 +2839,18 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
               {/* ESTÁGIO 1: PRÉ-JOGO LIMPO E DIRETO */}
               {stage === 'intro' && (
-                <div className="space-y-4 max-w-xl mx-auto">
-                  {/* Confronto */}
-                  <div className="flex items-center justify-between bg-white/[0.02] border border-white/[0.07] rounded-2xl p-4 sm:p-5">
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <ClubBadge club={playerClub} size="lg" />
-                      <div className="min-w-0">
-                        <span className="text-sm sm:text-base font-bold text-white block truncate">
-                          {player.currentClub}
-                        </span>
-                        <span className="text-[11px] text-slate-400">
-                          {fixture?.isHome === false ? 'Visitante' : 'Mandante'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="px-3 text-center shrink-0">
-                      <span className="text-base font-black text-slate-500 font-['Teko'] block">VS</span>
-                      <span className="text-[10px] font-mono text-slate-500">R{player.currentMatchDay}</span>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-3 min-w-0 flex-1 text-right">
-                      <div className="min-w-0">
-                        <span className="text-sm sm:text-base font-bold text-white block truncate">
-                          {opponent.shortName}
-                        </span>
-                        <span className="text-[11px] text-slate-400 truncate block">{opponent.league}</span>
-                      </div>
-                      <ClubBadge club={opponent} size="lg" />
-                    </div>
-                  </div>
-
-                  <p className="text-center text-xs text-slate-400">
-                    {fixture?.competitionName || opponent.league} • {fixture?.stageName || `Rodada ${player.currentMatchDay}`} • Estádio {fixture?.isHome === false ? opponent.stadium : playerClub.stadium}
-                  </p>
-
-                  <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-300">
-                    <span className="px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08]">
-                      {matchWeather.icon} {matchWeather.label}
-                    </span>
-                  </div>
-
-                  {fixture?.trophyName && (
-                    <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 text-center text-xs font-bold text-amber-300 flex items-center justify-center gap-2">
-                      <Trophy className="w-4 h-4 text-amber-400" />
-                      <span>Valendo a Taça: {fixture.trophyName}</span>
-                    </div>
-                  )}
-
-                  {/* Probabilidades Compactas */}
-                  {matchOdds && (
-                    <div className="bg-white/[0.02] border border-white/[0.07] rounded-2xl p-4 space-y-2.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-slate-300">Probabilidades & xG</span>
-                        <span className="text-[11px] text-slate-400">
-                          Favorito: <strong className="text-white">{matchOdds.favoriteName}</strong>
-                        </span>
-                      </div>
-
-                      <div className="h-2 w-full bg-white/[0.06] rounded-full flex overflow-hidden">
-                        <div style={{ width: `${matchOdds.homeWinProb}%` }} className="bg-emerald-500" />
-                        <div style={{ width: `${matchOdds.drawProb}%` }} className="bg-slate-600" />
-                        <div style={{ width: `${matchOdds.awayWinProb}%` }} className="bg-rose-500" />
-                      </div>
-
-                      <div className="flex items-center justify-between text-[11px] text-slate-400">
-                        <span>
-                          <strong className="text-emerald-400">{playerClub.shortName} {matchOdds.homeWinProb}%</strong> · Empate {matchOdds.drawProb}% · <strong className="text-rose-400">{opponent.shortName} {matchOdds.awayWinProb}%</strong>
-                        </span>
-                        <span className="font-mono text-slate-300 hidden sm:inline">
-                          xG {matchOdds.expectedGoalsHome} × {matchOdds.expectedGoalsAway}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Decisão do Técnico (Limpa, sem caixas cortadas) */}
-                  <div className="bg-white/[0.02] border border-white/[0.07] rounded-2xl p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs">
-                        <span className="font-bold text-white">Téc. {hierarchy.coachName}</span>
-                        <span className="text-slate-500 ml-2">· {hierarchy.coachPersonality?.shortTag || 'Comissão Técnica'}</span>
-                      </div>
-                      <span className="text-xs font-mono text-slate-300">
-                        Confiança <strong className="text-emerald-400">{hierarchy.coachTrustLevel || player.relationships.coach || 60}%</strong>
-                      </span>
-                    </div>
-
-                    <div
-                      className={`rounded-xl px-3.5 py-2.5 border text-xs font-bold flex items-center gap-2 ${
-                        userRestMode === 'start'
-                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                          : userRestMode === 'sub_60'
-                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                          : userRestMode === 'sub_late'
-                          ? 'bg-orange-500/10 border-orange-500/30 text-orange-300'
-                          : userRestMode === 'bench_unused'
-                          ? 'bg-slate-500/10 border-slate-500/30 text-slate-300'
-                          : 'bg-sky-500/10 border-sky-500/30 text-sky-300'
-                      }`}
-                    >
-                      {userRestMode === 'start' && <CheckCircle className="w-4 h-4 shrink-0" />}
-                      {(userRestMode === 'sub_60' || userRestMode === 'sub_late') && <Zap className="w-4 h-4 shrink-0" />}
-                      {userRestMode === 'bench_unused' && <Clock className="w-4 h-4 shrink-0" />}
-                      {userRestMode === 'rest_full' && <BatteryCharging className="w-4 h-4 shrink-0" />}
-                      <span>
-                        {userRestMode === 'start'
-                          ? 'Titular no 11 Inicial'
-                          : userRestMode === 'sub_60'
-                          ? `Banco — Entra por volta dos ${plannedEntryMinute}'`
-                          : userRestMode === 'sub_late'
-                          ? `Minutos Finais — Entra aos ${plannedEntryMinute}'`
-                          : userRestMode === 'bench_unused'
-                          ? 'Banco — Sem previsão de entrada (0 min)'
-                          : 'Poupado pelo Técnico nesta rodada'}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-slate-300 italic leading-relaxed">
-                      {hierarchy.coachVerdictQuote || hierarchy.statusExplanation}
-                    </p>
-
-                    {hierarchy.playingTimeFactors ? (
-                      <div className="pt-2 border-t border-white/[0.06] grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-slate-400">
-                        <span className="truncate">
-                          Concorrente: <strong className="text-slate-200">{hierarchy.playingTimeFactors.competitorName}</strong> ({Math.round(hierarchy.playingTimeFactors.competitorOvr)} · Nota {hierarchy.playingTimeFactors.competitorRecentRating.toFixed(1)})
-                        </span>
-                        <span className="text-right">
-                          Sua fase: <strong className="text-emerald-400">{hierarchy.playingTimeFactors.userRecentRating.toFixed(1)}</strong> · Fôlego <strong className={player.energy >= 70 ? 'text-emerald-400' : 'text-amber-400'}>{player.energy}%</strong>
-                        </span>
-                        <span className="truncate">
-                          Jogo: <strong className="text-slate-200">{hierarchy.playingTimeFactors.opponentDifficultyLabel}</strong>
-                        </span>
-                        <span className="text-right truncate">
-                          Média min.: <strong className="text-slate-200">{hierarchy.playingTimeFactors.userRecentMinutesAvg} min</strong>
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                        <span>
-                          Concorrente: <strong className="text-slate-200">{hierarchy.topCompetitor?.name || 'Titular'}</strong> ({Math.round(hierarchy.topCompetitor?.ovr || 78)})
-                        </span>
-                        <span>
-                          Fôlego: <strong className={player.energy >= 70 ? 'text-emerald-400' : 'text-amber-400'}>{player.energy}%</strong>
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Botão Principal Sempre Visível */}
-                  <button
-                    type="button"
-                    onClick={handleStartMatch}
-                    className="w-full py-3.5 px-6 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Play className="w-4 h-4 fill-black" />
-                    <span>
-                      {userRestMode === 'rest_full'
-                        ? 'Acompanhar da Tribuna'
-                        : userRestMode === 'bench_unused'
-                        ? 'Acompanhar do Banco (0 min prev.)'
-                        : userRestMode === 'sub_60' || userRestMode === 'sub_late'
-                        ? `Iniciar no Banco (Prev. ~${plannedEntryMinute}')`
-                        : 'Entrar em Campo'}
-                    </span>
-                  </button>
-                </div>
+                <MatchIntroView
+                  player={player}
+                  playerClub={playerClub}
+                  opponent={opponent}
+                  fixture={fixture}
+                  matchWeather={matchWeather}
+                  matchOdds={matchOdds}
+                  hierarchy={hierarchy}
+                  userRestMode={userRestMode}
+                  plannedEntryMinute={plannedEntryMinute}
+                  onStartMatch={handleStartMatch}
+                />
               )}
 
               {/* ESTÁGIO 2: SIMULANDO MINUTO A MINUTO */}
@@ -2975,325 +2893,90 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
               {/* ESTÁGIO 2.5: INTERVALO NO VESTIÁRIO (45') */}
               {stage === 'halftime_talk' && halftimeData && (
-                <div className="space-y-4 animate-fadeIn max-w-xl mx-auto">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 font-bold">
-                      ⏱️ Intervalo • 45'
-                    </span>
-                    <span className="text-slate-400 font-semibold">{halftimeData.moodTag}</span>
-                  </div>
-
-                  <div className="bg-white/[0.03] border-l-2 border-emerald-400 p-4 rounded-xl space-y-1.5">
-                    <div className="text-[11px] font-bold text-emerald-300">
-                      Téc. {effectiveCoachName} ({effectiveCoachPersonality.shortTag})
-                    </div>
-                    <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">{halftimeData.coachSpeech}</p>
-                  </div>
-
-                  {halftimeReaction ? (
-                    <div className="bg-emerald-950/60 border border-emerald-500/35 rounded-xl p-4 space-y-3 text-center">
-                      <p className="text-xs sm:text-sm text-emerald-200 font-medium">{halftimeReaction}</p>
-                      <div className="text-[11px] text-slate-300">
-                        Postura atual: <strong className="text-white">{LIVE_POSTURE_CONFIGS[livePosture].label}</strong>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStage('simulating');
-                          setIsPaused(false);
-                        }}
-                        className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs uppercase tracking-wider"
-                      >
-                        Voltar para o 2º Tempo →
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <span className="text-[11px] font-semibold text-slate-400 block">Sua reação no vestiário:</span>
-                      {halftimeData.options.map(htOpt => (
-                        <button
-                          key={htOpt.id}
-                          type="button"
-                          onClick={() => handleSelectHalftimeOption(htOpt)}
-                          className="w-full text-left p-3.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.08] hover:border-emerald-400/50 transition-colors space-y-1"
-                        >
-                          <span className="font-bold text-white text-xs sm:text-sm block">{htOpt.label}</span>
-                          <p className="text-[11px] text-slate-400">{htOpt.description}</p>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <MatchHalftimeView
+                  halftimeData={halftimeData}
+                  effectiveCoachName={effectiveCoachName}
+                  effectiveCoachPersonality={effectiveCoachPersonality}
+                  halftimeReaction={halftimeReaction}
+                  livePosture={livePosture}
+                  onSelectOption={handleSelectHalftimeOption}
+                  onResumeSecondHalf={() => {
+                    setStage('simulating');
+                    setIsPaused(false);
+                  }}
+                />
               )}
 
               {/* ESTÁGIO 3.2: MICRO-DUELO DECISIVO (CANTO + ESTILO) */}
               {stage === 'micro_duel' && activeMicroDuel && (
-                <div className="space-y-4 animate-fadeIn max-w-lg mx-auto bg-white/[0.03] border border-amber-500/35 rounded-2xl p-4 sm:p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35">
-                      ⚡ Duelo Direto
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => executeDecisionWithOption(activeMicroDuel.option)}
-                      className="text-[11px] text-slate-400 hover:text-white underline"
-                    >
-                      Executar rápido →
-                    </button>
-                  </div>
-
-                  <div>
-                    <h3 className="text-sm sm:text-base font-black text-white">{activeMicroDuel.title}</h3>
-                    <p className="text-xs text-slate-400 mt-0.5">{activeMicroDuel.subtitle}</p>
-                  </div>
-
-                  <div className="space-y-2">
-                    <span className="text-[11px] font-semibold text-slate-300 block">
-                      {activeMicroDuel.isGoalkeeperDuel ? '1. Canto da queda:' : '1. Canto do gol:'}
-                    </span>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(
-                        [
-                          { id: 'left', label: '↙️ Esquerda' },
-                          { id: 'center', label: '⬆️ Meio' },
-                          { id: 'right', label: '↘️ Direita' },
-                        ] as const
-                      ).map(c => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => setDuelCorner(c.id)}
-                          className={`py-2.5 rounded-xl text-xs font-bold border transition-colors ${
-                            duelCorner === c.id
-                              ? 'bg-emerald-500 text-black border-emerald-400'
-                              : 'bg-white/[0.03] text-slate-300 border-white/10 hover:bg-white/[0.08]'
-                          }`}
-                        >
-                          {c.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <span className="text-[11px] font-semibold text-slate-300 block">
-                      {activeMicroDuel.isGoalkeeperDuel ? '2. Tipo de intervenção:' : '2. Estilo da batida:'}
-                    </span>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(
-                        activeMicroDuel.isGoalkeeperDuel
-                          ? [
-                              { id: 'placed', label: '🧤 Encaixar' },
-                              { id: 'power', label: '💥 Espalmar' },
-                              { id: 'chip', label: '🧊 Esperar' },
-                            ]
-                          : [
-                              { id: 'placed', label: '🎯 Colocado' },
-                              { id: 'power', label: '🚀 Bomba' },
-                              { id: 'chip', label: '🪄 Cavadinha' },
-                            ]
-                      ).map(st => (
-                        <button
-                          key={st.id}
-                          type="button"
-                          onClick={() => setDuelStyle(st.id as DuelStyle)}
-                          className={`py-2.5 rounded-xl text-xs font-bold border transition-colors ${
-                            duelStyle === st.id
-                              ? 'bg-amber-400 text-black border-amber-300'
-                              : 'bg-white/[0.03] text-slate-300 border-white/10 hover:bg-white/[0.08]'
-                          }`}
-                        >
-                          {st.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const gkRow = awayLineupRef.current.find(p => p.position === 'GOL');
-                      const duelRes = resolveMicroDuel({
-                        duel: activeMicroDuel,
-                        corner: duelCorner,
-                        style: duelStyle,
-                        player,
-                        gkOvr: gkRow?.ovr || 73,
-                        seed: (activeMoment?.minute || 10) * 13 + Math.floor(Math.random() * 100),
-                      });
-                      executeDecisionWithOption(activeMicroDuel.option, {
-                        chanceDelta: duelRes.chanceDelta,
-                        narrativePrefix: duelRes.narrativePrefix,
-                      });
-                    }}
-                    className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs uppercase tracking-wider transition-colors"
-                  >
-                    Executar Lance Agora!
-                  </button>
-                </div>
+                <MatchMicroDuelView
+                  activeMicroDuel={activeMicroDuel}
+                  duelCorner={duelCorner}
+                  duelStyle={duelStyle}
+                  onChangeCorner={setDuelCorner}
+                  onChangeStyle={setDuelStyle}
+                  onQuickExecute={opt => executeDecisionWithOption(opt)}
+                  onExecuteWithDuel={() => {
+                    const gkRow = awayLineupRef.current.find(p => p.position === 'GOL');
+                    const duelRes = resolveMicroDuel({
+                      duel: activeMicroDuel,
+                      corner: duelCorner,
+                      style: duelStyle,
+                      player,
+                      gkOvr: gkRow?.ovr || 73,
+                      seed: (activeMoment?.minute || 10) * 13 + Math.floor(Math.random() * 100),
+                    });
+                    executeDecisionWithOption(activeMicroDuel.option, {
+                      chanceDelta: duelRes.chanceDelta,
+                      narrativePrefix: duelRes.narrativePrefix,
+                    });
+                  }}
+                />
               )}
 
               {/* ESTÁGIO 3: DECISÃO TÁTICA */}
-              {stage === 'decision_prompt' && activeMoment && (
-                <div className="space-y-3.5 animate-fadeIn">
-                  <div className="flex items-center justify-between text-xs gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-bold text-amber-400 truncate">
-                        {stripBracketTags(activeMoment.contextTitle) || `Lance Decisivo (${activeMoment.minute}')`}
-                      </span>
-                      {activeMoment.isChainedFollowUp && activeMoment.chainSourceLabel && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[9px] font-bold shrink-0">
-                          ⚡ Continuidade · {activeMoment.chainSourceLabel}
-                        </span>
-                      )}
-                      {activeMoment.isAIGenerated && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[9px] font-bold shrink-0">
-                          <Sparkles className="w-2.5 h-2.5" />
-                          <span>Gemini</span>
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-slate-400 font-mono shrink-0">
-                      Placar {playerScore} × {opponentScore}
-                    </span>
-                  </div>
-
-                  {activeFieldContext && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 bg-white/[0.02] border border-white/[0.06] rounded-lg px-3 py-1.5">
-                      <span>Zona: <strong className="text-white">{activeFieldContext.zoneLabel}</strong></span>
-                      <span>·</span>
-                      <span>
-                        {player.position === 'GOL' ? 'Atacante Rival:' : 'Marcador:'}{' '}
-                        <strong className="text-rose-300">{activeFieldContext.opponentCoords.name}</strong>
-                      </span>
-                      <span>·</span>
-                      <span>
-                        {player.position === 'GOL' ? 'Sua Meta:' : 'Goleiro:'}{' '}
-                        <strong className="text-slate-200">
-                          {player.position === 'GOL' ? `${player.surname} (#${player.number})` : activeFieldContext.gkName}
-                        </strong>
-                      </span>
-                      <span className="text-amber-300/90 ml-auto hidden sm:inline">{activeFieldContext.atmosphere}</span>
-                    </div>
-                  )}
-
-                  <div className="bg-white/[0.03] border-l-2 border-amber-400 p-3.5 rounded-xl text-slate-100 text-xs sm:text-sm leading-relaxed">
-                    {activeMoment.situationText}
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400">
-                      <span className="font-semibold">Escolha sua jogada</span>
-                      <span>{player.playStyleName}</span>
-                    </div>
-
-                    {activeMoment.options.map(option => {
-                      const baseMatchPlayer = {
-                        ...player,
-                        teammateAffinities: liveTeammateAffinitiesRef.current ?? player.teammateAffinities,
-                      };
-                      const effectiveMatchPlayer = matchInjury
-                        ? { ...baseMatchPlayer, activeInjury: matchInjury }
-                        : baseMatchPlayer;
-                      const evalInfo = evaluateOptionSuitability(effectiveMatchPlayer, option, {
-                        moment: activeMoment,
-                        lineup: homeLineupRef.current,
-                        livePosture,
-                        matchWeather: matchWeather.type,
-                        halftimeBonus: secondHalfBonusRef.current,
-                      });
-
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          onClick={() => handleChooseOption(option)}
-                          className="w-full text-left p-3.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.07] hover:border-white/20 transition-colors space-y-2 group"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <span className="font-bold text-white text-xs sm:text-sm group-hover:text-emerald-300 block">
-                                {option.label}
-                              </span>
-                              <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">{option.description}</p>
-                            </div>
-                            <div className="flex flex-col items-end gap-1 shrink-0">
-                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white/[0.05] text-slate-300">
-                                {evalInfo.actionCategoryLabel}
-                              </span>
-                              {evalInfo.hasStyleSynergy && (
-                                <span className="text-[9px] font-semibold text-amber-300">
-                                  ⚡ Estilo compatível
-                                </span>
-                              )}
-                              {evalInfo.chemistryTag && (
-                                <span
-                                  className={`text-[9px] font-semibold ${
-                                    (evalInfo.chemistryBonus ?? 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'
-                                  }`}
-                                >
-                                  {evalInfo.chemistryTag}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400 pt-1.5 border-t border-white/[0.05]">
-                            <span>
-                              {evalInfo.primaryStatName} <strong className="text-emerald-400">{evalInfo.primaryVal}</strong>
-                              {evalInfo.secondaryStatName !== evalInfo.primaryStatName && (
-                                <> · {evalInfo.secondaryStatName} <strong className="text-emerald-400">{evalInfo.secondaryVal}</strong></>
-                              )}
-                            </span>
-                            {option.tacticalInsight && (
-                              <span className="italic truncate max-w-[320px]">{option.tacticalInsight}</span>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* FALLBACK DE SEGURANÇA */}
-              {stage === 'decision_prompt' && !activeMoment && (
-                <div className="bg-white/[0.03] border border-white/10 p-5 rounded-xl text-center space-y-3">
-                  <span className="text-amber-400 font-bold text-sm block">Carregando lance decisivo...</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const targetMin = Math.max(1, currentMinute);
-                      const recoveryMoment = createContextualMoment(
+              {stage === 'decision_prompt' && (
+                <MatchDecisionView
+                  player={player}
+                  activeMoment={activeMoment}
+                  activeFieldContext={activeFieldContext}
+                  playerScore={playerScore}
+                  opponentScore={opponentScore}
+                  liveLineup={homeLineupRef.current}
+                  liveTeammateAffinities={liveTeammateAffinitiesRef.current}
+                  matchInjury={matchInjury}
+                  livePosture={livePosture}
+                  weatherType={matchWeather.type}
+                  secondHalfBonus={secondHalfBonusRef.current}
+                  onChooseOption={handleChooseOption}
+                  onRecoverMoment={() => {
+                    const targetMin = Math.max(1, currentMinute);
+                    const recoveryMoment = createContextualMoment(
+                      player,
+                      opponent,
+                      targetMin,
+                      { home: playerScoreRef.current, away: opponentScoreRef.current },
+                      usedScenarioKeys.current
+                    );
+                    if (recoveryMoment) {
+                      const fieldCtx = getMomentFieldContext(
+                        recoveryMoment,
                         player,
                         opponent,
-                        targetMin,
-                        { home: playerScoreRef.current, away: opponentScoreRef.current },
-                        usedScenarioKeys.current
+                        playerClub,
+                        homeLineupRef.current,
+                        awayLineupRef.current,
+                        { home: playerScoreRef.current, away: opponentScoreRef.current }
                       );
-                      if (recoveryMoment) {
-                        const fieldCtx = getMomentFieldContext(
-                          recoveryMoment,
-                          player,
-                          opponent,
-                          playerClub,
-                          homeLineupRef.current,
-                          awayLineupRef.current,
-                          { home: playerScoreRef.current, away: opponentScoreRef.current }
-                        );
-                        setActiveMoment(recoveryMoment);
-                        setActiveFieldContext(fieldCtx);
-                        setIsBallWithPlayer(true);
-                        setBallCoords(fieldCtx.playerCoords);
-                      } else {
-                        setStage('simulating');
-                      }
-                    }}
-                    className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-black font-bold rounded-xl text-xs"
-                  >
-                    Continuar Partida
-                  </button>
-                </div>
+                      setActiveMoment(recoveryMoment);
+                      setActiveFieldContext(fieldCtx);
+                      setIsBallWithPlayer(true);
+                      setBallCoords(fieldCtx.playerCoords);
+                    } else {
+                      setStage('simulating');
+                    }
+                  }}
+                />
               )}
 
               {/* ESTÁGIO 3.5: REPLAY 2D DO LANCE EM TEMPO REAL */}
@@ -3525,126 +3208,25 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
               {/* ESTÁGIO 5: PÓS-JOGO */}
               {stage === 'post_match' && (
-                <div className="space-y-4 animate-fadeIn max-w-xl mx-auto">
-                  <div className="bg-white/[0.03] border border-white/[0.07] p-4 rounded-2xl text-center space-y-1">
-                    <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-                      Fim dos 90 Minutos
-                    </span>
-                    <div className="text-2xl sm:text-3xl font-black text-white font-['Teko'] tracking-wide">
-                      {player.currentClub} {playerScore} × {opponentScore} {opponent.shortName}
-                    </div>
-                    <span className="text-xs text-slate-300 block">
-                      Sua nota: <strong className="text-emerald-400 font-bold">{playerRating.toFixed(1)}</strong>
-                    </span>
-                  </div>
-
-                  {matchMotm && (
-                    <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
-                      matchMotm.isUser ? 'bg-amber-500/10 border-amber-500/30' : 'bg-white/[0.02] border-white/[0.07]'
-                    }`}>
-                      <div className="flex items-center gap-2.5">
-                        <Crown className="w-5 h-5 text-amber-400 shrink-0" />
-                        <div>
-                          <span className="text-[10px] font-bold uppercase text-amber-400 block">
-                            Craque do Jogo (MOTM)
-                          </span>
-                          <span className="text-xs font-bold text-white">
-                            {matchMotm.playerName} · {matchMotm.goals}G {matchMotm.assists}A
-                          </span>
-                        </div>
-                      </div>
-                      <span className="text-lg font-black font-['Teko'] text-amber-300">
-                        {matchMotm.rating.toFixed(1)}
-                      </span>
-                    </div>
-                  )}
-
-                  {matchGoalEvents.length > 0 && (
-                    <div className="bg-white/[0.02] border border-white/[0.07] rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                      <div className="space-y-1">
-                        <span className="text-[10px] font-bold text-emerald-400 uppercase block">{playerClub.shortName}</span>
-                        {matchGoalEvents.filter(g => g.team === 'home').map(g => (
-                          <div key={g.id} className="flex justify-between text-slate-300">
-                            <span className={g.isUserGoal ? 'text-emerald-400 font-bold' : ''}>{g.scorerName}</span>
-                            <span className="font-mono text-slate-400">{g.minute}'</span>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="space-y-1">
-                        <span className="text-[10px] font-bold text-rose-400 uppercase block">{opponent.shortName}</span>
-                        {matchGoalEvents.filter(g => g.team === 'away').map(g => (
-                          <div key={g.id} className="flex justify-between text-slate-300">
-                            <span>{g.scorerName}</span>
-                            <span className="font-mono text-slate-400">{g.minute}'</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {interview && (
-                    <div className="bg-white/[0.02] border border-white/[0.07] rounded-xl p-4 space-y-3 text-left">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-amber-400">
-                          {interview.outletLogo} Zona Mista • {interview.outletName}
-                        </span>
-                        <span className="text-[11px] text-slate-400">{interview.journalistName}</span>
-                      </div>
-
-                      <p className="text-xs text-slate-200 italic">"{interview.question}"</p>
-
-                      {!chosenInterviewAnswer ? (
-                        <div className="space-y-2">
-                          {interview.options.map(opt => (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => {
-                                setChosenInterviewAnswer(opt);
-                                confetti({ particleCount: 70, spread: 60, origin: { y: 0.8 } });
-                              }}
-                              className="w-full text-left p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.07] transition-colors space-y-1"
-                            >
-                              <div className="flex items-center justify-between text-[10px]">
-                                <span className="font-bold text-emerald-400">{opt.stanceLabel}</span>
-                                <span className="text-slate-400">{opt.impactSummary}</span>
-                              </div>
-                              <p className="text-xs text-slate-200">{opt.text}</p>
-                            </button>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-xl p-3 space-y-1">
-                          <span className="text-[10px] font-bold text-emerald-400 uppercase block">Publicado</span>
-                          <p className="text-xs text-slate-200 italic">{chosenInterviewAnswer.text}</p>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="bg-white/[0.02] border border-white/[0.07] rounded-xl p-3.5 space-y-1 text-left">
-                    <span className="text-[10px] font-bold text-sky-400 uppercase">{postMatchStory?.outlet || 'ge.globo'}</span>
-                    {isGeneratingStory ? (
-                      <div className="py-2 text-xs text-slate-400 flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 text-emerald-400 animate-spin" />
-                        <span>Gerando manchete...</span>
-                      </div>
-                    ) : (
-                      <>
-                        <h4 className="text-xs sm:text-sm font-bold text-white">{postMatchStory?.headline}</h4>
-                        <p className="text-xs text-slate-400">{postMatchStory?.snippet}</p>
-                      </>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleFinalizeAndSave}
-                    className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm transition-colors"
-                  >
-                    Salvar e Voltar ao Resumo
-                  </button>
-                </div>
+                <MatchPostMatchView
+                  player={player}
+                  playerClub={playerClub}
+                  opponent={opponent}
+                  playerScore={playerScore}
+                  opponentScore={opponentScore}
+                  playerRating={playerRating}
+                  matchMotm={matchMotm}
+                  matchGoalEvents={matchGoalEvents}
+                  interview={interview}
+                  chosenInterviewAnswer={chosenInterviewAnswer}
+                  isGeneratingStory={isGeneratingStory}
+                  postMatchStory={postMatchStory}
+                  onSelectInterviewAnswer={opt => {
+                    setChosenInterviewAnswer(opt);
+                    confetti({ particleCount: 70, spread: 60, origin: { y: 0.8 } });
+                  }}
+                  onFinalizeAndSave={handleFinalizeAndSave}
+                />
               )}
             </div>
           )}
@@ -3659,7 +3241,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               </div>
               <div className="space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                  Substituição aos {actualEntryMinute || plannedEntryMinute}' • {playerClub.coachName || 'Treinador'}
+                  Substituição aos {actualEntryMinute || plannedEntryMinute}' • {effectiveCoachName}
                 </span>
                 <h3 className="text-lg font-bold text-white">É a sua hora!</h3>
                 <p className="text-xs text-slate-300 italic bg-white/[0.03] p-3 rounded-xl border border-white/[0.07]">

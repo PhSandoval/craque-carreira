@@ -150,7 +150,7 @@ export default async function handler(req: any, res: any) {
 
     // Impede sequestro do endpoint para perguntas genéricas fora do escopo do jogo
     const hasValidGameSignature = ALLOWED_PROMPT_PREFIXES.some(prefix => prompt.startsWith(prefix));
-    if (!prompt || prompt.length > 7500 || !hasValidGameSignature) {
+    if (!prompt || prompt.length > 12000 || !hasValidGameSignature) {
       res.statusCode = 400;
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ ok: false, error: 'Prompt rejected by game security policy' }));

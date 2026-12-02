@@ -27,6 +27,18 @@ import {
 export { getEligibleOpportunityThemes, clearRecentOpportunities };
 export type { OpportunityEligibility };
 
+/**
+ * Garante que prompts longos (temporadas avançadas) preservem o cabeçalho obrigatório
+ * e o esquema JSON final sem ultrapassar o teto do proxy `/api/gemini`.
+ */
+export function trimPromptSafely(prompt: string, maxChars = 11200): string {
+  if (prompt.length <= maxChars) return prompt;
+  const headLen = Math.min(3500, Math.floor(maxChars * 0.35));
+  const divider = '\n[...contexto intermediário resumido...]\n';
+  const tailLen = Math.max(500, maxChars - headLen - divider.length);
+  return `${prompt.slice(0, headLen)}${divider}${prompt.slice(prompt.length - tailLen)}`;
+}
+
 export interface RecentMatchContext {
   opponentName?: string;
   playerGoals?: number;
@@ -210,7 +222,7 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
   ]
 }`;
 
-  const parsed = await callGeminiJson<any>(prompt, {
+  const parsed = await callGeminiJson<any>(trimPromptSafely(prompt), {
     temperature: 0.88,
     apiKeyOverride: apiKey,
     timeoutMs: 6000
@@ -562,7 +574,7 @@ Responda ESTRITAMENTE em JSON com 4 campos curtos e vívidos (máx 2 frases cada
   "coachQuote": "Fala curta do técnico ${coachName} (ou companheiro) reagindo da beira do campo sem aspas duplicadas."
 }`;
 
-  const parsed = await callGeminiJson<any>(prompt, {
+  const parsed = await callGeminiJson<any>(trimPromptSafely(prompt), {
     temperature: 0.72,
     apiKeyOverride: apiKey,
     timeoutMs: 3600
@@ -714,7 +726,7 @@ Responda ESTRITAMENTE em formato JSON:
   ]
 }`;
 
-  const parsed = await callGeminiJson<any>(prompt, {
+  const parsed = await callGeminiJson<any>(trimPromptSafely(prompt), {
     temperature: 0.9,
     apiKeyOverride: apiKey,
     timeoutMs: 8500
