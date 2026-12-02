@@ -153,11 +153,13 @@ export function evaluateChainedFollowUp(params: {
   const followMinute = Math.min(89, minute + 1);
   const optAndText = `${chosenOption.label} ${result.text}`;
 
-  // Regra 1: Jogador cavou / ganhou uma falta perigosa perto da área
+  // Regra 1: Jogador cavou / ganhou uma falta perigosa perto da área (nunca se o lance já terminou em gol ou assistência)
   const wonFrontalFoul =
     player.position !== 'GOL' &&
     player.position !== 'ZAG' &&
     result.success &&
+    result.impact !== 'goal' &&
+    result.impact !== 'assist' &&
     prevChainKind !== 'user_takes_free_kick' &&
     prevChainKind !== 'veteran_claims_free_kick' &&
     /(falta frontal|falta perigosa|falta clara na entrada|sofreu a falta|cavar falta|ganhar falta)/i.test(optAndText);
@@ -396,7 +398,7 @@ export function buildChainedProceduralMoment(
       {
         id: 'chain_vet_rebound',
         label: `Ceder a batida para ${actorName} e infiltrar para pegar o rebote na pequena área`,
-        description: 'Sem discussão: ocupar o espaço certo caso ${oppGk} espalme ou a bola volte viva.',
+        description: `Sem discussão: ocupar o espaço certo caso ${oppGk} espalme ou a bola volte viva.`,
         actionType: 'finalizacao',
         primaryStat: 'positioning',
         secondaryStat: 'finishing',

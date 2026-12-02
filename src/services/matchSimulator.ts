@@ -2321,7 +2321,31 @@ export function resolveDecision(
         labelLower.includes('sofrer falta') ||
         labelLower.includes('ganhar falta'));
 
-    if (isDrawingFoul) {
+    const isTeammateFreeKickReboundFail =
+      option.id === 'chain_vet_rebound' ||
+      /(ceder a batida|pegar o rebote|sem sobra na [áa]rea)/i.test(`${option.label} ${text}`);
+
+    const isTeammateFreeKickWallFail =
+      option.id === 'chain_vet_ensaiada' ||
+      /finaliza[çc][ãa]o dele explodiu na barreira/i.test(`${option.label} ${text}`);
+
+    if (isTeammateFreeKickReboundFail) {
+      impact = 'neutral';
+      cardType = 'none';
+      ratingDelta = 0.0;
+      title = '[SEM REBOTE] COBRANÇA SEM SOBRA NA ÁREA';
+      if (!text) {
+        text = `Você se infiltrou bem na área esperando o rebote de ${oppGk}, mas a batida não deu sobra.`;
+      }
+    } else if (isTeammateFreeKickWallFail) {
+      impact = 'neutral';
+      cardType = 'none';
+      ratingDelta = 0.0;
+      title = '[NA BARREIRA] COBRANÇA BLOQUEADA';
+      if (!text) {
+        text = `Você abriu bem o ângulo na jogada ensaiada, mas a cobrança parou na barreira do ${oppName}.`;
+      }
+    } else if (isDrawingFoul) {
       impact = 'turnover';
       cardType = 'none';
       ratingDelta = -0.1;

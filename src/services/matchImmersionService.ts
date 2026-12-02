@@ -501,10 +501,17 @@ export function buildImmersivePlayBreakdown(params: {
     const isYellow = result.cardType === 'yellow' || result.impact === 'yellow_card';
     const isGkConceded = player.position === 'GOL' && result.title.includes('GOL SOFRIDO');
     const isGkPostSaved = player.position === 'GOL' && result.title.includes('NA TRAVE');
+    const isTeammateFreeKickFail =
+      option.id === 'chain_vet_rebound' ||
+      option.id === 'chain_vet_ensaiada' ||
+      /(ceder a batida|pegar o rebote|sem sobra na [áa]rea|finaliza[çc][ãa]o dele explodiu na barreira)/i.test(
+        `${option.label} ${cleanResultText}`
+      );
     const isShotFail =
       !isDefensiveAction &&
       !isGkConceded &&
       !isGkPostSaved &&
+      !isTeammateFreeKickFail &&
       (option.actionType === 'finalizacao' ||
         /(chutar|finalizar|voleio|bomba|bicicleta|cavadinha|por cobertura|chute colocado|chute cruzado|chute forte|cobran[çc]a de falta|cobran[çc]a direta|bater .* falta)/i.test(
           option.label
@@ -525,6 +532,10 @@ export function buildImmersivePlayBreakdown(params: {
       ? 'GOL SOFRIDO'
       : isGkPostSaved
       ? 'NA TRAVE!'
+      : isTeammateFreeKickFail
+      ? /barreira/i.test(cleanResultText)
+        ? 'COBRANÇA NA BARREIRA'
+        : 'SEM REBOTE'
       : isDefensiveFail
       ? 'MARCAÇÃO SUPERADA'
       : isNearMiss
@@ -541,6 +552,8 @@ export function buildImmersivePlayBreakdown(params: {
       ? 4
       : isGkPostSaved
       ? 7
+      : isTeammateFreeKickFail
+      ? 86
       : isDefensiveFail
       ? clampCoord(pPos.x - 8, 12, 42)
       : isBadShotMiss
@@ -550,6 +563,8 @@ export function buildImmersivePlayBreakdown(params: {
       : clampCoord(pPos.x + 7, 38, 86);
     const stopY = isGkConceded || isGkPostSaved
       ? 50
+      : isTeammateFreeKickFail
+      ? 46
       : isDefensiveFail
       ? clampCoord(pPos.y + (pPos.y < 50 ? 6 : -6), 22, 78)
       : isBadShotMiss
@@ -571,6 +586,8 @@ export function buildImmersivePlayBreakdown(params: {
         ? `Silêncio sentido no ${stadium} após o gol do ${opponent.shortName}`
         : isGkPostSaved
         ? `Ufa! O ${stadium} respira aliviado com a bola na trave!`
+        : isTeammateFreeKickFail
+        ? `Lamento no ${stadium} — a cobrança não deu sobra na área`
         : isDefensiveFail
         ? `Tensão no ${stadium} com o avanço do ${opponent.shortName} na área`
         : isNearMiss
@@ -587,7 +604,9 @@ export function buildImmersivePlayBreakdown(params: {
         },
         {
           label: 'Sua Ação',
-          text: isDefensiveAction
+          text: isTeammateFreeKickFail
+            ? `Você respeitou a hierarquia ao escolher "${option.label}", ocupando a área caso a bola sobrasse viva.`
+            : isDefensiveAction
             ? `Você tentou "${option.label}", buscando fechar o espaço e conter o avanço rival.`
             : `Você tentou "${option.label}", buscando surpreender a marcação rival.`,
         },
@@ -604,6 +623,8 @@ export function buildImmersivePlayBreakdown(params: {
           ? `"Olho vivo agora, ${player.surname}, você já está pendurado em campo!"`
           : isGkConceded
           ? `"Levanta a cabeça, ${player.surname}! Esquece esse lance, goleiro tem que manter a mente fria pro resto do jogo!"`
+          : isTeammateFreeKickFail
+          ? `"Boa disciplina tática, ${player.surname}! Você se posicionou bem na área, faltou a bola sobrar viva."`
           : isDefensiveFail
           ? `"Atenção no 1x1, ${player.surname}! Fecha a perna boa e não dá espaço na entrada da área!"`
           : isBadShotMiss
@@ -613,7 +634,9 @@ export function buildImmersivePlayBreakdown(params: {
       keyframes: [
         {
           phaseLabel: 'Construção',
-          caption: isDefensiveFail
+          caption: isTeammateFreeKickFail
+            ? `${player.surname} deixa a cobrança com o colega e acompanha a jogada`
+            : isDefensiveFail
             ? `${player.surname} fecha a marcação sobre o ataque do ${opponent.shortName}`
             : `${player.surname} recebe e encara ${markerShort}`,
           ball: { x: pPos.x, y: pPos.y },
@@ -626,6 +649,8 @@ export function buildImmersivePlayBreakdown(params: {
           phaseLabel: 'Execução',
           caption: isGkConceded || isGkPostSaved
             ? `${markerShort} finaliza na área e ${player.surname} salta no lance`
+            : isTeammateFreeKickFail
+            ? `${player.surname} infiltra na área buscando o rebote`
             : isDefensiveFail
             ? `Ataque rival ameaça o corte enquanto ${player.surname} tenta fechar o ângulo`
             : isShotFail
@@ -636,7 +661,11 @@ export function buildImmersivePlayBreakdown(params: {
           allyPos: { x: allyPos.x, y: allyPos.y, name: allyShort },
           opponentPos: { x: stopX, y: stopY, name: markerShort },
           trailFrom: pPos,
-          trailStyle: isShotFail || isGkConceded || isGkPostSaved ? 'shot' : 'dribble',
+          trailStyle: isTeammateFreeKickFail
+            ? 'dribble'
+            : isShotFail || isGkConceded || isGkPostSaved
+            ? 'shot'
+            : 'dribble',
           flash: 'none',
         },
         {
@@ -649,6 +678,8 @@ export function buildImmersivePlayBreakdown(params: {
             ? `${markerShort} supera ${player.surname} e marca para o ${opponent.shortName}!`
             : isGkPostSaved
             ? `A bola explode no travessão e sai pela linha de fundo!`
+            : isTeammateFreeKickFail
+            ? `A cobrança não gerou sobra na área e ${gkShort} controlou o lance`
             : isDefensiveFail
             ? `Atacante do ${opponent.shortName} escapa da marcação perto da área!`
             : isNearMiss
@@ -661,7 +692,7 @@ export function buildImmersivePlayBreakdown(params: {
           allyPos: { x: allyPos.x, y: allyPos.y, name: allyShort },
           opponentPos: { x: stopX, y: stopY, name: markerShort },
           trailFrom: pPos,
-          trailStyle: isDefensiveFail
+          trailStyle: isTeammateFreeKickFail || isDefensiveFail
             ? 'dribble'
             : isShotFail || isGkConceded || isGkPostSaved
             ? 'shot'

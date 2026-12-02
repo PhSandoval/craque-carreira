@@ -1744,7 +1744,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
         {
           id: 'opt3',
           label: `Antecipar a enfiada de bola antes que chegue ao centroavante`,
-          description: 'Cortar a linha de passe e sair tocando com ${keyMateName}.',
+          description: `Cortar a linha de passe e sair tocando com ${keyMateName}.`,
           actionType: 'desarme',
           primaryStat: 'positioning',
           secondaryStat: 'vision',
@@ -1787,7 +1787,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
         {
           id: 'opt1',
           label: `Passe vertical firme quebrando a primeira linha para ${keyMateName}`,
-          description: 'Passe tenso entre os atacantes do ${opponent.shortName} para acelerar o jogo.',
+          description: `Passe tenso entre os atacantes do ${opponent.shortName} para acelerar o jogo.`,
           actionType: 'passe',
           primaryStat: 'passing',
           secondaryStat: 'vision',
