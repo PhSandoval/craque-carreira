@@ -1,4 +1,4 @@
-import { PlayerProfile, Club, MatchDecisionMoment, CareerOpportunity, PlayerAttributes } from '../types';
+import { PlayerProfile, Club, MatchDecisionMoment, CareerOpportunity, PlayerAttributes, LiveMatchPosture } from '../types';
 import { CLUBS, findClub } from '../data/clubs';
 import { buildCareerPromptDossier } from './careerMemory';
 import { createContextualMoment } from './matchSimulator';
@@ -7,6 +7,8 @@ import { getPositionDisplayLabel } from '../utils/playerDisplay';
 import { hydrateFMAttributes } from './footballManagerAttributes';
 import { alignPitchStateForPositionDecision } from './pitchZoneEngine';
 import { computePlayerReputations, POSITION_SPATIAL_PROFILE } from './playerFameService';
+import { getEffectiveClubCoachName } from './backstageTwistsService';
+import { getCoachPersonality } from './coachPersonalityService';
 import {
   MatchPlayLogEntry,
   ActiveSeniorLeader,
@@ -57,6 +59,10 @@ export interface DecisionLineupContext {
   recentPlays?: MatchPlayLogEntry[];
   usedMomentTitles?: string[];
   chainedEvent?: PendingChainEvent;
+  livePosture?: LiveMatchPosture;
+  weatherLabel?: string;
+  activeRivalName?: string;
+  coachPersonalityTag?: string;
   pitchZone?: {
     zoneId?: string;
     zoneLabel: string;
@@ -108,13 +114,17 @@ export async function generateAIDecisionMoment(
   const chainedBlock = lineupContext?.chainedEvent
     ? `\nCONTINUAÇÃO DIRETA OBRIGATÓRIA (${lineupContext.chainedEvent.sourceLabel}):\n- Contexto anterior: ${lineupContext.chainedEvent.previousPlaySummary}\n- DIRETRIZ: ${lineupContext.chainedEvent.geminiDirective}`
     : '';
+  const liveMatchContextBlock =
+    lineupContext?.livePosture || lineupContext?.weatherLabel || lineupContext?.activeRivalName || lineupContext?.coachPersonalityTag
+      ? `\nCLIMA, POSTURA & TENSÃO AO VIVO:\n${lineupContext.weatherLabel ? `- Gramado/Clima: ${lineupContext.weatherLabel}\n` : ''}${lineupContext.livePosture ? `- Postura Tática escolhida pelo jogador: ${lineupContext.livePosture}\n` : ''}${lineupContext.activeRivalName ? `- Rivalidade acesa em campo agora contra: ${lineupContext.activeRivalName} (mencione provocação/marcação dura dele se fizer sentido)\n` : ''}${lineupContext.coachPersonalityTag ? `- Estilo do treinador no banco: ${lineupContext.coachPersonalityTag}` : ''}`
+      : '';
 
   const lineupBlock = lineupContext
     ? `
 ESCALAÇÕES EM CAMPO AGORA (USE NOMES REAIS):
 - Companheiros no ${player.currentClub}: ${(lineupContext.homeNames || []).slice(0, 6).join(', ') || lineupContext.allyName || 'Titulares'}
-- Adversários no ${opponent.shortName}: Goleiro ${lineupContext.oppGk || 'Goleiro rival'}, Marcação direta ${lineupContext.oppDef || 'Zagueiro'}, Outros: ${(lineupContext.awayNames || []).slice(0, 5).join(', ')}`
-    : '';
+- Adversários no ${opponent.shortName}: Goleiro ${lineupContext.oppGk || 'Goleiro rival'}, Marcação direta ${lineupContext.oppDef || 'Zagueiro'}, Outros: ${(lineupContext.awayNames || []).slice(0, 5).join(', ')}${liveMatchContextBlock}`
+    : liveMatchContextBlock;
 
   const rawPz = lineupContext?.pitchZone;
   const pz = rawPz
@@ -491,6 +501,10 @@ export async function narratePlayOutcomeWithGemini(params: {
   markerName: string;
   gkName: string;
   coachName: string;
+  livePosture?: LiveMatchPosture;
+  weatherLabel?: string;
+  activeRivalName?: string;
+  coachPersonalityTag?: string;
   apiKey?: string;
 }): Promise<AIOutcomeNarration | null> {
   const {
@@ -510,6 +524,10 @@ export async function narratePlayOutcomeWithGemini(params: {
     markerName,
     gkName,
     coachName,
+    livePosture,
+    weatherLabel,
+    activeRivalName,
+    coachPersonalityTag,
     apiKey,
   } = params;
 
@@ -529,10 +547,10 @@ Narre em detalhes como a jogada aconteceu dentro do gramado aos ${minute}' de ${
 
 CONTEXTO DO LANCE:
 - Jogador controlado: ${player.name} "${player.surname}" (#${player.number}, ${player.position}, pé ${player.preferredFoot})
-- Setor do campo: ${zoneLabel}
+- Setor do campo: ${zoneLabel}${weatherLabel ? ` | Clima: ${weatherLabel}` : ''}${livePosture ? ` | Postura em campo: ${livePosture}` : ''}
 - Situação original: ${situationText}
 - Decisão escolhida pelo jogador: ${optionLabel}
-- Marcador envolvido: ${markerName} | Goleiro rival: ${gkName} | Técnico: ${coachName}
+- Marcador envolvido: ${markerName}${activeRivalName ? ` (Rival quente no jogo: ${activeRivalName})` : ''} | Goleiro rival: ${gkName} | Técnico: ${coachName}${coachPersonalityTag ? ` (${coachPersonalityTag})` : ''}
 - ${outcomeRule}
 
 Responda ESTRITAMENTE em JSON com 4 campos curtos e vívidos (máx 2 frases cada, ZERO colchetes como [GOL]):
@@ -547,7 +565,7 @@ Responda ESTRITAMENTE em JSON com 4 campos curtos e vívidos (máx 2 frases cada
   const parsed = await callGeminiJson<any>(prompt, {
     temperature: 0.72,
     apiKeyOverride: apiKey,
-    timeoutMs: 1650
+    timeoutMs: 3600
   });
 
   if (
@@ -585,10 +603,38 @@ export async function generateRandomCareerOpportunity(
   }
 
   const clubObj = findClub(player.currentClub);
-  const coachName = clubObj.coachName || 'Comissão Técnica';
+  const coachName = getEffectiveClubCoachName(player, clubObj);
+  const coachPersonality = getCoachPersonality(coachName, clubObj.name);
   const squad = clubObj.squad || [];
   const veteranTeammate = squad.find(s => s.age >= 28 && s.id !== player.id)?.name || 'Líder Experiente';
   const youngTeammate = squad.find(s => s.age <= 21 && s.id !== player.id)?.name || 'Jovem da Base';
+
+  const last3Games = (player.matchHistory || [])
+    .filter(m => !m.skippedReason)
+    .slice(-3);
+  const last3Summary =
+    last3Games.length > 0
+      ? `\nHISTÓRICO RECENTE (ÚLTIMOS ${last3Games.length} JOGOS):\n${last3Games
+          .map(
+            m =>
+              `- R${m.round} vs ${m.opponentShortName} (${m.playerTeamScore}×${m.opponentTeamScore}): ${m.goals}G ${m.assists}A · Nota ${m.rating.toFixed(1)}`
+          )
+          .join('\n')}`
+      : '';
+  const activeArcsList = (player.activeArcs || []).filter(a => a.status === 'active');
+  const activeArcsBlock =
+    activeArcsList.length > 0
+      ? `\nARCOS NARRATIVOS EM ABERTO:\n${activeArcsList
+          .map(a => `- ${a.title} (Cap. ${a.stage}/${a.maxStages} • Envolvido: ${a.keyActorName})`)
+          .join('\n')}`
+      : '';
+  const activePromisesList = (player.activePromises || []).filter(p => p.status === 'active');
+  const activePromisesBlock =
+    activePromisesList.length > 0
+      ? `\nPROMESSAS ATIVAS NO ELENCO:\n${activePromisesList
+          .map(p => `- "${p.title}" até R${p.deadlineRound} (${p.description})`)
+          .join('\n')}`
+      : '';
 
   const matchSummary = matchContext ? `
 - Último Jogo: contra ${matchContext.opponentName || 'adversário'}
@@ -619,18 +665,18 @@ ${recentTitles.map((t, idx) => `  ${idx + 1}. "${t}"`).join('\n')}`
     .join('\n');
 
   const prompt = `Você é o Diretor Criativo e Roteirista de Bastidores do jogo RPG de futebol 'CRAQUE: Modo Carreira'.
-Crie um ACONTECIMENTO DE BASTIDORES & OPORTUNIDADE DE CARREIRA inédito, criativo e contextual entre uma rodada e outra.
+Crie um ACONTECIMENTO DE BASTIDORES & OPORTUNIDADE DE CARREIRA inédito, criativo e contextual entre uma rodada e outra, referenciando fatos recentes se houver.
 
 PERFIL DO JOGADOR:
 - Nome: ${player.name} "${player.surname}" (#${player.number})
 - Idade: ${player.age} anos | Posição: ${player.position} | OVR: ${player.ovr}
-- Clube Atual: ${player.currentClub} (${clubObj.country} - Técnico: ${coachName})
-- Companheiro Veterano do Elenco: ${veteranTeammate}
-- Companheiro Jovem: ${youngTeammate}
+- Clube Atual: ${player.currentClub} (${clubObj.country} - Técnico: ${coachName}, perfil "${coachPersonality.title}", exigências: ${coachPersonality.keyDemands.join(', ')})
+- Companheiro Veterano do Elenco: ${veteranTeammate} | Jovem: ${youngTeammate}
+- Rivais do jogador: ${(player.rivals || []).slice(0, 4).join(', ') || 'Rivais da liga'}
 - Rodada da Temporada: ${round} de 38 (Ano ${player.seasonYear})
 - Jogos na Carreira: ${eligibility.totalCareerGames} (${eligibility.seasonGames} na temporada atual, ${player.currentSeasonStats?.goals || 0} gols, ${player.currentSeasonStats?.assists || 0} assistências, média ${eligibility.recentAvgRating.toFixed(1)}).
 - Confiança da Torcida: ${player.relationships?.fans ?? 70}% | Técnico: ${player.relationships?.coach ?? 65}% | Vestiário: ${player.relationships?.teammates ?? 75}%
-${matchSummary}
+${matchSummary}${last3Summary}${activeArcsBlock}${activePromisesBlock}
 
 ESCOLHA ESTRITAMENTE UMA DESTAS VERTENTES ELEGÍVEIS AGORA:
 ${allowedVertentesText}${antiRepeatBlock}

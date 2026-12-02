@@ -1,5 +1,6 @@
 import {
   Club,
+  CoachPersonality,
   MatchFixture,
   MatchLineupPlayer,
   PlayerProfile,
@@ -98,8 +99,9 @@ export function calculateDynamicPlayingTime(params: {
   opponent?: Club;
   fixture?: MatchFixture;
   coachName: string;
+  coachPersonality?: CoachPersonality;
 }): PlayingTimeDecision {
-  const { player, club, topCompetitor, competitors, opponent, fixture, coachName } = params;
+  const { player, club, topCompetitor, competitors, opponent, fixture, coachName, coachPersonality } = params;
   const prestige = club.prestige || 3;
   const energy = player.energy ?? 100;
   const coachTrust = player.relationships?.coach ?? 60;
@@ -249,6 +251,58 @@ export function calculateDynamicPlayingTime(params: {
 
   if (player.lifestylePersona === 'disciplinado_extremo') score += 5;
   else if (player.lifestylePersona === 'festeiro_resenha') score -= 7;
+
+  // 7. Personalidade real do treinador em vigor
+  if (coachPersonality) {
+    if (coachPersonality.id === 'disciplinador_tatico') {
+      if (player.lifestylePersona === 'disciplinado_extremo') {
+        score += 7;
+        reasons.push(`${coachName} (General Tático) premia sua disciplina no CT`);
+      } else if (player.lifestylePersona === 'festeiro_resenha') {
+        score -= 10;
+        reasons.push(`${coachName} reprova noitadas e exige rigor tático`);
+      }
+      if (currentRoundTraining?.outcomeType === 'crit_success') score += 4;
+      if (coachTrust < 65) score -= 4;
+    } else if (coachPersonality.id === 'desenvolvedor_base') {
+      if (player.age <= 19) {
+        score += 7;
+        reasons.push(`${coachName} aposta sem medo em jovens da base`);
+      }
+    } else if (coachPersonality.id === 'pragmatico_hierarquico') {
+      if (ovrGap >= 2 && player.age <= 20) {
+        score -= 6;
+        reasons.push(`${coachName} prioriza medalhões experientes no 11 inicial`);
+      } else if (player.age >= 25 || coachTrust >= 80) {
+        score += 5;
+      }
+    } else if (coachPersonality.id === 'doutrinador_autoral') {
+      const passVisionAvg = ((player.attributes.passing || 65) + (player.attributes.vision || 65)) / 2;
+      if (passVisionAvg >= 74) {
+        score += 6;
+        reasons.push(`${coachName} valoriza sua leitura conceitual e passe`);
+      } else if (passVisionAvg < 62) {
+        score -= 5;
+        reasons.push(`${coachName} cobra maior refino associativo no modelo de jogo`);
+      }
+    } else if (coachPersonality.id === 'relacional_paizao') {
+      if (player.lifestylePersona === 'festeiro_resenha') {
+        score += 7; // Cancela penalidade de resenha
+      }
+      if (hasPlayedMatches && userRecentRating < 6.4) {
+        score += 6;
+        reasons.push(`${coachName} segura sua onda mesmo em sequência irregular`);
+      } else if ((player.relationships?.teammates ?? 70) >= 75) {
+        score += 5;
+      }
+    } else if (coachPersonality.id === 'estrategista_competitivo') {
+      if ((player.attributes.physical || 65) >= 72) {
+        score += 6;
+        reasons.push(`${coachName} gosta do seu vigor para duelos físicos`);
+      }
+      if (energy < 70) score -= 4;
+    }
+  }
 
   const finalScore = clamp(Math.round(score), 0, 100);
   const topReasons = reasons.slice(0, 3);

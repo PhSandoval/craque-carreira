@@ -37,7 +37,9 @@ export interface PendingChainEvent {
     | 'veteran_claims_free_kick'
     | 'veteran_fk_rebound_or_clash'
     | 'teammate_missed_followup'
-    | 'won_corner_setpiece';
+    | 'won_corner_setpiece'
+    | 'dribble_breakthrough_finish'
+    | 'on_pitch_rivalry_rematch';
   minute: number;
   sourceLabel: string;
   actorName?: string;
@@ -89,6 +91,7 @@ export function computeFreeKickAuthority(
   }
   if (famas.includes('fame_clutch_star')) score += 6;
   if (coachTrust >= 76) score += 8;
+  if (player.freeKickTakerPrivilege) score += 32;
 
   let hasVeteranConflict = false;
   if (seniorLeader) {
@@ -108,7 +111,7 @@ export function computeFreeKickAuthority(
 
   const clampedScore = Math.max(10, Math.min(96, score));
   const userTakeProbability = Number(
-    Math.min(0.92, Math.max(0.15, clampedScore / 100)).toFixed(2)
+    Math.min(player.freeKickTakerPrivilege ? 0.95 : 0.92, Math.max(0.15, clampedScore / 100)).toFixed(2)
   );
 
   return {
@@ -135,6 +138,7 @@ export function evaluateChainedFollowUp(params: {
   involvedTeammate?: string;
   opponent: Club;
   prevChainKind?: PendingChainEvent['kind'];
+  hottestRival?: { opponentName: string; heat: number; lastReason: string } | null;
 }): PendingChainEvent | null {
   const {
     player,
@@ -145,7 +149,8 @@ export function evaluateChainedFollowUp(params: {
     seniorLeader,
     involvedTeammate,
     opponent,
-    prevChainKind
+    prevChainKind,
+    hottestRival
   } = params;
 
   if (minute >= 88) return null;
@@ -269,6 +274,60 @@ export function evaluateChainedFollowUp(params: {
     };
   }
 
+  // Regra 5: Lance em 2 tempos após drible desconcertante (decide agora se bate ou rola)
+  if (
+    player.position !== 'GOL' &&
+    player.position !== 'ZAG' &&
+    result.success &&
+    result.impact === 'great_play' &&
+    chosenOption.actionType === 'drible' &&
+    prevChainKind !== 'dribble_breakthrough_finish' &&
+    (activeMoment.zoneId === 'attacking_box' ||
+      activeMoment.zoneId === 'attacking_flank' ||
+      activeMoment.zoneId === 'midfield_center') &&
+    Math.random() < 0.45
+  ) {
+    return {
+      kind: 'dribble_breakthrough_finish',
+      minute: followMinute,
+      sourceLabel: `Continuação do drible aos ${minute}'`,
+      previousPlaySummary: `Aos ${minute}', ${player.surname} entortou a marcação do ${opponent.shortName} e invadiu com campo livre!`,
+      geminiDirective: `LANCE EM 2 TEMPOS APÓS DRIBLE LIMPO: No minuto ${minute}', ${player.surname} passou pelo marcador com "${chosenOption.label}" e está de frente para o gol/área do ${opponent.shortName}! Gere 4 opções de definição imediata: (1) bater colocado no canto (finalizacao), (2) rolar de lado para o centroavante livre empurrar (passe / assist), (3) dar mais um corte seco no último zagueiro (drible), (4) cavar pênalti se o goleiro sair desesperado (malandragem).`,
+      pitchZone: {
+        zoneId: 'attacking_box',
+        zoneLabel: 'Grande Área · Cara a Cara',
+        x: 84,
+        y: 48,
+        possession: 'home'
+      }
+    };
+  }
+
+  // Regra 6: Memória de Rivalidade em Campo (revanche pessoal no 2º tempo)
+  if (
+    hottestRival &&
+    hottestRival.heat >= 2 &&
+    minute >= 48 &&
+    minute <= 84 &&
+    prevChainKind !== 'on_pitch_rivalry_rematch'
+  ) {
+    return {
+      kind: 'on_pitch_rivalry_rematch',
+      minute: followMinute,
+      sourceLabel: `Acerto de contas vs ${hottestRival.opponentName}`,
+      actorName: hottestRival.opponentName,
+      previousPlaySummary: `Desde ${hottestRival.lastReason}, ${hottestRival.opponentName} (${opponent.shortName}) está te caçando e provocando em cada dividida!`,
+      geminiDirective: `MEMÓRIA DE RIVALIDADE EM CAMPO: Aos ${minute}', ${hottestRival.opponentName} volta a colar em ${player.surname} depois de atritos anteriores na partida (${hottestRival.lastReason}). Crie 4 opções carregadas de tensão pessoal: humilhar no drible seco, cavar o cartão/expulsão dele, ignorar e dar passe mortal nas costas dele, ou encarar firme na dividida.`,
+      pitchZone: {
+        zoneId: 'attacking_box',
+        zoneLabel: `Duelo Pessoal · Contra ${hottestRival.opponentName}`,
+        x: 74,
+        y: 46,
+        possession: 'home'
+      }
+    };
+  }
+
   return null;
 }
 
@@ -288,6 +347,10 @@ export function buildChainedProceduralMoment(
     activeAway.find(p => p.position === 'GOL')?.name ||
     opponent.squad?.find(p => p.position === 'GOL')?.name ||
     `goleiro do ${opponent.shortName}`;
+  const oppDef =
+    activeAway.find(p => ['ZAG', 'VOL', 'LE', 'LD'].includes(p.position))?.name ||
+    opponent.squad?.find(p => ['ZAG', 'VOL'].includes(p.position))?.name ||
+    'marcador rival';
   const strikerName =
     activeHome.find(p => ['CA', 'PE', 'PD'].includes(p.position))?.name ||
     activeHome[0]?.name ||
@@ -541,6 +604,127 @@ export function buildChainedProceduralMoment(
         successImpact: 'great_play',
         successNarrative: 'Estádio ensurdecedor pressionando a defesa adversária!',
         failureNarrative: 'A defesa afastou pelo alto mantendo a frieza!'
+      }
+    ];
+  } else if (chain.kind === 'dribble_breakthrough_finish') {
+    contextTitle = `2º Tempo do Lance · Cara a Cara após o Drible!`;
+    situationText = `${chain.previousPlaySummary} ${oppGk} sai desesperado tentando fechar o ângulo enquanto ${strikerName} acompanha livre ao seu lado na área!`;
+    options = [
+      {
+        id: 'chain_dribble_placed',
+        label: `Bater colocado no canto longe de ${oppGk}!`,
+        description: 'Finalização cirúrgica aproveitando a janela que o drible abriu.',
+        actionType: 'finalizacao',
+        primaryStat: 'finishing',
+        secondaryStat: 'composure',
+        risk: 'medio',
+        contextFit: 'ideal',
+        successImpact: 'goal',
+        successNarrative: `JOGADA DE GALA! Drible humilhante seguido de chapa no canto de ${oppGk}!`,
+        failureNarrative: `${oppGk} se esticou todo e salvou na ponta dos dedos!`
+      },
+      {
+        id: 'chain_dribble_layoff',
+        label: `Rolar de lado para ${strikerName} empurrar pro gol vazio!`,
+        description: 'Altruísmo máximo deixando o companheiro sem goleiro.',
+        actionType: 'passe',
+        primaryStat: 'vision',
+        secondaryStat: 'passing',
+        risk: 'baixo',
+        contextFit: 'ideal',
+        successImpact: 'assist',
+        successNarrative: `Golaço coletivo! Você tirou ${oppGk} do lance e deu o gol de presente para ${strikerName}!`,
+        failureNarrative: 'O zagueiro deu carrinho heroico cortando o passe de lado!'
+      },
+      {
+        id: 'chain_dribble_chip',
+        label: `Dar cavadinha fria por cima da saída de ${oppGk}!`,
+        description: 'Ousadia pura aproveitando a saída precipitada do goleiro.',
+        actionType: 'finalizacao',
+        primaryStat: 'composure',
+        secondaryStat: 'finishing',
+        risk: 'alto',
+        contextFit: 'oportuna',
+        successImpact: 'goal',
+        successNarrative: `OBRA-PRIMA! Cavadinha mortal encobrindo ${oppGk} com classe!`,
+        failureNarrative: `${oppGk} não caiu na finta e segurou firme no alto!`
+      },
+      {
+        id: 'chain_dribble_cutback',
+        label: 'Cortar mais um marcador e esperar o contato na área',
+        description: 'Mudar a trajetória em velocidade buscando brecha ou falta na área.',
+        actionType: 'drible',
+        primaryStat: 'dribbling',
+        secondaryStat: 'agility',
+        risk: 'alto',
+        contextFit: 'oportuna',
+        successImpact: 'great_play',
+        successNarrative: 'Corte seco desmontando a última cobertura dentro da área!',
+        failureNarrative: 'O último defensor fechou a porta na hora certa!'
+      }
+    ];
+  } else if (chain.kind === 'on_pitch_rivalry_rematch') {
+    const rivalOpp = chain.actorName || oppDef;
+    contextTitle = `Acerto de Contas · Você × ${rivalOpp}`;
+    situationText = `${chain.previousPlaySummary} No cara a cara com você agora, ${rivalOpp} deixa o corpo travado e solta provocação no seu ouvido!`;
+    options = [
+      {
+        id: 'chain_rival_humiliate',
+        label: `Dar caneta / corte seco em ${rivalOpp} e partir pro gol!`,
+        description: 'Responder no futebol deixando o rival vendido na frente da torcida.',
+        actionType: 'finalizacao',
+        primaryStat: 'dribbling',
+        secondaryStat: 'finishing',
+        risk: 'alto',
+        contextFit: 'ideal',
+        successImpact: 'goal',
+        coachBonus: 6,
+        fansBonus: 14,
+        successNarrative: `HUMILHAÇÃO HISTÓRICA! Você deixou ${rivalOpp} no chão e fuzilou no ângulo de ${oppGk}!`,
+        failureNarrative: `${rivalOpp} apelou para o corpo e travou a passagem no limite!`
+      },
+      {
+        id: 'chain_rival_foul_trap',
+        label: `Adiantar a bola no corpo para cavar a expulsão / amarelo de ${rivalOpp}`,
+        description: 'Usar a cabeça fria contra a raiva do marcador.',
+        actionType: 'malandragem',
+        primaryStat: 'composure',
+        secondaryStat: 'pace',
+        risk: 'baixo',
+        contextFit: 'oportuna',
+        successImpact: 'great_play',
+        coachBonus: 5,
+        fansBonus: 8,
+        successNarrative: `Malandragem gigante! ${rivalOpp} caiu na armadilha, fez falta dura e levou cartão pesado!`,
+        failureNarrative: `${rivalOpp} tirou o pé na hora H e evitou a falta!`
+      },
+      {
+        id: 'chain_rival_cold_assist',
+        label: `Ignorar a provocação e enfiar bola mortal nas costas de ${rivalOpp} para ${strikerName}`,
+        description: 'Frieza letal punindo o marcador que saiu da posição para te caçar.',
+        actionType: 'passe',
+        primaryStat: 'vision',
+        secondaryStat: 'passing',
+        risk: 'medio',
+        contextFit: 'ideal',
+        successImpact: 'assist',
+        coachBonus: 7,
+        fansBonus: 9,
+        successNarrative: `Castigo imediato! ${rivalOpp} saiu da linha pra te marcar e você serviu ${strikerName} na boa!`,
+        failureNarrative: 'A cobertura dobrou rápido na entrada da área e cortou o passe!'
+      },
+      {
+        id: 'chain_rival_confront',
+        label: `Peitar ${rivalOpp} na dividida firme sem tirar o pé!`,
+        description: 'Mostrar sangue nos olhos e não aceitar intimidação no mano a mano.',
+        actionType: 'briga',
+        primaryStat: 'bravery',
+        secondaryStat: 'physical',
+        risk: 'alto',
+        contextFit: 'cautelosa',
+        successImpact: 'great_play',
+        fansBonus: 10,
+        teammatesBonus: 10
       }
     ];
   } else {

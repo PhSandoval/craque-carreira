@@ -11,7 +11,8 @@ import {
   MatchSubstitutionEvent,
   PlayerInjury,
   MatchGoalEvent,
-  PlayingTimeRole
+  PlayingTimeRole,
+  LiveMatchPosture
 } from '../types';
 import { 
   generateMatchMoments, 
@@ -78,6 +79,22 @@ import {
   evaluateChainedFollowUp,
   buildChainedProceduralMoment,
 } from '../services/matchChainEngine';
+import { getEffectiveClubCoachName, rollMatchWeatherCondition } from '../services/backstageTwistsService';
+import { getCoachPersonality } from '../services/coachPersonalityService';
+import {
+  LIVE_POSTURE_CONFIGS,
+  buildHalftimeTalk,
+  HalftimeTalkData,
+  HalftimeTalkOption,
+  shouldTriggerMicroDuel,
+  resolveMicroDuel,
+  MicroDuelContext,
+  DuelCorner,
+  DuelStyle,
+  recordRivalryHeat,
+  getHottestMatchRival,
+  MatchRivalryHeat,
+} from '../services/liveMatchInteractivityService';
 import confetti from 'canvas-confetti';
 import { 
   Trophy, 
@@ -142,7 +159,16 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     ? nationalTeamToClub(userNT)
     : (CLUBS[player.currentClub] || opponent);
 
-  const [stage, setStage] = useState<'intro' | 'simulating' | 'decision_prompt' | 'play_replay' | 'decision_result' | 'post_match'>('intro');
+  const [stage, setStage] = useState<
+    | 'intro'
+    | 'simulating'
+    | 'halftime_talk'
+    | 'decision_prompt'
+    | 'micro_duel'
+    | 'play_replay'
+    | 'decision_result'
+    | 'post_match'
+  >('intro');
   const [activeMoment, setActiveMoment] = useState<MatchDecisionMoment | null>(null);
   const [momentMinutes, setMomentMinutes] = useState<number[]>([]);
   const usedScenarioKeys = useRef<Set<string>>(new Set());
@@ -270,14 +296,38 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   // Chave única e imutável para esta partida específica
   const matchSessionKey = `${player.id}_${player.currentClub}_${opponent.id}_r${fixture?.roundNumber || player.currentMatchDay || 1}_${player.seasonYear || 2026}`;
 
+  // Clima & Gramado, Postura ao Vivo, Intervalo 45', Micro-Duelos e Memória de Rivalidade em Campo
+  const matchWeather = useMemo(
+    () => rollMatchWeatherCondition(player, opponent, fixture?.roundNumber || player.currentMatchDay || 1),
+    [matchSessionKey]
+  );
+  const [livePosture, setLivePosture] = useState<LiveMatchPosture>('equilibrado');
+  const livePostureRef = useRef<LiveMatchPosture>('equilibrado');
+  const halftimeDoneRef = useRef<boolean>(false);
+  const [halftimeData, setHalftimeData] = useState<HalftimeTalkData | null>(null);
+  const [halftimeReaction, setHalftimeReaction] = useState<string | null>(null);
+  const secondHalfBonusRef = useRef<number>(0);
+  const [activeMicroDuel, setActiveMicroDuel] = useState<MicroDuelContext | null>(null);
+  const [duelCorner, setDuelCorner] = useState<DuelCorner>('left');
+  const [duelStyle, setDuelStyle] = useState<DuelStyle>('placed');
+  const microDuelsCountRef = useRef<number>(0);
+  const matchRivalryRef = useRef<Record<string, MatchRivalryHeat>>({});
+  const playerRatingRef = useRef<number>(6.5);
+  const playerIsSentOffRef = useRef<boolean>(false);
+
   // Sincroniza refs com states
   useEffect(() => { playerScoreRef.current = playerScore; }, [playerScore]);
   useEffect(() => { opponentScoreRef.current = opponentScore; }, [opponentScore]);
   useEffect(() => { momentMinutesRef.current = momentMinutes; }, [momentMinutes]);
   useEffect(() => { ambientEventsRef.current = ambientEvents; }, [ambientEvents]);
+  useEffect(() => { livePostureRef.current = livePosture; }, [livePosture]);
+  useEffect(() => { playerRatingRef.current = playerRating; }, [playerRating]);
+  useEffect(() => { playerIsSentOffRef.current = playerIsSentOff; }, [playerIsSentOff]);
 
   // Gestão de Carga / Minutagem Dinâmica & Papel no Jogo
   const hierarchy = getSquadHierarchy(player, opponent, fixture);
+  const effectiveCoachName = getEffectiveClubCoachName(player, playerClub);
+  const effectiveCoachPersonality = getCoachPersonality(effectiveCoachName, playerClub.name);
   const initialRole: PlayingTimeRole = hierarchy.naturalRole || 'sub_60';
   const plannedEntryMinute = hierarchy.plannedEntryMinute ?? (
     initialRole === 'start' ? 0 : initialRole === 'sub_60' ? 62 : initialRole === 'sub_late' ? 79 : 90
@@ -345,6 +395,15 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     activeChainKindRef.current = undefined;
     prefetchedAIMomentRef.current = null;
     prefetchRequestIdRef.current += 1;
+    setLivePosture('equilibrado');
+    livePostureRef.current = 'equilibrado';
+    halftimeDoneRef.current = false;
+    setHalftimeData(null);
+    setHalftimeReaction(null);
+    secondHalfBonusRef.current = 0;
+    setActiveMicroDuel(null);
+    microDuelsCountRef.current = 0;
+    matchRivalryRef.current = {};
 
     const timeline = generateMatchTimeline(player, playerClub, opponent, [], odds);
     setAmbientEvents(timeline);
@@ -517,6 +576,10 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         recentPlays: matchPlayLogRef.current.slice(-4),
         usedMomentTitles: usedMomentTitlesRef.current.slice(-10),
         chainedEvent: chainEvent,
+        livePosture: livePostureRef.current,
+        weatherLabel: matchWeather.label,
+        activeRivalName: getHottestMatchRival(matchRivalryRef.current)?.opponentName,
+        coachPersonalityTag: effectiveCoachPersonality.shortTag,
         pitchZone: {
           zoneId: alignedZone.zoneId,
           zoneLabel: alignedZone.zoneLabel,
@@ -574,9 +637,12 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       setCurrentMinute(prevMin => {
         const nextMin = prevMin + 1;
 
-        // Desgaste de Stamina / Fôlego em tempo real
+        // Desgaste de Stamina / Fôlego em tempo real (considerando clima + postura ao vivo)
         if (homeLineupRef.current.length > 0) {
-          const updatedHome = tickLineupStamina(homeLineupRef.current, playerClub.playStyle);
+          const userDrainMult =
+            matchWeather.staminaDrainMult *
+            (LIVE_POSTURE_CONFIGS[livePostureRef.current]?.staminaDrainMult || 1.0);
+          const updatedHome = tickLineupStamina(homeLineupRef.current, playerClub.playStyle, userDrainMult);
           homeLineupRef.current = updatedHome;
           setHomeLineup(updatedHome);
         }
@@ -983,7 +1049,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         livePitchStateRef.current = nextPitch;
         setLivePitchState(nextPitch);
 
-        // Intervalo do 1º Tempo (45')
+        // Intervalo do 1º Tempo (45') — Vestiário Interativo!
         if (nextMin === 45) {
           setCommentaryFeed(feed => [
             ...feed,
@@ -994,6 +1060,31 @@ export const MatchModal: React.FC<MatchModalProps> = ({
               type: 'whistle'
             }
           ]);
+
+          if (
+            !halftimeDoneRef.current &&
+            !playerIsSentOffRef.current &&
+            userRestModeRef.current !== 'rest_full' &&
+            (hasSubbedInRef.current || plannedEntryMinute <= 78)
+          ) {
+            halftimeDoneRef.current = true;
+            const userLiveRow = homeLineupRef.current.find(p => p.isUserPlayer);
+            const talk = buildHalftimeTalk({
+              player,
+              opponentShortName: opponent.shortName,
+              coachName: effectiveCoachName,
+              coachPersonality: effectiveCoachPersonality,
+              score: { home: playerScoreRef.current, away: opponentScoreRef.current },
+              liveRating: playerRatingRef.current,
+              liveEnergy: Math.round(userLiveRow?.stamina ?? player.energy ?? 75),
+              weatherLabel: matchWeather.label,
+            });
+            setHalftimeData(talk);
+            setHalftimeReaction(null);
+            setIsPaused(true);
+            setStage('halftime_talk');
+            return 45;
+          }
         }
 
         // Apito Final (90')
@@ -1028,6 +1119,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   const handleSkipToNextLance = () => {
     if (momentMinutes.length > 0) {
       const nextTargetMin = momentMinutes[0];
+      if (nextTargetMin >= 45) {
+        halftimeDoneRef.current = true;
+      }
       setMomentMinutes(prev => prev.slice(1));
 
       // Processa quaisquer acontecimentos da linha do tempo ocorridos até esse minuto
@@ -1268,8 +1362,72 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     }
   };
 
+  const handleSelectHalftimeOption = (opt: HalftimeTalkOption) => {
+    triggerHaptic('tap');
+    setLivePosture(opt.newPosture);
+    livePostureRef.current = opt.newPosture;
+    secondHalfBonusRef.current = opt.secondHalfBonus;
+
+    if (opt.energyDelta !== 0) {
+      homeLineupRef.current = homeLineupRef.current.map(p =>
+        p.isUserPlayer
+          ? { ...p, stamina: Math.max(15, Math.min(100, Number((p.stamina + opt.energyDelta).toFixed(1)))) }
+          : p
+      );
+      setHomeLineup(homeLineupRef.current);
+    }
+
+    if (opt.coachDelta || opt.fansDelta) {
+      setRelationshipDeltas(prev => ({
+        ...prev,
+        coach: prev.coach + opt.coachDelta,
+        fans: prev.fans + opt.fansDelta,
+      }));
+    }
+
+    if (opt.extraMomentMin && !momentMinutesRef.current.includes(opt.extraMomentMin)) {
+      const nextMins = [...momentMinutesRef.current, opt.extraMomentMin].sort((a, b) => a - b);
+      momentMinutesRef.current = nextMins;
+      setMomentMinutes(nextMins);
+    }
+
+    setHalftimeReaction(opt.reactionQuote);
+    setCommentaryFeed(feed => [
+      ...feed,
+      {
+        id: 'comm_ht_choice',
+        minute: 45,
+        text: `Vestiário (${effectiveCoachName}): "${opt.label}" · Postura ajustada para ${LIVE_POSTURE_CONFIGS[opt.newPosture].label}.`,
+        type: 'whistle'
+      }
+    ]);
+  };
+
   const handleChooseOption = (option: MatchDecisionMoment['options'][0]) => {
     if (!activeMoment) return;
+    if (microDuelsCountRef.current < 2) {
+      const duel = shouldTriggerMicroDuel(option, activeMoment, player);
+      if (duel) {
+        setActiveMicroDuel(duel);
+        setDuelCorner('left');
+        setDuelStyle('placed');
+        setStage('micro_duel');
+        triggerHaptic('decision_prompt');
+        return;
+      }
+    }
+    executeDecisionWithOption(option);
+  };
+
+  const executeDecisionWithOption = (
+    option: MatchDecisionMoment['options'][0],
+    microDuelOverrides?: { chanceDelta: number; narrativePrefix: string }
+  ) => {
+    if (!activeMoment) return;
+    if (microDuelOverrides) {
+      microDuelsCountRef.current += 1;
+      setActiveMicroDuel(null);
+    }
     const baseMatchPlayer = {
       ...player,
       teammateAffinities: liveTeammateAffinitiesRef.current ?? player.teammateAffinities,
@@ -1282,7 +1440,14 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       option,
       activeMoment,
       opponent,
-      { home: homeLineupRef.current, away: awayLineupRef.current }
+      { home: homeLineupRef.current, away: awayLineupRef.current },
+      {
+        livePosture: livePostureRef.current,
+        matchWeather: matchWeather.type,
+        microDuelBonus: microDuelOverrides?.chanceDelta || 0,
+        halftimeBonus: secondHalfBonusRef.current,
+        narrativePrefix: microDuelOverrides?.narrativePrefix,
+      }
     );
 
     setLastDecisionResult(result);
@@ -1677,6 +1842,28 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       involvedOpponent: fieldCtx.opponentCoords.name
     });
 
+    // Atualiza calor de rivalidade individual em campo com o marcador deste lance
+    const markerActor = fieldCtx.opponentCoords.name;
+    let heatDelta = 0;
+    let heatReason = `lance aos ${activeMoment.minute}'`;
+    if (result.cardType === 'yellow' || result.cardType === 'red' || result.impact === 'clima_quente') {
+      heatDelta = 2;
+      heatReason = `dividida quente aos ${activeMoment.minute}'`;
+    } else if (
+      option.actionType === 'dividida_firme' ||
+      option.actionType === 'briga' ||
+      option.actionType === 'malandragem' ||
+      livePostureRef.current === 'provocar_marcador' ||
+      !result.success
+    ) {
+      heatDelta = 1;
+      heatReason = `duelo pegado aos ${activeMoment.minute}'`;
+    }
+    if (heatDelta > 0) {
+      matchRivalryRef.current = recordRivalryHeat(matchRivalryRef.current, markerActor, heatDelta, heatReason);
+    }
+
+    const hottestRival = getHottestMatchRival(matchRivalryRef.current);
     const seniorLeader = getActiveSeniorLeader();
     const chained = evaluateChainedFollowUp({
       player,
@@ -1687,8 +1874,18 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       seniorLeader,
       involvedTeammate: result.involvedTeammate || fieldCtx.allyCoords.name,
       opponent,
-      prevChainKind: activeChainKindRef.current
+      prevChainKind: activeChainKindRef.current,
+      hottestRival
     });
+    if (chained?.kind === 'on_pitch_rivalry_rematch' && hottestRival) {
+      matchRivalryRef.current = {
+        ...matchRivalryRef.current,
+        [hottestRival.opponentName]: {
+          ...hottestRival,
+          alreadyRematched: true
+        }
+      };
+    }
 
     // Invalida qualquer pré-carregamento anterior ao desfecho atual
     prefetchedAIMomentRef.current = null;
@@ -1732,7 +1929,11 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       scorerName: resolvedScorerName,
       markerName: fieldCtx.opponentCoords.name,
       gkName: fieldCtx.gkName,
-      coachName: hierarchy.coachName || playerClub.coachName || 'Comissão Técnica',
+      coachName: effectiveCoachName,
+      livePosture: livePostureRef.current,
+      weatherLabel: matchWeather.label,
+      activeRivalName: getHottestMatchRival(matchRivalryRef.current)?.opponentName,
+      coachPersonalityTag: effectiveCoachPersonality.shortTag,
       apiKey,
     }).then(aiNarration => {
       if (!aiNarration || replayTokenRef.current !== currentToken) return;
@@ -2527,6 +2728,40 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                       </button>
                     )}
                   </div>
+
+                  {(stage === 'simulating' || stage === 'decision_prompt') && !playerIsSentOff && userRestMode !== 'rest_full' && (
+                    <div className="pt-2.5 mt-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-[10px] font-semibold text-slate-400 mr-1">Postura:</span>
+                        {(Object.keys(LIVE_POSTURE_CONFIGS) as LiveMatchPosture[]).map(pKey => {
+                          const cfg = LIVE_POSTURE_CONFIGS[pKey];
+                          const isActive = livePosture === pKey;
+                          return (
+                            <button
+                              key={pKey}
+                              type="button"
+                              title={cfg.effectHint}
+                              onClick={() => {
+                                setLivePosture(pKey);
+                                livePostureRef.current = pKey;
+                                triggerHaptic('tap');
+                              }}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-colors border ${
+                                isActive
+                                  ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
+                                  : 'bg-white/[0.03] border-white/[0.07] text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {cfg.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="text-[10px] text-slate-400" title={matchWeather.summary}>
+                        {matchWeather.icon} {matchWeather.label}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2566,6 +2801,12 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                   <p className="text-center text-xs text-slate-400">
                     {fixture?.competitionName || opponent.league} • {fixture?.stageName || `Rodada ${player.currentMatchDay}`} • Estádio {fixture?.isHome === false ? opponent.stadium : playerClub.stadium}
                   </p>
+
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-300">
+                    <span className="px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08]">
+                      {matchWeather.icon} {matchWeather.label}
+                    </span>
+                  </div>
 
                   {fixture?.trophyName && (
                     <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 text-center text-xs font-bold text-amber-300 flex items-center justify-center gap-2">
@@ -2732,6 +2973,166 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                 </div>
               )}
 
+              {/* ESTÁGIO 2.5: INTERVALO NO VESTIÁRIO (45') */}
+              {stage === 'halftime_talk' && halftimeData && (
+                <div className="space-y-4 animate-fadeIn max-w-xl mx-auto">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 font-bold">
+                      ⏱️ Intervalo • 45'
+                    </span>
+                    <span className="text-slate-400 font-semibold">{halftimeData.moodTag}</span>
+                  </div>
+
+                  <div className="bg-white/[0.03] border-l-2 border-emerald-400 p-4 rounded-xl space-y-1.5">
+                    <div className="text-[11px] font-bold text-emerald-300">
+                      Téc. {effectiveCoachName} ({effectiveCoachPersonality.shortTag})
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">{halftimeData.coachSpeech}</p>
+                  </div>
+
+                  {halftimeReaction ? (
+                    <div className="bg-emerald-950/60 border border-emerald-500/35 rounded-xl p-4 space-y-3 text-center">
+                      <p className="text-xs sm:text-sm text-emerald-200 font-medium">{halftimeReaction}</p>
+                      <div className="text-[11px] text-slate-300">
+                        Postura atual: <strong className="text-white">{LIVE_POSTURE_CONFIGS[livePosture].label}</strong>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStage('simulating');
+                          setIsPaused(false);
+                        }}
+                        className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs uppercase tracking-wider"
+                      >
+                        Voltar para o 2º Tempo →
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <span className="text-[11px] font-semibold text-slate-400 block">Sua reação no vestiário:</span>
+                      {halftimeData.options.map(htOpt => (
+                        <button
+                          key={htOpt.id}
+                          type="button"
+                          onClick={() => handleSelectHalftimeOption(htOpt)}
+                          className="w-full text-left p-3.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.08] hover:border-emerald-400/50 transition-colors space-y-1"
+                        >
+                          <span className="font-bold text-white text-xs sm:text-sm block">{htOpt.label}</span>
+                          <p className="text-[11px] text-slate-400">{htOpt.description}</p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ESTÁGIO 3.2: MICRO-DUELO DECISIVO (CANTO + ESTILO) */}
+              {stage === 'micro_duel' && activeMicroDuel && (
+                <div className="space-y-4 animate-fadeIn max-w-lg mx-auto bg-white/[0.03] border border-amber-500/35 rounded-2xl p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35">
+                      ⚡ Duelo Direto
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => executeDecisionWithOption(activeMicroDuel.option)}
+                      className="text-[11px] text-slate-400 hover:text-white underline"
+                    >
+                      Executar rápido →
+                    </button>
+                  </div>
+
+                  <div>
+                    <h3 className="text-sm sm:text-base font-black text-white">{activeMicroDuel.title}</h3>
+                    <p className="text-xs text-slate-400 mt-0.5">{activeMicroDuel.subtitle}</p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-semibold text-slate-300 block">
+                      {activeMicroDuel.isGoalkeeperDuel ? '1. Canto da queda:' : '1. Canto do gol:'}
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'left', label: '↙️ Esquerda' },
+                          { id: 'center', label: '⬆️ Meio' },
+                          { id: 'right', label: '↘️ Direita' },
+                        ] as const
+                      ).map(c => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setDuelCorner(c.id)}
+                          className={`py-2.5 rounded-xl text-xs font-bold border transition-colors ${
+                            duelCorner === c.id
+                              ? 'bg-emerald-500 text-black border-emerald-400'
+                              : 'bg-white/[0.03] text-slate-300 border-white/10 hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          {c.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-semibold text-slate-300 block">
+                      {activeMicroDuel.isGoalkeeperDuel ? '2. Tipo de intervenção:' : '2. Estilo da batida:'}
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        activeMicroDuel.isGoalkeeperDuel
+                          ? [
+                              { id: 'placed', label: '🧤 Encaixar' },
+                              { id: 'power', label: '💥 Espalmar' },
+                              { id: 'chip', label: '🧊 Esperar' },
+                            ]
+                          : [
+                              { id: 'placed', label: '🎯 Colocado' },
+                              { id: 'power', label: '🚀 Bomba' },
+                              { id: 'chip', label: '🪄 Cavadinha' },
+                            ]
+                      ).map(st => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setDuelStyle(st.id as DuelStyle)}
+                          className={`py-2.5 rounded-xl text-xs font-bold border transition-colors ${
+                            duelStyle === st.id
+                              ? 'bg-amber-400 text-black border-amber-300'
+                              : 'bg-white/[0.03] text-slate-300 border-white/10 hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const gkRow = awayLineupRef.current.find(p => p.position === 'GOL');
+                      const duelRes = resolveMicroDuel({
+                        duel: activeMicroDuel,
+                        corner: duelCorner,
+                        style: duelStyle,
+                        player,
+                        gkOvr: gkRow?.ovr || 73,
+                        seed: (activeMoment?.minute || 10) * 13 + Math.floor(Math.random() * 100),
+                      });
+                      executeDecisionWithOption(activeMicroDuel.option, {
+                        chanceDelta: duelRes.chanceDelta,
+                        narrativePrefix: duelRes.narrativePrefix,
+                      });
+                    }}
+                    className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs uppercase tracking-wider transition-colors"
+                  >
+                    Executar Lance Agora!
+                  </button>
+                </div>
+              )}
+
               {/* ESTÁGIO 3: DECISÃO TÁTICA */}
               {stage === 'decision_prompt' && activeMoment && (
                 <div className="space-y-3.5 animate-fadeIn">
@@ -2797,6 +3198,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                       const evalInfo = evaluateOptionSuitability(effectiveMatchPlayer, option, {
                         moment: activeMoment,
                         lineup: homeLineupRef.current,
+                        livePosture,
+                        matchWeather: matchWeather.type,
+                        halftimeBonus: secondHalfBonusRef.current,
                       });
 
                       return (

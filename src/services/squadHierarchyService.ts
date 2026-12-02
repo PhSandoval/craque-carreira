@@ -30,13 +30,25 @@ export function getSquadHierarchy(
   fixture?: MatchFixture
 ): SquadHierarchy {
   const club = findClub(player.currentClub);
-  const coachName = club.coachName || 'Comissão Técnica';
+  const effectiveCoachName =
+    player.clubBackstage?.clubName === club.name && player.clubBackstage?.overrideCoachName
+      ? player.clubBackstage.overrideCoachName
+      : club.coachName || 'Comissão Técnica';
+  const coachName = effectiveCoachName;
   const prestige = club.prestige || 3;
   const isGiantClub = prestige >= 4;
 
+  const injuredCompName =
+    player.clubBackstage?.clubName === club.name &&
+    (player.clubBackstage?.starCompetitorInjuredUntilRound || 0) >= (player.currentMatchDay || 1)
+      ? player.clubBackstage?.injuredCompetitorName
+      : undefined;
+
   // Busca companheiros reais do elenco priorizando a POSIÇÃO EXATA antes das compatíveis
   const squad = (club.squad || []).filter(
-    p => !p.name.toLowerCase().includes((player.surname || '').toLowerCase())
+    p =>
+      !p.name.toLowerCase().includes((player.surname || '').toLowerCase()) &&
+      (!injuredCompName || p.name.toLowerCase() !== injuredCompName.toLowerCase())
   );
 
   const exactMatches = squad
@@ -91,6 +103,7 @@ export function getSquadHierarchy(
     opponent,
     fixture,
     coachName,
+    coachPersonality: coachDecision.personality,
   });
 
   return {

@@ -8,13 +8,16 @@ import {
   MatchSubstitutionEvent, 
   MatchFixture, 
   PlayingTimeRole,
-  Position 
+  Position,
+  LiveMatchPosture,
+  MatchWeatherType
 } from '../types';
 import { CLUBS } from '../data/clubs';
 import { getSquadHierarchy } from './squadHierarchyService';
 import { applySavedClubSigningsToClubs, getSavedClubSignings } from './clubTransferAIService';
 import { createZoneAwareMoment, LivePitchState } from './pitchZoneEngine';
 import { hydrateFMAttributes } from './footballManagerAttributes';
+import { LIVE_POSTURE_CONFIGS } from './liveMatchInteractivityService';
 
 export const ATTRIBUTE_LABELS: Record<keyof PlayerAttributes, string> = {
   // Principais legados
@@ -87,6 +90,10 @@ export interface DecisionEvaluation {
 export interface ChemistryEvaluationContext {
   moment?: MatchDecisionMoment | null;
   lineup?: MatchLineupPlayer[];
+  livePosture?: LiveMatchPosture;
+  matchWeather?: MatchWeatherType;
+  microDuelBonus?: number;
+  halftimeBonus?: number;
 }
 
 function normalizeNameForChemistry(text: string): string {
@@ -248,10 +255,43 @@ export function evaluateOptionSuitability(
   const chemistry = getOptionChemistryBonus(player, option, chemistryCtx);
   const chemistryBonus = chemistry.bonus;
 
+  // 5. Postura Tática ao Vivo, Clima/Gramado, Bônus do Intervalo e Micro-Duelo Decisivo
+  let postureBonus = 0;
+  if (chemistryCtx?.livePosture) {
+    postureBonus = LIVE_POSTURE_CONFIGS[chemistryCtx.livePosture]?.getChanceDelta(option) || 0;
+  }
+
+  let weatherBonus = 0;
+  if (chemistryCtx?.matchWeather === 'chuva_pesada') {
+    if (option.actionType === 'passe' || option.actionType === 'cruzamento') weatherBonus -= 5;
+    if (option.actionType === 'dividida_firme' || option.actionType === 'desarme' || pStatKey === 'longShots' || pStatKey === 'physical') {
+      weatherBonus += 5;
+    }
+  } else if (chemistryCtx?.matchWeather === 'caldeirao_noturno') {
+    if (option.actionType === 'finalizacao' || option.actionType === 'drible') weatherBonus += 4;
+  }
+
+  const microDuelBonus = chemistryCtx?.microDuelBonus || 0;
+  const halftimeBonus = chemistryCtx?.halftimeBonus || 0;
+
   // Chance de sucesso calculada dinamicamente (20% a 94%), descontando limitação por lesão se houver
   const totalChance = Math.min(
     94,
-    Math.max(20, Math.round((effectiveStat * 0.70) + contextBonus + styleBonus + energyMod + chemistryBonus + injuryChancePenalty))
+    Math.max(
+      20,
+      Math.round(
+        effectiveStat * 0.70 +
+          contextBonus +
+          styleBonus +
+          energyMod +
+          chemistryBonus +
+          injuryChancePenalty +
+          postureBonus +
+          weatherBonus +
+          microDuelBonus +
+          halftimeBonus
+      )
+    )
   );
 
   // Categoria de ação tática para identificação visual clara (nunca cair por padrão em Finalização!)
@@ -1120,7 +1160,8 @@ export function generateTeamLineupAndBench(
  */
 export function tickLineupStamina(
   lineup: MatchLineupPlayer[],
-  playStyle: string = ''
+  playStyle: string = '',
+  userExtraMult: number = 1.0
 ): MatchLineupPlayer[] {
   const isHighPress = playStyle.toLowerCase().includes('pressão') || playStyle.toLowerCase().includes('transição');
   const pressMultiplier = isHighPress ? 1.15 : 1.0;
@@ -1136,7 +1177,8 @@ export function tickLineupStamina(
     else if (player.position === 'MEI') decayRate = 0.78;
     else if (player.position === 'CA' || player.position === 'PE' || player.position === 'PD') decayRate = 0.68;
 
-    const newStamina = Math.max(15, Number((player.stamina - (decayRate * pressMultiplier)).toFixed(1)));
+    const mult = pressMultiplier * (player.isUserPlayer ? userExtraMult : 1.0);
+    const newStamina = Math.max(15, Number((player.stamina - decayRate * mult).toFixed(1)));
     return {
       ...player,
       stamina: newStamina
@@ -1763,9 +1805,47 @@ export function resolveDecision(
   option: MatchDecisionOption,
   moment?: MatchDecisionMoment | null,
   opponent?: Club | null,
-  activeLineups?: { home?: MatchLineupPlayer[]; away?: MatchLineupPlayer[] }
+  activeLineups?: { home?: MatchLineupPlayer[]; away?: MatchLineupPlayer[] },
+  extraContext?: {
+    livePosture?: LiveMatchPosture;
+    matchWeather?: MatchWeatherType;
+    microDuelBonus?: number;
+    halftimeBonus?: number;
+    narrativePrefix?: string;
+  }
 ): DecisionResolutionResult {
-  const evaluation = evaluateOptionSuitability(player, option, { moment, lineup: activeLineups?.home });
+  const res = resolveDecisionCore(player, option, moment, opponent, activeLineups, extraContext);
+  const postureCfg = extraContext?.livePosture ? LIVE_POSTURE_CONFIGS[extraContext.livePosture] : undefined;
+  if (postureCfg && res.success && postureCfg.ratingBonusOnSuccess > 0 && res.ratingDelta !== undefined) {
+    res.ratingDelta = Number((res.ratingDelta + postureCfg.ratingBonusOnSuccess).toFixed(2));
+  }
+  if (extraContext?.narrativePrefix && !res.text.startsWith(extraContext.narrativePrefix)) {
+    res.text = `${extraContext.narrativePrefix} ${res.text}`.trim();
+  }
+  return res;
+}
+
+function resolveDecisionCore(
+  player: PlayerProfile,
+  option: MatchDecisionOption,
+  moment?: MatchDecisionMoment | null,
+  opponent?: Club | null,
+  activeLineups?: { home?: MatchLineupPlayer[]; away?: MatchLineupPlayer[] },
+  extraContext?: {
+    livePosture?: LiveMatchPosture;
+    matchWeather?: MatchWeatherType;
+    microDuelBonus?: number;
+    halftimeBonus?: number;
+  }
+): DecisionResolutionResult {
+  const evaluation = evaluateOptionSuitability(player, option, {
+    moment,
+    lineup: activeLineups?.home,
+    livePosture: extraContext?.livePosture,
+    matchWeather: extraContext?.matchWeather,
+    microDuelBonus: extraContext?.microDuelBonus,
+    halftimeBonus: extraContext?.halftimeBonus,
+  });
   const roll = Math.random() * 100;
   const isSuccess = roll < evaluation.totalChance;
 

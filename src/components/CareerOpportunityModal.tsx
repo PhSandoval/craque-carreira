@@ -3,6 +3,11 @@ import { PlayerProfile, CareerOpportunity } from '../types';
 import { createMemory } from '../services/careerMemory';
 import { registerSponsorshipFromOpportunity } from '../services/economyAndContractService';
 import { triggerHaptic } from '../services/hapticsService';
+import {
+  advanceOrResolveArc,
+  createCareerPromise,
+  maybeSpawnArcFromGenericOpportunity,
+} from '../services/narrativeArcService';
 import { Sparkles, Trophy, Shield, Users, TrendingUp, CheckCircle, ArrowRight } from 'lucide-react';
 
 interface CareerOpportunityModalProps {
@@ -73,9 +78,34 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
       newPlayer.memories = [mem, ...(player.memories || [])];
     }
 
+    // Avança/encerra arco aberto ou dispara novo arco narrativo de múltiplas semanas & promessas
+    if (opportunity.arcId) {
+      const shouldResolveNow =
+        Boolean(opt.effects.resolvesArcId) ||
+        (opportunity.arcStage !== undefined &&
+          opportunity.arcMaxStages !== undefined &&
+          opportunity.arcStage >= opportunity.arcMaxStages);
+      newPlayer.activeArcs = advanceOrResolveArc(newPlayer, opportunity.arcId, shouldResolveNow, opt.label);
+    } else {
+      const spawnedArc = maybeSpawnArcFromGenericOpportunity(newPlayer, opportunity, opt);
+      if (spawnedArc) {
+        newPlayer.activeArcs = [spawnedArc, ...(newPlayer.activeArcs || [])];
+      }
+    }
+
+    let createdPromiseTitle: string | undefined;
+    if (opt.effects.createsPromise) {
+      const newPromise = createCareerPromise(newPlayer, opt.effects.createsPromise);
+      newPlayer.activePromises = [newPromise, ...(newPlayer.activePromises || [])];
+      createdPromiseTitle = newPromise.title;
+    }
+
     // Limpa a oportunidade ativa e registra contrato de patrocínio se aplicável
     newPlayer.activeOpportunity = null;
     let finalResultText = opt.consequenceText;
+    if (createdPromiseTitle) {
+      finalResultText = `${finalResultText} 🎯 Nova promessa firmada: "${createdPromiseTitle}".`;
+    }
     if (opportunity.type === 'sponsorship') {
       const spRes = registerSponsorshipFromOpportunity(newPlayer, opportunity, opt.label);
       newPlayer = spRes.updatedPlayer;

@@ -263,7 +263,10 @@ export function calculateCoachMatchDecision(
   topCompetitor?: { name: string; ovr: number; position: Position; isStar?: boolean },
   fixture?: MatchFixture
 ): CoachMatchDecision {
-  const coachName = club.coachName || 'Comissão Técnica';
+  const coachName =
+    player.clubBackstage?.clubName === club.name && player.clubBackstage?.overrideCoachName
+      ? player.clubBackstage.overrideCoachName
+      : club.coachName || 'Comissão Técnica';
   const personality = getCoachPersonality(coachName, club.name);
   const isGiant = club.prestige >= 4;
 

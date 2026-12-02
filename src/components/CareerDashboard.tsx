@@ -4,6 +4,7 @@ import { findClub, getTransferOffersForPlayer } from '../data/clubs';
 import { getNextMatchFixture, getLeagueStandings, getActiveSeasonCompetitions } from '../services/tournamentService';
 import { getStateCupStandings } from '../services/syncLeagueSimulationService';
 import { getSquadHierarchy } from '../services/squadHierarchyService';
+import { getEffectiveClubCoachName } from '../services/backstageTwistsService';
 import { ensurePlayerEconomy, formatEurCurrency } from '../services/economyAndContractService';
 import { buildSeasonAgenda } from '../services/seasonAgendaService';
 import { getOrInitNewsFeed } from '../services/newsService';
@@ -30,7 +31,9 @@ import {
   FastForward,
   ArrowRightLeft,
   Trophy,
-  Newspaper
+  Newspaper,
+  MessageSquare,
+  Target
 } from 'lucide-react';
 
 export type DashboardTab = 'resumo' | 'treino' | 'ligas' | 'mercado' | 'perfil';
@@ -57,6 +60,7 @@ interface CareerDashboardProps {
   onSimulateInjuryRound: () => void;
   onOpenOpportunity: () => void;
   onOpenNewsPopup: (article: NewsArticle) => void;
+  onOpenProactiveActions: () => void;
 }
 
 const WEEK_DAY_LABELS = [
@@ -86,7 +90,8 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
   onOpenMedicalCenter,
   onSimulateInjuryRound,
   onOpenOpportunity,
-  onOpenNewsPopup
+  onOpenNewsPopup,
+  onOpenProactiveActions
 }) => {
   const player = ensurePlayerEconomy(rawPlayer);
   const currentClubObj = findClub(player.currentClub);
@@ -499,8 +504,103 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
               )}
             </section>
 
-            {/* 3. Bloco Lateral: Últimas Notícias + Relações */}
+            {/* 3. Bloco Lateral: Bastidores Vivos & Promessas + Últimas Notícias */}
             <div className="lg:col-span-5 space-y-5">
+              {/* Bastidores Vivos & Ações Proativas */}
+              {(() => {
+                const hierarchy = getSquadHierarchy(effectivePlayer, nextFixture.opponent, nextFixture);
+                const effectiveCoach = getEffectiveClubCoachName(effectivePlayer, currentClubObj);
+                const activeArcs = (effectivePlayer.activeArcs || []).filter(a => a.status === 'active');
+                const activePromises = (effectivePlayer.activePromises || []).filter(p => p.status === 'active');
+
+                return (
+                  <section className="bg-[#11151d] border border-white/[0.07] rounded-2xl p-5 space-y-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400 block">
+                          Bastidores Vivos & Promessas
+                        </span>
+                        <div className="text-xs font-bold text-white mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span>Téc. {effectiveCoach}</span>
+                          {hierarchy.coachPersonality && (
+                            <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[10px] font-bold">
+                              {hierarchy.coachPersonality.shortTag}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('tap');
+                          onOpenProactiveActions();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-bold text-[11px] flex items-center gap-1.5 transition-colors shrink-0"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>Sala do Técnico / Mídia</span>
+                      </button>
+                    </div>
+
+                    {activePromises.length > 0 && (
+                      <div className="space-y-1.5">
+                        {activePromises.map(p => {
+                          const progText =
+                            p.metric === 'avg_rating'
+                              ? `Média ${p.matchesTracked > 0 ? (p.currentValue / p.matchesTracked).toFixed(1) : '—'} / ${p.targetValue.toFixed(1)}`
+                              : p.metric === 'no_cards'
+                              ? `${p.matchesTracked} jogo(s) limpo(s)`
+                              : `${p.currentValue}/${p.targetValue}`;
+                          return (
+                            <div
+                              key={p.id}
+                              className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs space-y-0.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-amber-200 flex items-center gap-1">
+                                  <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                  <span>{p.title}</span>
+                                </span>
+                                <span className="text-[10px] font-mono text-amber-300 shrink-0">
+                                  {progText} · Prazo R{p.deadlineRound}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-300">{p.description}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {activeArcs.length > 0 && (
+                      <div className="space-y-1.5">
+                        {activeArcs.map(arc => (
+                          <div
+                            key={arc.id}
+                            className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/25 text-xs space-y-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-purple-200">{arc.title}</span>
+                              <span className="text-[10px] font-mono text-purple-300 shrink-0">
+                                Cap. {arc.stage}/{arc.maxStages} · Próx. R{arc.nextTriggerRound}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-400">{arc.summary}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {activePromises.length === 0 && activeArcs.length === 0 && (
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        Nenhuma promessa aberta no momento. Você pode provocar conversas com{' '}
+                        <strong className="text-slate-200">{effectiveCoach}</strong>, pedir bola parada ou agitar a imprensa quando quiser.
+                      </p>
+                    )}
+                  </section>
+                );
+              })()}
+
               <section className="bg-[#11151d] border border-white/[0.07] rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold text-white flex items-center gap-2">

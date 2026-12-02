@@ -182,6 +182,75 @@ export interface PlayerProfile {
   activeSponsors?: SponsorshipDeal[];
   financeHistory?: FinanceTransaction[];
   purchasedUpgrades?: string[];
+  activeArcs?: CareerNarrativeArc[];
+  activePromises?: CareerPromise[];
+  clubBackstage?: ClubBackstageState | null;
+  proactiveCooldowns?: ProactiveActionCooldowns;
+  freeKickTakerPrivilege?: boolean;
+}
+
+export type LiveMatchPosture =
+  | 'equilibrado'
+  | 'jogar_simples'
+  | 'chamar_responsa'
+  | 'provocar_marcador'
+  | 'poupar_folego';
+
+export type MatchWeatherType =
+  | 'normal'
+  | 'chuva_pesada'
+  | 'calor_extremo'
+  | 'caldeirao_noturno';
+
+export interface CareerNarrativeArc {
+  id: string;
+  arcKey:
+    | 'tactical_rebellion'
+    | 'secret_agent_talks'
+    | 'dressing_room_rift'
+    | 'media_feud'
+    | 'new_coach_era';
+  title: string;
+  summary: string;
+  stage: number; // 1, 2, 3
+  maxStages: number;
+  nextTriggerRound: number;
+  status: 'active' | 'resolved';
+  tone: 'tension' | 'opportunity' | 'redemption';
+  keyActorName: string;
+  lastChoiceSummary?: string;
+  startedAtRound: number;
+}
+
+export interface CareerPromise {
+  id: string;
+  title: string;
+  description: string;
+  issuer: 'coach' | 'board' | 'fans' | 'self';
+  issuerName: string;
+  metric: 'goal_contributions' | 'avg_rating' | 'no_cards' | 'wins' | 'clean_sheets';
+  targetValue: number;
+  currentValue: number;
+  matchesTracked: number;
+  startRound: number;
+  deadlineRound: number;
+  status: 'active' | 'fulfilled' | 'broken';
+  rewardSummary: string;
+  penaltySummary: string;
+}
+
+export interface ClubBackstageState {
+  clubName: string;
+  overrideCoachName?: string;
+  coachSackedAtRound?: number;
+  previousCoachName?: string;
+  starCompetitorInjuredUntilRound?: number;
+  injuredCompetitorName?: string;
+}
+
+export interface ProactiveActionCooldowns {
+  lastCoachRoomRound?: number;
+  lastMediaActionRound?: number;
 }
 
 export interface MatchHistoryEntry {
@@ -293,6 +362,30 @@ export interface PlayerInjury {
   };
 }
 
+export interface CareerOpportunityOption {
+  id: string;
+  label: string;
+  description: string;
+  risk?: 'baixo' | 'medio' | 'alto';
+  consequenceText: string;
+  effects: {
+    moralDelta?: number;
+    energyDelta?: number;
+    marketValueDeltaEur?: number;
+    coachTrustDelta?: number;
+    fansTrustDelta?: number;
+    boardTrustDelta?: number;
+    teammatesTrustDelta?: number;
+    tagEarned?: string;
+    memoryTitle?: string;
+    memoryDesc?: string;
+    startsArcKey?: CareerNarrativeArc['arcKey'];
+    advancesArcId?: string;
+    resolvesArcId?: string;
+    createsPromise?: Omit<CareerPromise, 'id' | 'currentValue' | 'matchesTracked' | 'status'>;
+  };
+}
+
 export interface CareerOpportunity {
   id: string;
   type: 'scout' | 'sponsorship' | 'national_team' | 'locker_room' | 'contract_renewal' | 'fan_clash';
@@ -302,25 +395,10 @@ export interface CareerOpportunity {
   source: string; // ex: "Scout Internacional (Borussia Dortmund)", "Nike Brasil", "CBF Sub-17", "Diretoria"
   badge: string;
   badgeColor?: string;
-  options: {
-    id: string;
-    label: string;
-    description: string;
-    risk?: 'baixo' | 'medio' | 'alto';
-    consequenceText: string;
-    effects: {
-      moralDelta?: number;
-      energyDelta?: number;
-      marketValueDeltaEur?: number;
-      coachTrustDelta?: number;
-      fansTrustDelta?: number;
-      boardTrustDelta?: number;
-      teammatesTrustDelta?: number;
-      tagEarned?: string;
-      memoryTitle?: string;
-      memoryDesc?: string;
-    };
-  }[];
+  arcId?: string;
+  arcStage?: number;
+  arcMaxStages?: number;
+  options: CareerOpportunityOption[];
 }
 
 export interface NewsArticle {

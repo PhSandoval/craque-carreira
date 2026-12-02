@@ -16,6 +16,7 @@ import { MatchModal } from './components/MatchModal';
 import { SettingsModal } from './components/SettingsModal';
 import { MedicalCenterModal } from './components/MedicalCenterModal';
 import { CareerOpportunityModal } from './components/CareerOpportunityModal';
+import { ProactiveActionsModal } from './components/ProactiveActionsModal';
 import { PositionTransitionModal } from './components/PositionTransitionModal';
 import { EventPopupModal, CareerPopupEvent } from './components/EventPopupModal';
 import { getNextMatchFixture } from './services/tournamentService';
@@ -40,6 +41,15 @@ import { getPlayerKnownName } from './utils/playerDisplay';
 import { CloudUserInfo, subscribeCloudAuth, saveCareerToCloud } from './services/cloudSaveService';
 import { findClub } from './data/clubs';
 import { evaluateLowMinutesMarketOffer, getUserRecentMinutesAvg } from './services/playingTimeService';
+import {
+  buildArcChapterOpportunity,
+  evaluatePromisesAfterMatch,
+  getDueNarrativeArc,
+} from './services/narrativeArcService';
+import {
+  evaluateWeeklyBackstageTwist,
+  getEffectiveClubCoachName,
+} from './services/backstageTwistsService';
 
 const STORAGE_KEY_PLAYER = 'craque_carreira_player_v3';
 const STORAGE_KEY_API = 'craque_gemini_api_key_v1';
@@ -150,6 +160,7 @@ export const App: React.FC = () => {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showMedicalCenterModal, setShowMedicalCenterModal] = useState(false);
   const [showOpportunityModal, setShowOpportunityModal] = useState(false);
+  const [showProactiveActionsModal, setShowProactiveActionsModal] = useState(false);
   const [transitionRecommendation, setTransitionRecommendation] = useState<PositionTransitionRecommendation | null>(null);
   const [showTransitionModal, setShowTransitionModal] = useState(false);
 
@@ -319,6 +330,7 @@ export const App: React.FC = () => {
 
     // Dia 1 -> Dia 2 (Dia de Treino no CT)
     if (weekDay === 1) {
+      const effectiveCoach = getEffectiveClubCoachName(player, clubObj);
       const nextPlayer: PlayerProfile = {
         ...player,
         currentWeekDay: 2,
@@ -333,7 +345,7 @@ export const App: React.FC = () => {
           badge: 'Dia 2 • Centro de Treinamento',
           title: 'Sessão Tática & Foco Semanal Aberta',
           subtitle: `${clubObj.name} • Rodada ${effectiveMatchDay}/38`,
-          description: `A comissão técnica de ${clubObj.coachName} aguarda você no gramado do CT para definir o foco do treino desta semana.`,
+          description: `A comissão técnica de ${effectiveCoach} aguarda você no gramado do CT para definir o foco do treino desta semana.`,
           highlights: [
             { label: 'Fôlego', value: `${nextPlayer.energy}%`, tone: 'emerald' },
             { label: 'OVR Atual', value: String(nextPlayer.ovr), tone: 'sky' }
@@ -389,7 +401,37 @@ export const App: React.FC = () => {
         (nextPlayer.history || []).reduce((acc, h) => acc + (h.games || 0), 0) +
         (nextPlayer.currentSeasonStats?.games || 0);
 
-      if (totalPlayedGames >= 1 && Math.random() < 0.25) {
+      // 1. Prioridade máxima: capítulo vencido de um arco narrativo multi-semana
+      const dueArc = getDueNarrativeArc(nextPlayer, effectiveMatchDay);
+      if (dueArc) {
+        const arcOpp = buildArcChapterOpportunity(nextPlayer, dueArc);
+        setPlayer(curr => (curr ? { ...curr, activeOpportunity: arcOpp } : null));
+        setShowOpportunityModal(true);
+        return;
+      }
+
+      const nextFixture = getNextMatchFixture(nextPlayer);
+
+      // 2. Reviravoltas imprevisíveis de bastidores (troca de técnico ou lesão de véspera do titular)
+      if (totalPlayedGames >= 1) {
+        const twist = evaluateWeeklyBackstageTwist(nextPlayer, nextFixture);
+        if (twist) {
+          setPlayer(twist.updatedPlayer);
+          enqueuePopup({
+            id: `popup_twist_${Date.now()}`,
+            category: twist.popup.category,
+            badge: twist.popup.badge,
+            title: twist.popup.title,
+            subtitle: twist.popup.subtitle,
+            description: twist.popup.description,
+            primaryActionLabel: 'Entendido',
+          });
+          return;
+        }
+      }
+
+      // 3. Oportunidade dinâmica / Gemini (55% de chance, antes 25%)
+      if (totalPlayedGames >= 1 && Math.random() < 0.55) {
         const lastPlayed = (nextPlayer.matchHistory || [])
           .filter(m => !m.skippedReason)
           .slice(-1)[0];
@@ -418,7 +460,6 @@ export const App: React.FC = () => {
         return;
       }
 
-      const nextFixture = getNextMatchFixture(nextPlayer);
       if (nextFixture.isCupKnockout || nextFixture.isNationalTeamMatch) {
         enqueuePopup({
           id: `popup_prematch_${Date.now()}`,
@@ -478,13 +519,14 @@ export const App: React.FC = () => {
       }
 
       if (!nextPlayer.weeklyTrainingDone) {
+        const effectiveCoach = getEffectiveClubCoachName(nextPlayer, clubObj);
         enqueuePopup({
           id: `popup_need_train_${Date.now()}`,
           category: 'training',
           badge: 'Último Aviso antes do Jogo',
           title: 'Treino Semanal ainda não concluído',
           subtitle: 'Complete seu treino antes de ir a campo',
-          description: `${clubObj.coachName} exige o cumprimento do foco semanal antes da escalação oficial. Realize a sessão de treino para liberar a partida!`,
+          description: `${effectiveCoach} exige o cumprimento do foco semanal antes da escalação oficial. Realize a sessão de treino para liberar a partida!`,
           primaryActionLabel: 'Ir para Treino Obrigatório',
           onPrimaryAction: () => {
             setTrainingSubTab('attributes');
@@ -843,6 +885,23 @@ export const App: React.FC = () => {
       currentClub: nextClubName,
       loanStatus: nextLoanStatus,
       teammateAffinities: nextAffinities,
+      clubBackstage:
+        nextClubName !== postMatchEcon.currentClub
+          ? null
+          : agedPlayerCandidate.clubBackstage
+          ? {
+              ...agedPlayerCandidate.clubBackstage,
+              starCompetitorInjuredUntilRound: undefined,
+              injuredCompetitorName: undefined,
+            }
+          : null,
+      freeKickTakerPrivilege: false,
+      activeArcs: (agedPlayerCandidate.activeArcs || []).map(a =>
+        a.status === 'active' ? { ...a, status: 'resolved' } : a
+      ),
+      activePromises: (agedPlayerCandidate.activePromises || []).map(p =>
+        p.status === 'active' ? { ...p, status: 'fulfilled' } : p
+      ),
       seasonYear: nextSeasonYear,
       currentMatchDay: 1,
       currentWeekDay: 1,
@@ -896,6 +955,31 @@ export const App: React.FC = () => {
 
       // Regeneração Semanal Automática de Energia (+25% ou +37% com câmara hiperbárica)
       let restedPlayer = applyWeeklyRestRecovery(postInjuryPlayer);
+
+      // Avalia promessas ativas pós-jogo e dispara alertas reais de cumprimento ou cobrança
+      const promiseEval = evaluatePromisesAfterMatch(restedPlayer, {
+        round: completedMatchDay,
+        goals: pStats.goals || 0,
+        assists: pStats.assists || 0,
+        rating: pStats.rating || 6.5,
+        won: outcome.score.playerTeam > outcome.score.opponentTeam,
+        conceded: outcome.score.opponentTeam,
+        yellowCard: Boolean(pStats.yellowCard),
+        redCard: Boolean(pStats.redCard),
+      });
+      restedPlayer = promiseEval.updatedPlayer;
+      for (const ev of promiseEval.resolvedEvents) {
+        enqueuePopup({
+          id: `popup_promise_${ev.promise.id}_${Date.now()}`,
+          category: 'coach_note',
+          badge: ev.fulfilled ? 'Promessa Cumprida' : 'Promessa Quebrada',
+          title: ev.headline,
+          subtitle: `${ev.promise.issuerName} • Prazo R${ev.promise.deadlineRound}`,
+          description: ev.summary,
+          primaryActionLabel: ev.fulfilled ? 'Excelente!' : 'Seguir em Frente',
+        });
+      }
+
       const safeMatchDay = Math.max(
         restedPlayer.currentMatchDay || 1,
         (restedPlayer.currentSeasonStats?.games || 0) + 1
@@ -1133,6 +1217,14 @@ export const App: React.FC = () => {
         energy: 100,
         weeklyPhysioDone: false,
         teammateAffinities: undefined,
+        clubBackstage: null,
+        freeKickTakerPrivilege: false,
+        activeArcs: (ensuredPlayer.activeArcs || []).map(a =>
+          a.status === 'active' ? { ...a, status: 'resolved' } : a
+        ),
+        activePromises: (ensuredPlayer.activePromises || []).map(p =>
+          p.status === 'active' ? { ...p, status: 'fulfilled' } : p
+        ),
         transferStatus: 'rotacao',
         lastMarketDecisionRound: ensuredPlayer.currentMatchDay,
         loanStatus: {
@@ -1255,6 +1347,14 @@ export const App: React.FC = () => {
         weeklyPhysioDone: false,
         loanStatus: null,
         teammateAffinities: undefined,
+        clubBackstage: null,
+        freeKickTakerPrivilege: false,
+        activeArcs: (ensuredPlayer.activeArcs || []).map(a =>
+          a.status === 'active' ? { ...a, status: 'resolved' } : a
+        ),
+        activePromises: (ensuredPlayer.activePromises || []).map(p =>
+          p.status === 'active' ? { ...p, status: 'fulfilled' } : p
+        ),
         transferStatus: 'rotacao',
         lastMarketDecisionRound: ensuredPlayer.currentMatchDay,
         contract: nextContract,
@@ -1494,6 +1594,7 @@ export const App: React.FC = () => {
               onSimulateInjuryRound={handleSimulateInjuryRound}
               onOpenOpportunity={() => setShowOpportunityModal(true)}
               onOpenNewsPopup={handleOpenNewsPopup}
+              onOpenProactiveActions={() => setShowProactiveActionsModal(true)}
             />
           </div>
         )}
@@ -1529,6 +1630,14 @@ export const App: React.FC = () => {
           player={player}
           opportunity={player.activeOpportunity}
           onClose={() => setShowOpportunityModal(false)}
+          onUpdatePlayer={(upd) => setPlayer(upd)}
+        />
+      )}
+
+      {showProactiveActionsModal && player && (
+        <ProactiveActionsModal
+          player={player}
+          onClose={() => setShowProactiveActionsModal(false)}
           onUpdatePlayer={(upd) => setPlayer(upd)}
         />
       )}
