@@ -38,7 +38,7 @@ export function resolveTrophyType(name: string = ''): TrophyVisualType {
   if (n.includes('eurocopa') || n.includes('uefa euro')) return 'euro';
   if (n.includes('copa do brasil') || n.includes('copa do br')) return 'copa_do_brasil';
   if (n.includes('brasileir') || n.includes('série a') || n.includes('série b') || n.includes('série c')) return 'brasileirao';
-  if (n.includes('paulist') || n.includes('carioc') || n.includes('mineir') || n.includes('gaúch') || n.includes('gauch') || n.includes('paranaense') || n.includes('nordest') || n.includes('estadual')) return 'state_cup';
+  if (n.includes('paulist') || n.includes('carioc') || n.includes('mineir') || n.includes('gaúch') || n.includes('gauch') || n.includes('paranaense') || n.includes('catarinense') || n.includes('copa verde') || n.includes('nordest') || n.includes('estadual')) return 'state_cup';
   if (n.includes('premier league') || n.includes('championship') || n.includes('fa cup')) return 'premier_league';
   if (n.includes('copa') || n.includes('taça') || n.includes('cup') || n.includes('pokal')) return 'generic_silver';
   return 'generic_gold';

@@ -12,6 +12,200 @@ import {
  * Mapeamento e inteligência de competições (Estaduais, Copas Nacionais e Continentais)
  */
 
+export interface BrazilStateCupConfig {
+  key: 'sp' | 'rj' | 'mg' | 'rs' | 'pr' | 'sc' | 'copa_verde' | 'nordeste';
+  cupName: string;
+  cupShort: string;
+  article: 'do' | 'da';
+  clubIds: string[];
+  extraClubNames: string[];
+}
+
+export const BRAZIL_STATE_CUPS: Record<BrazilStateCupConfig['key'], BrazilStateCupConfig> = {
+  sp: {
+    key: 'sp',
+    cupName: 'Campeonato Paulista',
+    cupShort: 'Paulistão',
+    article: 'do',
+    clubIds: [
+      'palmeiras', 'corinthians', 'sao_paulo', 'santos', 'bragantino',
+      'red_bull_bragantino', 'novorizontino', 'mirassol', 'ponte_preta',
+      'guarani', 'botafogo_sp', 'ituano', 'ferroviaria', 'sao_bernardo'
+    ],
+    extraClubNames: [
+      'Portuguesa', 'EC Água Santa', 'Inter de Limeira',
+      'Velo Clube', 'EC Noroeste', 'XV de Piracicaba'
+    ]
+  },
+  rj: {
+    key: 'rj',
+    cupName: 'Campeonato Carioca',
+    cupShort: 'Cariocão',
+    article: 'do',
+    clubIds: [
+      'flamengo', 'botafogo', 'fluminense', 'vasco',
+      'volta_redonda', 'bangu', 'madureira'
+    ],
+    extraClubNames: [
+      'Nova Iguaçu FC', 'Boavista SC', 'Madureira EC',
+      'Bangu AC', 'Portuguesa-RJ', 'Sampaio Corrêa-RJ'
+    ]
+  },
+  mg: {
+    key: 'mg',
+    cupName: 'Campeonato Mineiro',
+    cupShort: 'Mineiro',
+    article: 'do',
+    clubIds: ['atletico_mg', 'cruzeiro', 'america_mg', 'athletic_mg', 'tombense'],
+    extraClubNames: [
+      'Villa Nova AC', 'Pouso Alegre FC', 'Itabirito FC',
+      'Democrata GV', 'Ipatinga FC', 'Uberlândia EC'
+    ]
+  },
+  rs: {
+    key: 'rs',
+    cupName: 'Campeonato Gaúcho',
+    cupShort: 'Gauchão',
+    article: 'do',
+    clubIds: ['internacional', 'gremio', 'juventude', 'caxias', 'ypiranga_rs', 'sao_jose_rs'],
+    extraClubNames: [
+      'EC Novo Hamburgo', 'Brasil de Pelotas', 'EC São Luiz',
+      'EC Avenida', 'Guarany de Bagé', 'EC Pelotas'
+    ]
+  },
+  pr: {
+    key: 'pr',
+    cupName: 'Campeonato Paranaense',
+    cupShort: 'Paranaense',
+    article: 'do',
+    clubIds: ['athletico_pr', 'coritiba', 'operario', 'londrina'],
+    extraClubNames: [
+      'Maringá FC', 'FC Cascavel', 'Cianorte FC',
+      'Azuriz FC', 'Paraná Clube', 'Rio Branco-PR'
+    ]
+  },
+  sc: {
+    key: 'sc',
+    cupName: 'Campeonato Catarinense',
+    cupShort: 'Catarinense',
+    article: 'do',
+    clubIds: ['criciuma', 'avai', 'chapecoense', 'brusque', 'figueirense'],
+    extraClubNames: [
+      'Joinville EC', 'Marcílio Dias', 'Hercílio Luz',
+      'Barra FC', 'Concórdia AC', 'Santa Catarina Clube'
+    ]
+  },
+  copa_verde: {
+    key: 'copa_verde',
+    cupName: 'Copa Verde',
+    cupShort: 'Copa Verde',
+    article: 'da',
+    clubIds: ['remo', 'paysandu', 'amazonas', 'goias', 'atletico_go', 'vila_nova', 'aparecidense', 'cuiaba'],
+    extraClubNames: [
+      'Tuna Luso', 'Águia de Marabá', 'Manaus FC',
+      'Brasiliense FC', 'SE Gama', 'Mixto EC'
+    ]
+  },
+  nordeste: {
+    key: 'nordeste',
+    cupName: 'Copa do Nordeste',
+    cupShort: 'Nordestão',
+    article: 'da',
+    clubIds: [
+      'bahia', 'fortaleza', 'vitoria_ba', 'vitoria', 'sport', 'ceara',
+      'crb', 'nautico', 'csa', 'abc_rn', 'botafogo_pb', 'confianca',
+      'sampaio_correa', 'floresta_ce', 'ferroviario_ce'
+    ],
+    extraClubNames: [
+      'Santa Cruz FC', 'América-RN', 'Treze FC',
+      'Altos-PI', 'Moto Club', 'CS Sergipe'
+    ]
+  }
+};
+
+export function getBrazilStateCupConfig(club: Club): BrazilStateCupConfig {
+  const clubId = club.id.toLowerCase();
+  for (const cfg of Object.values(BRAZIL_STATE_CUPS)) {
+    if (cfg.clubIds.includes(clubId)) return cfg;
+  }
+  return BRAZIL_STATE_CUPS.nordeste;
+}
+
+function createRegionalSyntheticClub(baseClub: Club, cfg: BrazilStateCupConfig, label: string, idx: number): Club {
+  const id = `state_${cfg.key}_extra_${idx + 1}`;
+  const positions: Array<'GOL' | 'LD' | 'ZAG' | 'LE' | 'VOL' | 'MC' | 'MEI' | 'PD' | 'PE' | 'CA'> = [
+    'GOL', 'LD', 'ZAG', 'ZAG', 'LE', 'VOL', 'MC', 'MEI', 'PD', 'PE', 'CA'
+  ];
+  return {
+    ...baseClub,
+    id,
+    name: label,
+    shortName: label,
+    prestige: 2,
+    colors: { primary: '#475569', secondary: '#ffffff', text: '#ffffff' },
+    rivalClubs: [],
+    squad: positions.map((pos, pIdx) => ({
+      id: `${id}_p${pIdx + 1}`,
+      name: `${label.split(' ')[0]} ${pos === 'GOL' ? 'Goleiro' : pos}`,
+      position: pos,
+      ovr: pos === 'CA' ? 67 : 65,
+      age: 24 + (pIdx % 6),
+      nationality: 'Brasil',
+      flag: '🇧🇷',
+      marketValueEur: 0.8
+    }))
+  };
+}
+
+export function getBrazilStateCupParticipants(
+  currentClub: Club,
+  allClubs: Club[],
+  includeCurrent = true,
+  minCount = 0
+): Club[] {
+  const cfg = getBrazilStateCupConfig(currentClub);
+  const allowedIds = new Set(cfg.clubIds.map(id => id.toLowerCase()));
+  const currentId = currentClub.id.toLowerCase();
+
+  const seenIds = new Set<string>();
+  const result: Club[] = [];
+
+  if (includeCurrent) {
+    seenIds.add(currentId);
+    result.push(currentClub);
+  } else {
+    seenIds.add(currentId);
+  }
+
+  for (const c of allClubs) {
+    if (!c || !c.id) continue;
+    const cid = c.id.toLowerCase();
+    if (seenIds.has(cid)) continue;
+    if (!allowedIds.has(cid)) continue;
+    seenIds.add(cid);
+    result.push(c);
+  }
+
+  if (minCount > 0 && result.length < minCount) {
+    const existingNames = new Set(result.map(c => c.name.toLowerCase()));
+    let extraIdx = 0;
+    while (result.length < minCount && extraIdx < cfg.extraClubNames.length) {
+      const label = cfg.extraClubNames[extraIdx];
+      if (!existingNames.has(label.toLowerCase())) {
+        const synthetic = createRegionalSyntheticClub(currentClub, cfg, label, extraIdx);
+        if (!seenIds.has(synthetic.id.toLowerCase())) {
+          seenIds.add(synthetic.id.toLowerCase());
+          existingNames.add(label.toLowerCase());
+          result.push(synthetic);
+        }
+      }
+      extraIdx++;
+    }
+  }
+
+  return result;
+}
+
 export function getClubCompetitions(club: Club): {
   stateCupName?: string;
   stateCupShort?: string;
@@ -24,27 +218,11 @@ export function getClubCompetitions(club: Club): {
   const clubId = club.id.toLowerCase();
   const country = club.country || 'Brasil';
 
-  // 1. Brasil: Campeonato Estadual primeiro (Paulista, Carioca, Mineiro, Gaúcho), Copa do Brasil, Libertadores e Brasileirão
+  // 1. Brasil: Campeonato Estadual/Regional primeiro, Copa do Brasil, Libertadores/Sul-Americana e Brasileirão
   if (country === 'Brasil') {
-    const isSP = ['novorizontino', 'santos', 'mirassol', 'palmeiras', 'corinthians', 'sao_paulo', 'red_bull_bragantino', 'ponte_preta', 'guarani', 'ituano', 'botafogo_sp', 'sao_bernardo'].includes(clubId);
-    const isRJ = ['flamengo', 'botafogo', 'fluminense', 'vasco', 'bangu', 'madureira', 'volta_redonda'].includes(clubId);
-    const isMG = ['atletico_mg', 'cruzeiro', 'america_mg'].includes(clubId);
-    const isRS = ['internacional', 'gremio', 'juventude', 'caxias'].includes(clubId);
-    const isPR = ['athletico_pr', 'coritiba', 'operario'].includes(clubId);
-
-    const stateCupName = isSP 
-      ? 'Campeonato Paulista' 
-      : isRJ 
-      ? 'Campeonato Carioca' 
-      : isMG 
-      ? 'Campeonato Mineiro' 
-      : isRS 
-      ? 'Campeonato Gaúcho' 
-      : isPR
-      ? 'Campeonato Paranaense'
-      : 'Copa do Nordeste';
-
-    const stateCupShort = isSP ? 'Paulistão' : isRJ ? 'Cariocão' : isMG ? 'Mineiro' : isRS ? 'Gauchão' : isPR ? 'Paranaense' : 'Nordestão';
+    const stateCfg = getBrazilStateCupConfig(club);
+    const stateCupName = stateCfg.cupName;
+    const stateCupShort = stateCfg.cupShort;
 
     const isLibertadores = club.prestige >= 4 || ['palmeiras', 'flamengo', 'botafogo', 'atletico_mg', 'sao_paulo', 'fluminense', 'gremio', 'internacional', 'corinthians', 'fortaleza', 'bahia'].includes(clubId);
     const hasContinental = club.leagueId === 'serie_a' || isLibertadores;
@@ -194,18 +372,19 @@ export function getActiveSeasonCompetitions(
 
   const list: ActiveSeasonCompetition[] = [];
 
-  // 1. ESTADUAL (Se clube brasileiro)
+  // 1. ESTADUAL / REGIONAL (Se clube brasileiro)
   if (isBrazil && comps.stateCupName) {
+    const stateCfg = getBrazilStateCupConfig(club);
     const isEliminatedState = eliminatedCompetitions.includes('state_cup');
     const wonState = seasonTitlesWon.some(t => t.includes(comps.stateCupName!));
     const isCompleted = currentMatchDay > 8 || isEliminatedState || wonState;
     const isActiveNow = currentMatchDay <= 8 && !isEliminatedState;
     let currentStage = 'Fase de Grupos';
-    if (wonState) currentStage = '🏆 Campeão Estadual!';
+    if (wonState) currentStage = stateCfg.article === 'da' ? '🏆 Campeão da Taça!' : '🏆 Campeão Estadual!';
     else if (isEliminatedState) currentStage = 'Eliminado no Mata-Mata';
     else if (currentMatchDay === 4) currentStage = 'Clássico Regional';
     else if (currentMatchDay === 6) currentStage = 'Quartas de Final (Mata-mata)';
-    else if (currentMatchDay === 7) currentStage = 'Semifinal do Estadual';
+    else if (currentMatchDay === 7) currentStage = `Semifinal ${stateCfg.article} ${comps.stateCupShort || 'Estadual'}`;
     else if (currentMatchDay === 8) currentStage = 'A Grande Final da Taça!';
     else if (isCompleted) currentStage = 'Temporada Encerrada';
 
@@ -225,7 +404,7 @@ export function getActiveSeasonCompetitions(
       currentStage,
       isKnockout: currentMatchDay >= 6,
       roundsRange: 'Rodadas 1 a 8',
-      trophyTitle: `Taça do ${comps.stateCupName}`,
+      trophyTitle: `Taça ${stateCfg.article} ${comps.stateCupName}`,
       isActiveNow,
       isCompleted
     });
@@ -473,62 +652,44 @@ export function getNextMatchFixture(player: PlayerProfile): MatchFixture {
   const isBrazil = (currentClubObj.country || 'Brasil') === 'Brasil';
   const eliminated = player.eliminatedCompetitions || [];
 
-  // 1. CALENDÁRIO BRASILEIRO OFICIAL: ESTADUAL PRIMEIRO (Rodadas 1 a 8, exceto se já eliminado no mata-mata!)
+  // 1. CALENDÁRIO BRASILEIRO OFICIAL: ESTADUAL/REGIONAL PRIMEIRO (Rodadas 1 a 8, exceto se já eliminado no mata-mata!)
   if (isBrazil && comps.stateCupName && matchDay <= 8 && !(matchDay >= 7 && eliminated.includes('state_cup'))) {
-    // Filtra clubes do mesmo estado para o Campeonato Estadual
-    const clubId = currentClubObj.id.toLowerCase();
-    const isSP = ['novorizontino', 'santos', 'mirassol', 'palmeiras', 'corinthians', 'sao_paulo', 'red_bull_bragantino', 'ponte_preta', 'guarani', 'ituano', 'botafogo_sp', 'sao_bernardo'].includes(clubId);
-    const isRJ = ['flamengo', 'botafogo', 'fluminense', 'vasco', 'bangu', 'madureira', 'volta_redonda'].includes(clubId);
-    const isMG = ['atletico_mg', 'cruzeiro', 'america_mg'].includes(clubId);
-    const isRS = ['internacional', 'gremio', 'juventude', 'caxias'].includes(clubId);
-
-    let stateClubs: Club[] = [];
-    if (isSP) {
-      stateClubs = allClubs.filter(c => 
-        ['novorizontino', 'santos', 'mirassol', 'palmeiras', 'corinthians', 'sao_paulo', 'red_bull_bragantino', 'ponte_preta', 'guarani', 'ituano', 'botafogo_sp', 'sao_bernardo'].includes(c.id.toLowerCase()) &&
-        c.name !== player.currentClub
-      );
-    } else if (isRJ) {
-      stateClubs = allClubs.filter(c => 
-        ['flamengo', 'botafogo', 'fluminense', 'vasco', 'bangu', 'madureira', 'volta_redonda'].includes(c.id.toLowerCase()) &&
-        c.name !== player.currentClub
-      );
-    } else if (isMG) {
-      stateClubs = allClubs.filter(c => 
-        ['atletico_mg', 'cruzeiro', 'america_mg'].includes(c.id.toLowerCase()) &&
-        c.name !== player.currentClub
-      );
-    } else if (isRS) {
-      stateClubs = allClubs.filter(c => 
-        ['internacional', 'gremio', 'juventude', 'caxias'].includes(c.id.toLowerCase()) &&
-        c.name !== player.currentClub
-      );
-    }
-
-    const stateCandidates = stateClubs.length > 0 ? stateClubs : allClubs.filter(c => c.country === 'Brasil' && c.name !== player.currentClub);
+    const stateCfg = getBrazilStateCupConfig(currentClubObj);
+    const allowedIds = new Set(stateCfg.clubIds.map(id => id.toLowerCase()));
+    const realCandidates = getBrazilStateCupParticipants(currentClubObj, allClubs, false, 0);
+    const stateCandidates = realCandidates.length > 0
+      ? realCandidates
+      : getBrazilStateCupParticipants(currentClubObj, allClubs, false, 4);
 
     let stageName = 'Fase de Grupos';
     let isFinal = false;
     let isKnockout = false;
 
-    if (matchDay === 1) stageName = 'Fase de Grupos • Estreia do Estadual';
+    if (matchDay === 1) stageName = `Fase de Grupos • Estreia ${stateCfg.article} ${comps.stateCupShort}`;
     else if (matchDay === 2) stageName = 'Fase de Grupos';
     else if (matchDay === 3) stageName = 'Fase de Grupos';
     else if (matchDay === 4) stageName = 'Clássico Regional Estadual';
     else if (matchDay === 5) stageName = 'Fase de Grupos • Rodada Decisiva';
     else if (matchDay === 6) { stageName = 'Quartas de Final (Mata-mata)'; isKnockout = true; }
-    else if (matchDay === 7) { stageName = 'Semifinal do Estadual'; isKnockout = true; }
+    else if (matchDay === 7) { stageName = `Semifinal ${stateCfg.article} ${comps.stateCupShort}`; isKnockout = true; }
     else if (matchDay === 8) {
-      stageName = `A Grande Final do ${comps.stateCupShort}!`;
+      stageName = `A Grande Final ${stateCfg.article} ${comps.stateCupShort}!`;
       isFinal = true;
       isKnockout = true;
     }
 
-    // No clássico da rodada 4, prioriza rival histórico se houver
+    // No clássico da rodada 4, prioriza rival histórico que realmente dispute o MESMO estadual/regional
     let opponent: Club;
     if (matchDay === 4 && currentClubObj.rivalClubs && currentClubObj.rivalClubs.length > 0) {
-      const rivalName = currentClubObj.rivalClubs[fixtureSeed % currentClubObj.rivalClubs.length];
-      opponent = CLUBS[rivalName] || pickDeterministicOpponent(stateCandidates, fixtureSeed);
+      const regionalRivals = currentClubObj.rivalClubs
+        .map(rivalName => CLUBS[rivalName] || findClub(rivalName))
+        .filter((c): c is Club => !!c && c.id.toLowerCase() !== currentClubObj.id.toLowerCase() && allowedIds.has(c.id.toLowerCase()));
+
+      if (regionalRivals.length > 0) {
+        opponent = regionalRivals[Math.abs(fixtureSeed) % regionalRivals.length];
+      } else {
+        opponent = pickDeterministicOpponent(stateCandidates, fixtureSeed + matchDay * 7);
+      }
     } else {
       opponent = pickDeterministicOpponent(stateCandidates, fixtureSeed + matchDay * 7);
     }
@@ -542,7 +703,7 @@ export function getNextMatchFixture(player: PlayerProfile): MatchFixture {
       opponent,
       roundNumber: matchDay,
       isCupKnockout: isKnockout,
-      trophyName: isFinal ? `Campeão do ${comps.stateCupName} (${player.seasonYear})` : undefined
+      trophyName: isFinal ? `Campeão ${stateCfg.article} ${comps.stateCupName} (${player.seasonYear})` : undefined
     };
   }
 
@@ -1272,11 +1433,18 @@ export function getCupKnockoutBracket(
     sfRound = 7;
     finalRound = 8;
 
+    const stateCfg = getBrazilStateCupConfig(currentClubObj);
+    const allowedIds = new Set(stateCfg.clubIds.map(id => id.toLowerCase()));
+    const allowedExtraNames = new Set(stateCfg.extraClubNames.map(n => n.toLowerCase()));
+    const regionalClubs = getBrazilStateCupParticipants(currentClubObj, allClubs, false, 7);
+
     const fromStandings = (stateStandingsClubNames || [])
-      .map(n => CLUBS[n] || findClub(n))
-      .filter((c): c is Club => !!c && c.name !== currentClubObj.name);
-    const brazilClubs = allClubs.filter(c => c.country === 'Brasil' && c.name !== currentClubObj.name);
-    pool = [...fromStandings, ...brazilClubs];
+      .map(n => CLUBS[n] || findClub(n) || regionalClubs.find(rc => rc.name.toLowerCase() === n.toLowerCase()))
+      .filter((c): c is Club => {
+        if (!c || c.id.toLowerCase() === currentClubObj.id.toLowerCase()) return false;
+        return allowedIds.has(c.id.toLowerCase()) || allowedExtraNames.has(c.name.toLowerCase());
+      });
+    pool = [...fromStandings, ...regionalClubs];
   } else if (cupId === 'national_cup') {
     cupName = comps.nationalCupName;
     shortName = comps.nationalCupShort;
@@ -1322,20 +1490,22 @@ export function getCupKnockoutBracket(
     }
   }
 
-  // Deduplica pool mantendo ordem determinística
-  const seenClubIds = new Set<string>([currentClubObj.id]);
+  // Deduplica pool mantendo ordem determinística (por id em minúsculas para evitar duplicatas name/id)
+  const seenClubIds = new Set<string>([currentClubObj.id.toLowerCase()]);
   const dedupedPool: Club[] = [];
   for (const c of pool) {
-    if (!seenClubIds.has(c.id)) {
-      seenClubIds.add(c.id);
+    const cid = c.id.toLowerCase();
+    if (!seenClubIds.has(cid)) {
+      seenClubIds.add(cid);
       dedupedPool.push(c);
     }
   }
-  // Só completa com clubes globais se o pool regional/nacional tiver menos de 7 times
-  if (dedupedPool.length < 7) {
+  // Só completa com clubes globais para copas não-estaduais se tiver menos de 7 times
+  if (cupId !== 'state_cup' && dedupedPool.length < 7) {
     for (const c of allClubs) {
-      if (!seenClubIds.has(c.id)) {
-        seenClubIds.add(c.id);
+      const cid = c.id.toLowerCase();
+      if (!seenClubIds.has(cid)) {
+        seenClubIds.add(cid);
         dedupedPool.push(c);
       }
     }

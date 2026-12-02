@@ -2,7 +2,12 @@ import { Club, LeagueStanding, PlayerProfile } from '../types';
 import { CLUBS, ensureCompleteClubSquad } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
 import { applyRealSquad2026ToClub } from '../data/realSquads2026';
-import { SUPPLEMENTAL_LEAGUE_TABLES, CONTINENTAL_ONLY_CLUBS, getClubCompetitions } from './tournamentService';
+import {
+  SUPPLEMENTAL_LEAGUE_TABLES,
+  CONTINENTAL_ONLY_CLUBS,
+  getClubCompetitions,
+  getBrazilStateCupParticipants
+} from './tournamentService';
 
 const ACTIVE_LEAGUES_STORAGE_KEY = 'craque_active_leagues_v2';
 const LEAGUES_SIM_STATE_KEY = 'craque_sync_leagues_v2';
@@ -1060,49 +1065,7 @@ export function getStateCupStandings(player: PlayerProfile): {
   const shortName = comps.stateCupShort || 'Estadual';
   const seasonYear = player.seasonYear || 2026;
 
-  const clubId = currentClub.id.toLowerCase();
-  const spIds = ['palmeiras', 'corinthians', 'sao_paulo', 'santos', 'red_bull_bragantino', 'bragantino', 'novorizontino', 'mirassol', 'ponte_preta', 'guarani', 'ituano', 'botafogo_sp'];
-  const rjIds = ['flamengo', 'botafogo', 'fluminense', 'vasco', 'volta_redonda', 'bangu', 'madureira'];
-  const mgIds = ['atletico_mg', 'cruzeiro', 'america_mg'];
-  const rsIds = ['internacional', 'gremio', 'juventude', 'caxias'];
-  const prIds = ['athletico_pr', 'coritiba', 'operario'];
-
-  let targetIds = spIds;
-  if (rjIds.includes(clubId)) targetIds = rjIds;
-  else if (mgIds.includes(clubId)) targetIds = mgIds;
-  else if (rsIds.includes(clubId)) targetIds = rsIds;
-  else if (prIds.includes(clubId)) targetIds = prIds;
-  else if (!spIds.includes(clubId)) {
-    targetIds = ['bahia', 'fortaleza', 'vitoria', 'sport', 'ceara', 'crb', 'america_mg', 'cuiaba'];
-  }
-
-  const allClubs = Object.values(CLUBS);
-  const seen = new Set<string>();
-  const stateClubs: Club[] = [];
-
-  [currentClub, ...allClubs.filter(c => targetIds.includes(c.id.toLowerCase()))].forEach(c => {
-    if (c && !seen.has(c.id)) {
-      seen.add(c.id);
-      stateClubs.push(c);
-    }
-  });
-
-  const extraNames = ['AA Internacional', 'Portuguesa', 'São Bernardo FC', 'EC Água Santa', 'CA Juventus', 'XV de Piracicaba'];
-  let eIdx = 0;
-  while (stateClubs.length < 8 && eIdx < extraNames.length) {
-    const label = extraNames[eIdx++];
-    const fakeId = `est_extra_${eIdx}`;
-    stateClubs.push({
-      ...currentClub,
-      id: fakeId,
-      name: label,
-      shortName: label,
-      prestige: 2,
-      colors: { primary: '#475569', secondary: '#ffffff', text: '#ffffff' }
-    });
-  }
-
-  const participants = stateClubs.slice(0, 8);
+  const participants = getBrazilStateCupParticipants(currentClub, Object.values(CLUBS), true, 8).slice(0, 8);
   const completedRounds = Math.min(5, Math.max(0, (player.currentMatchDay || 1) - 1));
 
   let playerMatches: StoredStateCupMatch[] = [];
