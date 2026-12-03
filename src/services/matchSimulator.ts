@@ -1518,8 +1518,7 @@ export function updateRatingsOnAmbientEvent(
     );
     nextDefending = applyDeltaToFirstMatchingPlayer(nextDefending, -0.1, p => p.position === 'ZAG');
   } else if (/(rebate firme|interceptada|corta|desarma|bloqueia)/i.test(eventText)) {
-    // Em texto como "O Rival tenta o cruzamento na área, mas a zaga rebate firme", quem defende é o outro time
-    const defenderTeamIsHome = /zaga rebate firme/i.test(eventText) ? !attackingIsHome : !attackingIsHome;
+    const defenderTeamIsHome = !attackingIsHome;
     if (defenderTeamIsHome) {
       home = applyDeltaToFirstMatchingPlayer(home, 0.2, p =>
         ['ZAG', 'VOL', 'LE', 'LD'].includes(p.position)

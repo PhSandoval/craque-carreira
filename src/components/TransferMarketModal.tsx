@@ -24,6 +24,7 @@ interface TransferMarketModalProps {
   player: PlayerProfile;
   onSelectTransferClub: (clubName: string) => void;
   onAcceptLoan?: (clubName: string) => void;
+  onContinueCurrentContract?: () => void;
   onClose: () => void;
   embedded?: boolean;
 }
@@ -32,6 +33,7 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
   player: rawPlayer,
   onSelectTransferClub,
   onAcceptLoan,
+  onContinueCurrentContract,
   onClose,
   embedded = false
 }) => {
@@ -40,7 +42,11 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
   const effectiveMatchDay = Math.max(player.currentMatchDay || 1, (player.currentSeasonStats?.games || 0) + 1);
   const isSeasonEnd = effectiveMatchDay > 38;
   const offersClubNames = getTransferOffersForPlayer(player.currentClub, player.ovr, player.age);
-  const transferStatus = evaluatePlayerTransferStatus(player);
+  const computedTransferStatus = evaluatePlayerTransferStatus(player);
+  const transferStatus =
+    player.transferStatus === 'emprestavel' || player.transferStatus === 'lista_transferencias'
+      ? player.transferStatus
+      : computedTransferStatus;
   const recentMinutesAvg = getUserRecentMinutesAvg(player);
   const loanOrSaleOffers = (transferStatus === 'emprestavel' || transferStatus === 'lista_transferencias')
     ? getAvailableLoanOrSaleOffers(player)
@@ -216,6 +222,20 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
               <p className="text-xs text-slate-300 leading-relaxed">
                 A temporada regular de 38 rodadas chegou ao fim! Chegou a hora de decidir os rumos do próximo ano: renove seu contrato com valorização salarial ou assine com um novo clube!
               </p>
+              {onContinueCurrentContract && (player.contract?.yearsRemaining ?? 1) > 0 && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onContinueCurrentContract();
+                      onClose();
+                    }}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-100 transition-colors"
+                  >
+                    Manter Contrato Atual ({player.contract?.yearsRemaining} ano(s)) e Iniciar Nova Temporada →
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

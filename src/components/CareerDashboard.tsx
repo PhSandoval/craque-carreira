@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { PlayerProfile, NewsArticle, WeeklyTrainingResult } from '../types';
-import { findClub, getTransferOffersForPlayer } from '../data/clubs';
+import { findClub } from '../data/clubs';
 import { getNextMatchFixture, getLeagueStandings, getActiveSeasonCompetitions } from '../services/tournamentService';
 import { getStateCupStandings } from '../services/syncLeagueSimulationService';
 import { getSquadHierarchy } from '../services/squadHierarchyService';
@@ -57,6 +57,7 @@ interface CareerDashboardProps {
   onPlayNextMatch: () => void;
   onSelectTransferClub: (clubName: string) => void;
   onAcceptLoan?: (clubName: string) => void;
+  onContinueCurrentContract?: () => void;
   onOpenMedicalCenter: () => void;
   onSimulateInjuryRound: () => void;
   onOpenOpportunity: () => void;
@@ -88,6 +89,7 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
   onPlayNextMatch,
   onSelectTransferClub,
   onAcceptLoan,
+  onContinueCurrentContract,
   onOpenMedicalCenter,
   onSimulateInjuryRound,
   onOpenOpportunity,
@@ -129,8 +131,6 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
   );
   const leagueStandings = isStateCupPhase && stateCupInfo ? stateCupInfo.standings : rawLeagueStandings;
 
-  getTransferOffersForPlayer(player.currentClub, player.ovr, player.age);
-
   const pastGames = player.history.reduce((acc, h) => acc + (h.games || 0), 0);
   const pastGoals = player.history.reduce((acc, h) => acc + (h.goals || 0), 0);
   const pastAssists = player.history.reduce((acc, h) => acc + (h.assists || 0), 0);
@@ -161,7 +161,7 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
 
   const hierarchy = React.useMemo(
     () => getSquadHierarchy(player, nextFixture?.opponent, nextFixture),
-    [player.currentClub, player.position, player.ovr, player.energy, player.relationships.coach, player.lifestylePersona, player.lastTrainingResult, player.matchHistory, player.competitorForm, nextFixture]
+    [player.currentClub, player.position, player.ovr, player.energy, player.relationships.coach, player.lifestylePersona, player.lastTrainingResult, player.matchHistory, player.competitorForm, player.clubBackstage, nextFixture]
   );
 
   const upcomingAgenda = React.useMemo(() => {
@@ -509,7 +509,6 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
             <div className="lg:col-span-5 space-y-5">
               {/* Bastidores Vivos & Ações Proativas */}
               {(() => {
-                const hierarchy = getSquadHierarchy(effectivePlayer, nextFixture.opponent, nextFixture);
                 const effectiveCoach = getEffectiveClubCoachName(effectivePlayer, currentClubObj);
                 const activeArcs = (effectivePlayer.activeArcs || []).filter(a => a.status === 'active');
                 const activePromises = (effectivePlayer.activePromises || []).filter(p => p.status === 'active');
@@ -747,6 +746,7 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
                 player={player}
                 onSelectTransferClub={onSelectTransferClub}
                 onAcceptLoan={onAcceptLoan}
+                onContinueCurrentContract={onContinueCurrentContract}
                 onClose={() => switchTab('resumo')}
               />
             ) : (

@@ -8,6 +8,7 @@ const OUTPUT_USD_PER_MILLION = 2.50
 const MAX_CALLS_PER_MINUTE_PER_IP = 18
 const ALLOWED_PROMPT_PREFIXES = [
   'Você é o gerador de lances',
+  'Você é o narrador de campo',
   'Você é o Diretor Criativo',
   'Você é o gerador de notícias',
   'Você é um repórter de campo'
@@ -150,7 +151,8 @@ function geminiProxyPlugin(serverApiKey: string, monthlyBudgetUsd: number): Plug
                 generationConfig: {
                   responseMimeType: 'application/json',
                   temperature,
-                  maxOutputTokens: 900
+                  maxOutputTokens: 1600,
+                  thinkingConfig: { thinkingBudget: 0 }
                 }
               })
             }
@@ -175,8 +177,22 @@ function geminiProxyPlugin(serverApiKey: string, monthlyBudgetUsd: number): Plug
           ledger.spentUsd += callCostUsd
           writeLedger(ledger)
 
-          const jsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text
-          const parsed = jsonText ? JSON.parse(jsonText) : null
+          const parts: any[] = data?.candidates?.[0]?.content?.parts || []
+          const rawJsonText = parts
+            .filter(p => !p?.thought && typeof p?.text === 'string')
+            .map(p => p.text)
+            .join('')
+            .trim()
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/\s*```$/, '')
+          let parsed: any = null
+          if (rawJsonText) {
+            try {
+              parsed = JSON.parse(rawJsonText)
+            } catch {
+              parsed = null
+            }
+          }
 
           res.statusCode = 200
           res.setHeader('Content-Type', 'application/json')
@@ -213,7 +229,7 @@ function geminiProxyPlugin(serverApiKey: string, monthlyBudgetUsd: number): Plug
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const resolvedKey = (process.env.GEMINI_API_KEY || env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY || '').trim()
+  const resolvedKey = (process.env.GEMINI_API_KEY || env.GEMINI_API_KEY || '').trim()
   const monthlyBudgetUsd = Math.max(0.5, Number(process.env.GEMINI_MONTHLY_BUDGET_USD || env.GEMINI_MONTHLY_BUDGET_USD || '9.00'))
 
   return {

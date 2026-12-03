@@ -73,9 +73,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [cloudStatus, setCloudStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const envKey = (import.meta as any).env?.VITE_GEMINI_API_KEY;
   const [serverStatus, setServerStatus] = useState<ServerGeminiStatus>({ configured: false });
-  const isApiConnected = serverStatus.configured || (apiKey && apiKey.trim().length > 10) || (envKey && envKey.trim().length > 10);
+  const isApiConnected = serverStatus.configured;
 
   React.useEffect(() => {
     getServerGeminiStatus().then(setServerStatus).catch(() => setServerStatus({ configured: false }));
@@ -350,13 +349,17 @@ Fatos Marcantes: ${player.memories?.length || 0} lembranças registradas na carr
             </div>
 
             {/* Status da Conexão Central Nativa */}
-            <div className="pt-2.5 border-t border-slate-800/80 flex items-center justify-between text-[11px]">
-              <span className="flex items-center gap-1.5 text-emerald-400 font-bold">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>Conexão Própria Integrada (Servidor Central Ativo)</span>
+            <div className="pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className={`flex items-center gap-1.5 font-bold ${isApiConnected ? 'text-emerald-400' : 'text-amber-300'}`}>
+                <ShieldCheck className={`w-4 h-4 ${isApiConnected ? 'text-emerald-400' : 'text-amber-400'}`} />
+                <span>
+                  {isApiConnected
+                    ? 'Conexão Própria Integrada (Servidor Central Ativo)'
+                    : 'Modo Procedural Local (Proxy IA não configurado no servidor)'}
+                </span>
               </span>
               <span className="text-[10px] bg-[#10131a] border border-slate-800 px-2.5 py-0.5 rounded-full text-slate-400 font-mono">
-                Gemini 2.5 Flash • Anti-Sequestro Ativo
+                {isApiConnected ? 'Gemini 2.5 Flash • Anti-Sequestro Ativo' : 'Fallback Narrativo Ativo'}
               </span>
             </div>
 

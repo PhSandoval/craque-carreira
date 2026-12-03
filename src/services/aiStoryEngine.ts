@@ -1,6 +1,6 @@
 import { PlayerProfile, Club, MatchOutcome, MemoryEvent } from '../types';
 import { buildCareerPromptDossier, getRelevantMemories } from './careerMemory';
-import { callGeminiJson } from './geminiClient';
+import { callGeminiJson, trimPromptSafely } from './geminiClient';
 
 export interface GeneratedStoryResult {
   headline: string;
@@ -58,7 +58,7 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
   "coachQuote": "Frase curta do técnico na coletiva pós-jogo sobre o jogador"
 }`;
 
-  const parsed = await callGeminiJson<GeneratedStoryResult>(prompt, {
+  const parsed = await callGeminiJson<GeneratedStoryResult>(trimPromptSafely(prompt), {
     temperature: 0.72,
     apiKeyOverride: apiKey
   });

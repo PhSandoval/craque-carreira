@@ -132,13 +132,13 @@ const YOUTH_NAMES_BY_COUNTRY: Record<string, { first: string[]; last: string[]; 
   }
 };
 
-function generateYouthProspect(club: Club, year: number): RealPlayer {
+function generateYouthProspect(club: Club, year: number, forcedPos?: Position): RealPlayer {
   const countryData = YOUTH_NAMES_BY_COUNTRY[club.country] || YOUTH_NAMES_BY_COUNTRY['Brasil'];
   const first = countryData.first[Math.floor(Math.random() * countryData.first.length)];
   const last = countryData.last[Math.floor(Math.random() * countryData.last.length)];
   
   const positions: Position[] = ['CA', 'PE', 'PD', 'MEI', 'VOL', 'MC', 'ZAG', 'LE', 'LD'];
-  const position = positions[Math.floor(Math.random() * positions.length)];
+  const position = forcedPos || positions[Math.floor(Math.random() * positions.length)];
   
   // OVR proporcional ao prestígio do clube (ex: La Masia / Real Madrid gera 72-76; Série B gera 65-70)
   const baseOvr = 63 + (club.prestige * 2) + Math.floor(Math.random() * 4);
@@ -175,6 +175,7 @@ export function simulateWorldSeasonAdvance(
   const nextYear = currentYear + 1;
   const activeLeagueIds = getActiveLeagueIds();
   const allClubs = Object.values(CLUBS);
+  const generatedNews: import('../types').NewsArticle[] = [];
 
   // =========================================================================
   // FASE 0: ACESSO E REBAIXAMENTO REAL EM TODA A PIRÂMIDE (Série A ↔ B ↔ C, Premier ↔ Championship, Serie A ↔ B Itália)
@@ -221,7 +222,7 @@ export function simulateWorldSeasonAdvance(
     });
 
     if (promoted.length > 0 && relegated.length > 0) {
-      createNewsArticle({
+      generatedNews.push(createNewsArticle({
         outlet: 'ge.globo',
         headline: `${upperLeague.shortName}: ${promoted.map(p => p.shortName).join(', ')} sobem; ${relegated.map(r => r.shortName).join(', ')} caem para a ${lowerLeague.shortName}!`,
         snippet: `Encerrada a temporada ${currentYear}, estão definidos os acessos e rebaixamentos oficiais entre ${upperLeague.name} e ${lowerLeague.name} para ${nextYear}.`,
@@ -229,14 +230,13 @@ export function simulateWorldSeasonAdvance(
         categoryLabel: 'Acesso & Rebaixamento',
         badgeColor: 'text-emerald-400 border-emerald-800 bg-emerald-950/60',
         dateStr: `Fim da Temporada ${currentYear}`
-      });
+      }));
     }
   });
   
   // Clubes das ligas ativas + todos os clubes de Copas Continentais participam do Mercado da Bola da IA!
   const activeClubs = allClubs.filter(c => activeLeagueIds.includes(c.leagueId || '') || c.isContinentalOnly);
   const targetClubs = activeClubs.length > 0 ? activeClubs : allClubs;
-
   const retirements: Array<{ playerName: string; clubName: string; age: number; ovr: number }> = [];
   const breakoutYouths: Array<{ playerName: string; clubName: string; age: number; ovr: number; position: Position }> = [];
   const worldTransfers: WorldTransferMovement[] = [];
@@ -306,20 +306,30 @@ export function simulateWorldSeasonAdvance(
     // =========================================================================
     // FASE 2: PROMOÇÃO DE NOVAS REVELAÇÕES DA BASE (REGENS)
     // =========================================================================
-    // Se o time perdeu atletas por aposentadoria ou tem elenco curto (< 6), promove da base
-    const vacancies = Math.max(1, 6 - updatedSquad.length);
-    for (let i = 0; i < vacancies; i++) {
-      if (updatedSquad.length < 9) {
-        const youth = generateYouthProspect(club, nextYear);
-        updatedSquad.push(youth);
-        breakoutYouths.push({
-          playerName: youth.name,
-          clubName: club.name,
-          age: youth.age,
-          ovr: youth.ovr,
-          position: youth.position
-        });
-      }
+    // Garante pelo menos 1 goleiro e elenco completo (>= 12 atletas) ao longo das temporadas
+    if (!updatedSquad.some(p => p.position === 'GOL')) {
+      const gkYouth = generateYouthProspect(club, nextYear, 'GOL');
+      updatedSquad.push(gkYouth);
+      breakoutYouths.push({
+        playerName: gkYouth.name,
+        clubName: club.name,
+        age: gkYouth.age,
+        ovr: gkYouth.ovr,
+        position: gkYouth.position
+      });
+    }
+    const minSquadSize = 12;
+    const needed = Math.max(0, minSquadSize - updatedSquad.length);
+    for (let i = 0; i < needed; i++) {
+      const youth = generateYouthProspect(club, nextYear);
+      updatedSquad.push(youth);
+      breakoutYouths.push({
+        playerName: youth.name,
+        clubName: club.name,
+        age: youth.age,
+        ovr: youth.ovr,
+        position: youth.position
+      });
     }
 
     club.squad = updatedSquad;
@@ -419,7 +429,7 @@ export function simulateWorldSeasonAdvance(
 
   // Notícias das maiores transações para o feed da imprensa
   worldTransfers.slice(0, 3).forEach(transfer => {
-    createNewsArticle({
+    generatedNews.push(createNewsArticle({
       outlet: transfer.type === 'saudi_mega_deal' ? 'TNT Sports' : 'ge.globo',
       headline: transfer.headline,
       snippet: `Em movimentação expressiva na virada de temporada, o ${transfer.toClub} confirmou o acerto com ${transfer.playerName} (${transfer.age} anos, OVR ${transfer.ovr}). O valor da negociação girou em torno de €${transfer.feeEur.toFixed(1)} milhões.`,
@@ -427,7 +437,7 @@ export function simulateWorldSeasonAdvance(
       categoryLabel: 'Mercado da Bola',
       badgeColor: 'text-amber-400 border-amber-800 bg-amber-950/60',
       dateStr: `Ano ${nextYear} • Janela da Temporada`
-    });
+    }));
   });
 
   return {
@@ -435,6 +445,7 @@ export function simulateWorldSeasonAdvance(
     retirements,
     breakoutYouths,
     transfers: worldTransfers,
-    activeLeagueIds
+    activeLeagueIds,
+    newsArticles: generatedNews
   };
 }

@@ -39,9 +39,63 @@ interface FullSaveBundle {
 const WORLD_STORAGE_KEYS = [
   'craque_active_leagues_v2',
   'craque_sync_leagues_v2',
-  'craque_state_cup_results_v1',
-  'craque_world_state_v1'
+  'craque_state_cup_results_v1'
 ];
+
+export function compactSaveBundleForCloud(
+  bundle: FullSaveBundle,
+  maxBytes = 880_000
+): { bundle: FullSaveBundle; json: string } {
+  const encoder = new TextEncoder();
+  let candidate: FullSaveBundle = {
+    ...bundle,
+    player: { ...bundle.player },
+    worldStorage: { ...(bundle.worldStorage || {}) }
+  };
+  let json = JSON.stringify(candidate);
+  if (encoder.encode(json).length <= maxBytes) {
+    return { bundle: candidate, json };
+  }
+
+  // Passo 1: enxuga feeds e memórias longas
+  candidate = {
+    ...candidate,
+    player: {
+      ...candidate.player,
+      newsFeed: (candidate.player.newsFeed || []).slice(0, 15),
+      memories: (candidate.player.memories || []).slice(0, 80)
+    }
+  };
+  json = JSON.stringify(candidate);
+  if (encoder.encode(json).length <= maxBytes) {
+    return { bundle: candidate, json };
+  }
+
+  // Passo 2: mantém apenas últimas 80 partidas recentes e remove snapshots pesados do worldStorage se necessário
+  candidate = {
+    ...candidate,
+    player: {
+      ...candidate.player,
+      newsFeed: (candidate.player.newsFeed || []).slice(0, 8),
+      memories: (candidate.player.memories || []).slice(0, 40),
+      matchHistory: (candidate.player.matchHistory || []).slice(-80)
+    }
+  };
+  json = JSON.stringify(candidate);
+  if (encoder.encode(json).length <= maxBytes) {
+    return { bundle: candidate, json };
+  }
+
+  for (const k of Object.keys(candidate.worldStorage || {})) {
+    delete candidate.worldStorage[k];
+    json = JSON.stringify(candidate);
+    if (encoder.encode(json).length <= maxBytes) {
+      return { bundle: candidate, json };
+    }
+  }
+
+  throw new Error('Save excede o limite máximo suportado para sincronização na nuvem (880 KB).');
+}
 
 export function buildFullSaveBundle(player: PlayerProfile): FullSaveBundle {
   const worldStorage: Record<string, string | null> = {};
@@ -61,18 +115,44 @@ export function buildFullSaveBundle(player: PlayerProfile): FullSaveBundle {
   };
 }
 
+function validatePlayerSaveShape(rawPlayer: any): void {
+  if (
+    !rawPlayer ||
+    typeof rawPlayer !== 'object' ||
+    typeof rawPlayer.name !== 'string' ||
+    !rawPlayer.name.trim() ||
+    typeof rawPlayer.currentClub !== 'string' ||
+    !rawPlayer.currentClub.trim() ||
+    !rawPlayer.attributes ||
+    typeof rawPlayer.attributes !== 'object' ||
+    !rawPlayer.relationships ||
+    typeof rawPlayer.relationships !== 'object' ||
+    !rawPlayer.careerTotals ||
+    typeof rawPlayer.careerTotals !== 'object' ||
+    !rawPlayer.currentSeasonStats ||
+    typeof rawPlayer.currentSeasonStats !== 'object'
+  ) {
+    throw new Error('Estrutura do perfil de carreira inválida ou corrompida.');
+  }
+}
+
 export function restoreFullSaveBundle(bundle: FullSaveBundle): PlayerProfile {
-  if (!bundle || !bundle.player || !bundle.player.currentClub) {
+  if (!bundle || typeof bundle !== 'object') {
     throw new Error('Arquivo de save inválido ou corrompido.');
   }
+  validatePlayerSaveShape(bundle.player);
   if (bundle.worldStorage && typeof bundle.worldStorage === 'object') {
     Object.entries(bundle.worldStorage).forEach(([k, val]) => {
       if (!WORLD_STORAGE_KEYS.includes(k)) return;
       try {
-        if (typeof val === 'string') localStorage.setItem(k, val);
-        else localStorage.removeItem(k);
+        if (typeof val === 'string') {
+          JSON.parse(val);
+          localStorage.setItem(k, val);
+        } else {
+          localStorage.removeItem(k);
+        }
       } catch {
-        // ignore quota errors
+        // ignore invalid or quota errors
       }
     });
   }
@@ -85,10 +165,11 @@ export function exportSaveToJsonString(player: PlayerProfile): string {
 
 export function importSaveFromJsonString(raw: string): PlayerProfile {
   const parsed = JSON.parse(raw);
-  if (parsed && parsed.player) {
+  if (parsed && typeof parsed === 'object' && parsed.player) {
     return restoreFullSaveBundle(parsed as FullSaveBundle);
   }
-  if (parsed && parsed.name && parsed.currentClub) {
+  if (parsed && typeof parsed === 'object') {
+    validatePlayerSaveShape(parsed);
     return ensurePlayerEconomy(parsed as PlayerProfile);
   }
   throw new Error('Formato JSON não reconhecido para este jogo.');
@@ -177,18 +258,7 @@ export async function saveCareerToCloud(uid: string, player: PlayerProfile): Pro
   const db = getFirebaseDb();
   if (!db) throw new Error('Firestore indisponível.');
 
-  const bundle = buildFullSaveBundle(player);
-  const payloadJson = JSON.stringify(bundle);
-  if (payloadJson.length > 880_000) {
-    // Mantém notícias e memórias enxutas caso o save cresça muito
-    bundle.player = {
-      ...bundle.player,
-      newsFeed: (bundle.player.newsFeed || []).slice(0, 15),
-      memories: (bundle.player.memories || []).slice(0, 80)
-    };
-  }
-
-  const finalJson = JSON.stringify(bundle);
+  const { json: finalJson } = compactSaveBundleForCloud(buildFullSaveBundle(player));
   const updatedAt = Date.now();
   const ref = doc(db, 'users', uid, 'saves', 'career_v1');
 

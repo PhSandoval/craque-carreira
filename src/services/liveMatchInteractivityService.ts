@@ -142,13 +142,13 @@ export function buildHalftimeTalk(params: {
     moodTag = `Atrás no Placar (${score.home}×${score.away})`;
     coachSpeech =
       coachPersonality.id === 'disciplinador_tatico'
-        ? `"${coachName}: 'Faltou intensidade contra o ${opponentShortName}! ${struggling ? `${player.surname}, precisa acordar na marcação e caprichar no toque!` : 'Quero resposta imediata nos primeiros 15 minutos!'}"'`
+        ? `"${coachName}: 'Faltou intensidade contra o ${opponentShortName}! ${struggling ? `${player.surname}, precisa acordar na marcação e caprichar no toque!` : 'Quero resposta imediata nos primeiros 15 minutos!'}'"`
         : coachPersonality.id === 'relacional_paizao'
         ? `"${coachName}: 'Cabeça erguida, rapaziada! Dá pra virar fácil contra o ${opponentShortName}. ${player.surname}, pega a bola e vai pra cima sem medo!'"`
         : `"${coachName}: 'Estamos perdendo os duelos no meio. ${player.surname}, observe os espaços e mude sua postura para o 2º tempo.'"`;
   } else if (diff > 0) {
     moodTag = `Vencendo (${score.home}×${score.away})`;
-    coachSpeech = `"${coachName}: 'Bom primeiro tempo em cima do ${opponentShortName}, mas nada ganho! ${lowEnergy ? `${player.surname}, controla seu gás (${liveEnergy}%).` : 'Quero inteligência pra matar o jogo!'}"'`;
+    coachSpeech = `"${coachName}: 'Bom primeiro tempo em cima do ${opponentShortName}, mas nada ganho! ${lowEnergy ? `${player.surname}, controla seu gás (${liveEnergy}%).` : 'Quero inteligência pra matar o jogo!'}'"`;
   } else {
     moodTag = `Empate Aberto (${score.home}×${score.away})`;
     coachSpeech = `"${coachName}: 'Jogo amarrado com o ${opponentShortName} (${weatherLabel}). ${player.surname}, sua nota parcial é ${liveRating.toFixed(1)} — como você quer encarar os 45 minutos finais?'"`;

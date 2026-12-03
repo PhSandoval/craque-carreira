@@ -2389,7 +2389,11 @@ export function createZoneAwareMoment(
       possession: 'home' as const,
       ...classifyBallZone(52, 48, 'home')
     };
-  const initialPitch = alignPitchStateForPositionDecision(rawPitch, player.position, minute, currentScore);
+  const preserveAttackingZone =
+    Boolean(pitchState && pitchState.zoneId === 'attacking_box' && pitchState.possession === 'home');
+  const initialPitch = preserveAttackingZone
+    ? rawPitch
+    : alignPitchStateForPositionDecision(rawPitch, player.position, minute, currentScore);
 
   const recentGlobal = new Set(getRecentGlobalScenarios());
   const blueprint = selectScenario(

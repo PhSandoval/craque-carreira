@@ -97,7 +97,7 @@ export const LEAGUES: Record<string, League> = {
     country: 'Itália',
     countryFlag: '🇮🇹',
     tier: 2,
-    totalRounds: 38,
+    totalRounds: 30,
     promotionSpots: 3,
     relegationSpots: 4,
     promotesTo: 'serie_a_ita'
@@ -225,7 +225,7 @@ export const LEAGUES: Record<string, League> = {
     country: 'Argentina',
     countryFlag: '🇦🇷',
     tier: 1,
-    totalRounds: 27,
+    totalRounds: 38,
     relegationSpots: 2
   },
 
@@ -239,7 +239,7 @@ export const LEAGUES: Record<string, League> = {
     country: 'Escócia',
     countryFlag: '🏴󠁧󠁢󠁳󠁣󠁴󠁿',
     tier: 1,
-    totalRounds: 38,
+    totalRounds: 22,
     relegationSpots: 2
   },
 

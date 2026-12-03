@@ -1,6 +1,6 @@
 import { PlayerProfile, MatchOutcome, MatchFixture, PostMatchInterview, PlayerInjury } from '../types';
 import { CLUBS, findClub } from '../data/clubs';
-import { callGeminiJson } from './geminiClient';
+import { callGeminiJson, trimPromptSafely } from './geminiClient';
 import { getEffectiveClubCoachName } from './backstageTwistsService';
 
 /**
@@ -85,7 +85,7 @@ Responda ESTRITAMENTE em JSON:
   ]
 }`;
 
-  const parsed = await callGeminiJson<any>(prompt, {
+  const parsed = await callGeminiJson<any>(trimPromptSafely(prompt), {
     temperature: 0.8,
     apiKeyOverride: apiKey
   });

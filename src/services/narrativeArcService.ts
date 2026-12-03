@@ -9,7 +9,6 @@ import {
 import { findClub } from '../data/clubs';
 import { createMemory } from './careerMemory';
 import { getNextMatchFixture } from './tournamentService';
-import { getEffectiveClubCoachName } from './backstageTwistsService';
 
 const ARC_TEMPLATES: Record<
   CareerNarrativeArc['arcKey'],
@@ -48,7 +47,11 @@ const ARC_TEMPLATES: Record<
 };
 
 function resolveClubCoach(player: PlayerProfile): string {
-  return getEffectiveClubCoachName(player);
+  const club = findClub(player.currentClub);
+  if (player.clubBackstage?.clubName === club.name && player.clubBackstage?.overrideCoachName) {
+    return player.clubBackstage.overrideCoachName;
+  }
+  return club.coachName || 'Comissão Técnica';
 }
 
 function clamp(v: number, min: number, max: number): number {

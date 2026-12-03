@@ -2,7 +2,7 @@ import { PlayerProfile, Club, MatchDecisionMoment, CareerOpportunity, PlayerAttr
 import { CLUBS, findClub } from '../data/clubs';
 import { buildCareerPromptDossier } from './careerMemory';
 import { createContextualMoment } from './matchSimulator';
-import { callGeminiJson } from './geminiClient';
+import { callGeminiJson, trimPromptSafely } from './geminiClient';
 import { getPositionDisplayLabel } from '../utils/playerDisplay';
 import { hydrateFMAttributes } from './footballManagerAttributes';
 import { alignPitchStateForPositionDecision } from './pitchZoneEngine';
@@ -24,20 +24,8 @@ import {
   clearRecentOpportunities
 } from './careerOpportunityCatalog';
 
-export { getEligibleOpportunityThemes, clearRecentOpportunities };
+export { getEligibleOpportunityThemes, clearRecentOpportunities, trimPromptSafely };
 export type { OpportunityEligibility };
-
-/**
- * Garante que prompts longos (temporadas avançadas) preservem o cabeçalho obrigatório
- * e o esquema JSON final sem ultrapassar o teto do proxy `/api/gemini`.
- */
-export function trimPromptSafely(prompt: string, maxChars = 11200): string {
-  if (prompt.length <= maxChars) return prompt;
-  const headLen = Math.min(3500, Math.floor(maxChars * 0.35));
-  const divider = '\n[...contexto intermediário resumido...]\n';
-  const tailLen = Math.max(500, maxChars - headLen - divider.length);
-  return `${prompt.slice(0, headLen)}${divider}${prompt.slice(prompt.length - tailLen)}`;
-}
 
 export interface RecentMatchContext {
   opponentName?: string;
@@ -139,19 +127,30 @@ ESCALAÇÕES EM CAMPO AGORA (USE NOMES REAIS):
     : liveMatchContextBlock;
 
   const rawPz = lineupContext?.pitchZone;
+  const preserveAttackingZone =
+    Boolean(lineupContext?.chainedEvent) ||
+    Boolean(rawPz && rawPz.zoneId === 'attacking_box' && rawPz.possession === 'home');
   const pz = rawPz
-    ? alignPitchStateForPositionDecision(
-        {
+    ? preserveAttackingZone
+      ? {
           x: rawPz.x,
           y: rawPz.y,
           possession: rawPz.possession,
-          zoneId: (rawPz.zoneId as any) || 'midfield_center',
+          zoneId: (rawPz.zoneId as any) || 'attacking_box',
           zoneLabel: rawPz.zoneLabel
-        },
-        player.position,
-        minute,
-        score
-      )
+        }
+      : alignPitchStateForPositionDecision(
+          {
+            x: rawPz.x,
+            y: rawPz.y,
+            possession: rawPz.possession,
+            zoneId: (rawPz.zoneId as any) || 'midfield_center',
+            zoneLabel: rawPz.zoneLabel
+          },
+          player.position,
+          minute,
+          score
+        )
     : undefined;
 
   const positionRuleBlock =

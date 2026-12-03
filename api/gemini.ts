@@ -64,7 +64,7 @@ function isRateLimited(ip: string): boolean {
 }
 
 export default async function handler(req: any, res: any) {
-  const serverKey = (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
+  const serverKey = (process.env.GEMINI_API_KEY || '').trim();
   const monthlyBudgetUsd = Math.max(0.5, Number(process.env.GEMINI_MONTHLY_BUDGET_USD || '9.00'));
   const ledger = getLedger();
 
@@ -110,11 +110,20 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  // Camada 2 Anti-Sequestro: Validação de Origin/Referer em produção
+  // Camada 2 Anti-Sequestro: Validação exata de Origin em produção
   const allowedOrigin = (process.env.ALLOWED_APP_ORIGIN || '').trim();
   if (allowedOrigin) {
-    const reqOrigin = String(req.headers?.origin || req.headers?.referer || '');
-    if (!reqOrigin.startsWith(allowedOrigin)) {
+    const rawReqOrigin = String(req.headers?.origin || req.headers?.referer || '').trim();
+    let reqNormalizedOrigin = '';
+    let allowedNormalizedOrigin = '';
+    try {
+      reqNormalizedOrigin = rawReqOrigin ? new URL(rawReqOrigin).origin : '';
+      allowedNormalizedOrigin = new URL(allowedOrigin).origin;
+    } catch {
+      reqNormalizedOrigin = '';
+      allowedNormalizedOrigin = '';
+    }
+    if (!reqNormalizedOrigin || !allowedNormalizedOrigin || reqNormalizedOrigin !== allowedNormalizedOrigin) {
       res.statusCode = 403;
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ ok: false, error: 'Origin not allowed' }));

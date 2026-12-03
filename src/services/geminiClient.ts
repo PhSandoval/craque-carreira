@@ -45,11 +45,20 @@ export async function checkServerGeminiStatus(): Promise<boolean> {
   return status.configured;
 }
 
+export function trimPromptSafely(prompt: string, maxChars = 11200): string {
+  if (prompt.length <= maxChars) return prompt;
+  const headLen = Math.min(3500, Math.floor(maxChars * 0.35));
+  const divider = '\n[...contexto intermediário resumido...]\n';
+  const tailLen = Math.max(500, maxChars - headLen - divider.length);
+  return `${prompt.slice(0, headLen)}${divider}${prompt.slice(prompt.length - tailLen)}`;
+}
+
 export async function callGeminiJson<T = any>(
   prompt: string,
   options: GeminiCallOptions = {}
 ): Promise<T | null> {
   const { temperature = 0.78, timeoutMs = 5500 } = options;
+  const safePrompt = trimPromptSafely(prompt);
 
   try {
     const controller = new AbortController();
@@ -60,7 +69,7 @@ export async function callGeminiJson<T = any>(
         'Content-Type': 'application/json',
         'X-Craque-Client': 'career-rpg-v2'
       },
-      body: JSON.stringify({ prompt, temperature }),
+      body: JSON.stringify({ prompt: safePrompt, temperature }),
       signal: controller.signal
     });
     clearTimeout(timer);

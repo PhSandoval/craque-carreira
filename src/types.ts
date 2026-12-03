@@ -849,6 +849,7 @@ export interface WorldSeasonTransitionReport {
   breakoutYouths: Array<{ playerName: string; clubName: string; age: number; ovr: number; position: Position }>;
   transfers: WorldTransferMovement[];
   activeLeagueIds: string[];
+  newsArticles?: NewsArticle[];
 }
 
 

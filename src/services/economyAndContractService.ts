@@ -115,7 +115,9 @@ export function ensurePlayerEconomy(player: PlayerProfile): PlayerProfile {
   const contract: PlayerContract = player.contract && player.contract.monthlySalaryEur > 0
     ? {
         monthlySalaryEur: player.contract.monthlySalaryEur,
-        yearsRemaining: Math.max(1, player.contract.yearsRemaining || 1),
+        yearsRemaining: player.contract.yearsRemaining === 0
+          ? 0
+          : Math.max(1, player.contract.yearsRemaining || 1),
         releaseClauseEur: player.contract.releaseClauseEur || Number(Math.max((player.marketValueEur || 2) * 2.5, 4).toFixed(1)),
         signingBonusEur: player.contract.signingBonusEur,
         roleLabel: player.contract.roleLabel || getRoleLabelForContract(player.ovr)

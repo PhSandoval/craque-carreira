@@ -56,9 +56,13 @@ export function getProactiveCooldownStatus(player: PlayerProfile): {
   const lastCoach = player.proactiveCooldowns?.lastCoachRoomRound;
   const lastMedia = player.proactiveCooldowns?.lastMediaActionRound;
   const coachWaitRounds =
-    typeof lastCoach === 'number' && round - lastCoach < 2 ? 2 - (round - lastCoach) : 0;
+    typeof lastCoach === 'number' && round >= lastCoach && round - lastCoach < 2
+      ? 2 - (round - lastCoach)
+      : 0;
   const mediaWaitRounds =
-    typeof lastMedia === 'number' && round - lastMedia < 1 ? 1 - (round - lastMedia) : 0;
+    typeof lastMedia === 'number' && round >= lastMedia && round - lastMedia < 1
+      ? 1 - (round - lastMedia)
+      : 0;
 
   return {
     canUseCoachRoom: coachWaitRounds === 0,
@@ -194,6 +198,31 @@ export function executeProactiveAction(
       ...(cat === 'coach_room' ? { lastCoachRoomRound: round } : { lastMediaActionRound: round }),
     },
   });
+
+  const cooldownStatus = getProactiveCooldownStatus(player);
+  const isCoachRoomAction =
+    actionId === 'ask_more_minutes' ||
+    actionId === 'ask_set_pieces' ||
+    actionId === 'ask_tactical_freedom' ||
+    actionId === 'demand_contract_raise' ||
+    actionId === 'request_loan_or_transfer';
+
+  if (isCoachRoomAction && !cooldownStatus.canUseCoachRoom) {
+    return {
+      updatedPlayer: player,
+      title: 'Sala do Técnico em Recesso',
+      outcomeText: `Aguarde ${cooldownStatus.coachWaitRounds} rodada(s) para uma nova cobrança formal com ${coachName} e a diretoria.`,
+      tone: 'amber',
+    };
+  }
+  if (!isCoachRoomAction && !cooldownStatus.canUseMedia) {
+    return {
+      updatedPlayer: player,
+      title: 'Imprensa em Cooldown',
+      outcomeText: 'Você já se pronunciou nesta rodada. Aguarde a próxima semana para nova declaração pública.',
+      tone: 'amber',
+    };
+  }
 
   // ---------------- SALA DO TÉCNICO & DIRETORIA ----------------
   if (actionId === 'ask_more_minutes') {
@@ -373,7 +402,7 @@ export function executeProactiveAction(
 
     if (deservesRaise && player.contract) {
       const prevSalary = player.contract.monthlySalaryEur;
-      const newSalary = Math.round(prevSalary * 1.16);
+      const newSalary = Math.min(550_000, Math.round(prevSalary * 1.16));
       const news: NewsArticle = {
         id: `news_pro_raise_${Date.now()}`,
         round,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { PlayerProfile, CareerOpportunity } from '../types';
 import { createMemory } from '../services/careerMemory';
 import { registerSponsorshipFromOpportunity } from '../services/economyAndContractService';
@@ -25,14 +25,30 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
 }) => {
   const [selectedOptionId, setSelectedOptionId] = useState<string>(opportunity.options[0]?.id || '');
   const [chosenResult, setChosenResult] = useState<string | null>(null);
+  const resolvedPlayerRef = useRef<PlayerProfile | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     triggerHaptic('opportunity');
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
   }, [opportunity.id]);
 
-  const handleDismiss = () => {
-    onUpdatePlayer({ ...player, activeOpportunity: null });
+  const handleFinishClose = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const base = resolvedPlayerRef.current || player;
+    onUpdatePlayer({ ...base, activeOpportunity: null });
     onClose();
+  };
+
+  const handleDismiss = () => {
+    handleFinishClose();
   };
 
   const handleConfirmChoice = () => {
@@ -100,8 +116,7 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
       createdPromiseTitle = newPromise.title;
     }
 
-    // Limpa a oportunidade ativa e registra contrato de patrocínio se aplicável
-    newPlayer.activeOpportunity = null;
+    // Aplica consequências mantendo activeOpportunity até o fechamento para exibir a confirmação visual
     let finalResultText = opt.consequenceText;
     if (createdPromiseTitle) {
       finalResultText = `${finalResultText} 🎯 Nova promessa firmada: "${createdPromiseTitle}".`;
@@ -114,12 +129,17 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
       }
     }
 
-    onUpdatePlayer(newPlayer);
+    const withOpenOpp: PlayerProfile = { ...newPlayer, activeOpportunity: opportunity };
+    resolvedPlayerRef.current = withOpenOpp;
+    onUpdatePlayer(withOpenOpp);
     setChosenResult(finalResultText);
 
-    setTimeout(() => {
-      onClose();
-    }, 2200);
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      handleFinishClose();
+    }, 2400);
   };
 
   return (
@@ -158,6 +178,14 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
               <CheckCircle className="w-10 h-10 text-emerald-400 mx-auto" />
               <h3 className="text-base font-black text-white">Decisão Registrada no Dossiê da Carreira!</h3>
               <p className="text-xs text-emerald-300 leading-relaxed">{chosenResult}</p>
+              <button
+                type="button"
+                onClick={handleFinishClose}
+                className="mt-2 px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs inline-flex items-center gap-1.5"
+              >
+                <span>Continuar</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           ) : (
             <>
@@ -257,6 +285,18 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
                             {opt.effects.moralDelta !== undefined && opt.effects.moralDelta !== 0 && (
                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-500/20 text-sky-300 border border-sky-500/30">
                                 ⚡ Moral {opt.effects.moralDelta > 0 ? `+${opt.effects.moralDelta}%` : `${opt.effects.moralDelta}%`}
+                              </span>
+                            )}
+                            {opt.effects.energyDelta !== undefined && opt.effects.energyDelta !== 0 && (
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                opt.effects.energyDelta > 0 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                              }`}>
+                                🔋 Fôlego {opt.effects.energyDelta > 0 ? `+${opt.effects.energyDelta}%` : `${opt.effects.energyDelta}%`}
+                              </span>
+                            )}
+                            {opt.effects.createsPromise && (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                🎯 Firma Promessa ({opt.effects.createsPromise.title})
                               </span>
                             )}
                             {opt.effects.tagEarned && (

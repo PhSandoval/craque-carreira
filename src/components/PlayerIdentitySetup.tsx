@@ -12,8 +12,7 @@ import {
 } from '../data/clubs';
 import { ensureSupplementalClubsHydrated } from '../services/syncLeagueSimulationService';
 import { ensurePlayerEconomy } from '../services/economyAndContractService';
-import { isFirebaseConfigured } from '../services/firebaseConfig';
-import { signInWithGoogle, loadCareerFromCloud, importSaveFromJsonString } from '../services/cloudSaveService';
+import { isFirebaseConfigured } from '../services/firebaseEnv';
 import {
   getArchetypesForPosition,
   getPositionBaseAttributes,
@@ -105,6 +104,7 @@ export const PlayerIdentitySetup: React.FC<PlayerIdentitySetupProps> = ({
     setImportBusy(true);
     setImportMsg(null);
     try {
+      const { signInWithGoogle, loadCareerFromCloud } = await import('../services/cloudSaveService');
       const user = await signInWithGoogle();
       const loaded = await loadCareerFromCloud(user.uid);
       onLoadExistingCareer(loaded.player);
@@ -120,6 +120,7 @@ export const PlayerIdentitySetup: React.FC<PlayerIdentitySetupProps> = ({
     if (!file || !onLoadExistingCareer) return;
     try {
       const txt = await file.text();
+      const { importSaveFromJsonString } = await import('../services/cloudSaveService');
       const restored = importSaveFromJsonString(txt);
       onLoadExistingCareer(restored);
     } catch (err: any) {
