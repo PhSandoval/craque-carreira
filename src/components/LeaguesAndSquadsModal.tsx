@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Club, League, RealPlayer, PlayerProfile } from '../types';
 import { CLUBS, findClub } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
@@ -93,6 +93,38 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
 
   const stateStandingsClubNames = stateCupData?.standings.map(s => s.clubName);
   const activeCupBracket = getCupKnockoutBracket(effectivePlayer, selectedCupId, stateStandingsClubNames);
+
+  useEffect(() => {
+    setSelectedLeagueId(currentLeagueId);
+    setSelectedClubName(player.currentClub);
+    const updatedActive = getActiveLeagueIds(currentLeagueId);
+    setActiveLeagueIdsState(updatedActive);
+    setSelectedFmLeagues(updatedActive);
+    const comps = getActiveSeasonCompetitions(
+      currentClubObj,
+      effectivePlayer.currentMatchDay || 1,
+      effectivePlayer.seasonYear || 2026,
+      effectivePlayer.eliminatedCompetitions || [],
+      effectivePlayer.seasonTitlesWon || []
+    );
+    const activeCup =
+      comps.find(c => c.id === 'national_cup' && c.isActiveNow)?.id ||
+      comps.find(c => c.id === 'state_cup' && c.isActiveNow)?.id ||
+      comps.find(c => c.id === 'continental_cup' && c.isActiveNow)?.id ||
+      'national_cup';
+    setSelectedCupId(activeCup as 'state_cup' | 'national_cup' | 'continental_cup');
+  }, [player.currentClub, currentLeagueId]);
+
+  useEffect(() => {
+    if (embedded && !showFmManager) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showFmManager) setShowFmManager(false);
+      else if (!embedded) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [embedded, showFmManager, onClose]);
 
   const renderBracketMatchCard = (match: CupBracketMatch) => {
     const renderSlotRow = (slot: CupBracketTeamSlot, side: 'home' | 'away') => {
@@ -281,7 +313,7 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
                 type="button"
                 onClick={() => {
                   setSelectedLeagueId(league.id);
-                  const firstInLeague = Object.values(CLUBS).find(c => c.leagueId === league.id);
+                  const firstInLeague = getClubsForLeague(league.id)[0] || Object.values(CLUBS).find(c => c.leagueId === league.id);
                   if (firstInLeague) setSelectedClubName(firstInLeague.name);
                 }}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 ${
@@ -546,7 +578,7 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
                     <ChevronLeft className="w-4 h-4" />
                   </button>
                   <span className="text-xs font-black text-amber-400 font-mono px-2">
-                    Rodada {effectiveSelectedRound} de 38
+                    Rodada {effectiveSelectedRound} de {selectedLeague?.totalRounds || maxSimulatedRound}
                   </span>
                   <button
                     type="button"
@@ -1269,7 +1301,10 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
 
   const fmManagerOverlay = showFmManager ? (
         <div
-          onClick={() => setShowFmManager(false)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowFmManager(false);
+          }}
           className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/90 backdrop-blur-md"
         >
           <div
@@ -1439,8 +1474,15 @@ export const LeaguesAndSquadsModal: React.FC<LeaguesAndSquadsModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
-      {cardContent}
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md"
+    >
+      <div onClick={e => e.stopPropagation()} className="w-full max-w-4xl">
+        {cardContent}
+      </div>
       {fmManagerOverlay}
     </div>
   );

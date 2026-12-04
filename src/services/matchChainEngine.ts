@@ -231,7 +231,7 @@ export function evaluateChainedFollowUp(params: {
   }
 
   // Regra 3: Companheiro desperdiçou uma grande chance criada pelo jogador
-  if (result.teammateMissed && prevChainKind !== 'teammate_missed_followup' && Math.random() < 0.42) {
+  if (player.position !== 'GOL' && result.teammateMissed && prevChainKind !== 'teammate_missed_followup' && Math.random() < 0.42) {
     const mateName = result.involvedTeammate || involvedTeammate || 'seu companheiro';
     return {
       kind: 'teammate_missed_followup',
@@ -305,6 +305,8 @@ export function evaluateChainedFollowUp(params: {
 
   // Regra 6: Memória de Rivalidade em Campo (revanche pessoal no 2º tempo)
   if (
+    player.position !== 'GOL' &&
+    player.position !== 'ZAG' &&
     hottestRival &&
     hottestRival.heat >= 2 &&
     minute >= 48 &&
@@ -338,7 +340,8 @@ export function buildChainedProceduralMoment(
   chain: PendingChainEvent,
   player: PlayerProfile,
   opponent: Club,
-  lineups?: { home?: MatchLineupPlayer[]; away?: MatchLineupPlayer[] }
+  lineups?: { home?: MatchLineupPlayer[]; away?: MatchLineupPlayer[] },
+  scoreBefore?: { home: number; away: number }
 ): MatchDecisionMoment {
   const activeHome = (lineups?.home || []).filter(p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL');
   const activeAway = (lineups?.away || []).filter(p => !p.isSubstituted);
@@ -787,7 +790,7 @@ export function buildChainedProceduralMoment(
     id: `chain_moment_${chain.minute}_${Date.now()}`,
     minute: chain.minute,
     contextTitle,
-    scoreBefore: { home: 0, away: 0 },
+    scoreBefore: scoreBefore || { home: 0, away: 0 },
     situationText,
     options,
     zoneId: chain.pitchZone.zoneId,

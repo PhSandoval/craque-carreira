@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { PlayerProfile } from '../types';
 import { getActiveLeagueIds, setActiveLeagueIds } from '../services/syncLeagueSimulationService';
 import { getServerGeminiStatus, ServerGeminiStatus } from '../services/geminiClient';
@@ -58,6 +58,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [activeLeagues, setActiveLeagues] = useState<string[]>(() => getActiveLeagueIds(currentLeagueId));
   const [leagueError, setLeagueError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveLeagues(getActiveLeagueIds(currentLeagueId));
+  }, [currentLeagueId, player.currentClub]);
 
   // Haptics (Somente Vibração — ZERO Som)
   const [hapticsOn, setHapticsOn] = useState<boolean>(() => isHapticsEnabled());
@@ -170,7 +174,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `craque-${player.surname.toLowerCase()}-t${player.seasonYear}-r${player.currentMatchDay}.json`;
+      a.download = `craque-${(player.surname || player.name || 'carreira').toLowerCase()}-t${player.seasonYear}-r${player.currentMatchDay}.json`;
       a.click();
       URL.revokeObjectURL(url);
       setCloudStatus({ ok: true, text: 'Arquivo de backup (.json) baixado com sucesso!' });
@@ -229,19 +233,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }, 800);
   };
 
-  const handleShareWithFriends = () => {
+  const handleShareWithFriends = async () => {
     const text = `*MEU CRAQUE NO MODO CARREIRA*
 *${player.name} "${player.surname}"* (#${player.number})
 Posição: ${player.position} (${player.preferredFoot})
 Clube Atual: ${player.currentClub}
 OVR: ${player.ovr} | Idade: ${player.age} anos
-Valor de Mercado: €${player.marketValueEur.toFixed(1)}M
+Valor de Mercado: €${(player.marketValueEur || 1.5).toFixed(1)}M
 Estatísticas: ${player.careerTotals.games} Jogos, ${player.careerTotals.goals} Gols, ${player.careerTotals.assists} Assistências
 Fatos Marcantes: ${player.memories?.length || 0} lembranças registradas na carreira!`;
 
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API indisponível');
+      }
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setCloudStatus({ ok: false, text: 'Não foi possível copiar para a área de transferência.' });
+    }
   };
 
   // Fecha com a tecla ESC
@@ -255,6 +266,8 @@ Fatos Marcantes: ${player.memories?.length || 0} lembranças registradas na carr
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md animate-in fade-in duration-200 overflow-hidden"
     >
@@ -576,7 +589,14 @@ Fatos Marcantes: ${player.memories?.length || 0} lembranças registradas na carr
                     </div>
                     <button
                       type="button"
-                      onClick={() => signOutCloud()}
+                      onClick={async () => {
+                        try {
+                          await signOutCloud();
+                          setCloudStatus({ ok: true, text: 'Sessão encerrada.' });
+                        } catch {
+                          setCloudStatus({ ok: false, text: 'Falha ao sair da conta.' });
+                        }
+                      }}
                       className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-bold flex items-center gap-1"
                     >
                       <LogOut className="w-3 h-3" />

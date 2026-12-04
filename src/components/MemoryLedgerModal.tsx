@@ -546,7 +546,7 @@ export const MemoryLedgerModal: React.FC<MemoryLedgerModalProps> = ({ player, on
   if (embedded) return cardContent;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
       {cardContent}
     </div>
   );

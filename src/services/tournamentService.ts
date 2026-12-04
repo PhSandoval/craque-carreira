@@ -411,7 +411,11 @@ export function getActiveSeasonCompetitions(
   }
 
   // 2. LIGA NACIONAL (Brasileirão, Premier League, La Liga, etc.)
-  const leagueStartRound = isBrazil ? 9 : 1;
+  const leagueStartRound = isBrazil
+    ? eliminatedCompetitions.includes('state_cup') && currentMatchDay >= 6
+      ? 6
+      : 9
+    : 1;
   const isLeagueActive = currentMatchDay >= leagueStartRound && currentMatchDay <= 38;
   const isLeagueCompleted = currentMatchDay > 38;
   const currentLeagueRoundNum = isBrazil ? Math.max(1, currentMatchDay - 8) : currentMatchDay;
@@ -481,11 +485,13 @@ export function getActiveSeasonCompetitions(
     const isContCompleted = currentMatchDay > 37 || isEliminatedCont || wonCont;
     const isContActive = currentMatchDay >= contRounds[0] && !isContCompleted;
     let contStage = `Inicia na Semana ${contRounds[0]}`;
+    const qfRound = isBrazil ? 31 : 25;
+    const sfRound = isBrazil ? 35 : 31;
     if (wonCont) contStage = '🏆 Campeão Continental!';
     else if (isEliminatedCont) contStage = 'Eliminado no Mata-Mata';
     else if (currentMatchDay >= 37) contStage = 'A Grande Final Continental!';
-    else if (currentMatchDay >= 35) contStage = 'Semifinal Continental';
-    else if (currentMatchDay >= 31) contStage = 'Quartas de Final';
+    else if (currentMatchDay >= sfRound) contStage = 'Semifinal Continental';
+    else if (currentMatchDay >= qfRound) contStage = 'Quartas de Final';
     else if (currentMatchDay >= (isBrazil ? 25 : 18)) contStage = 'Oitavas de Final (Mata-Mata)';
     else if (currentMatchDay >= contRounds[0]) contStage = 'Fase de Grupos Continental';
 
@@ -652,8 +658,8 @@ export function getNextMatchFixture(player: PlayerProfile): MatchFixture {
   const isBrazil = (currentClubObj.country || 'Brasil') === 'Brasil';
   const eliminated = player.eliminatedCompetitions || [];
 
-  // 1. CALENDÁRIO BRASILEIRO OFICIAL: ESTADUAL/REGIONAL PRIMEIRO (Rodadas 1 a 8, exceto se já eliminado no mata-mata!)
-  if (isBrazil && comps.stateCupName && matchDay <= 8 && !(matchDay >= 7 && eliminated.includes('state_cup'))) {
+  // 1. CALENDÁRIO BRASILEIRO OFICIAL: ESTADUAL/REGIONAL PRIMEIRO (Rodadas 1 a 8, exceto se já eliminado!)
+  if (isBrazil && comps.stateCupName && matchDay <= 8 && !(matchDay >= 6 && eliminated.includes('state_cup'))) {
     const stateCfg = getBrazilStateCupConfig(currentClubObj);
     const allowedIds = new Set(stateCfg.clubIds.map(id => id.toLowerCase()));
     const realCandidates = getBrazilStateCupParticipants(currentClubObj, allClubs, false, 0);
@@ -722,7 +728,7 @@ export function getNextMatchFixture(player: PlayerProfile): MatchFixture {
     const southAmCountries = ['Brasil', 'Argentina', 'Uruguai', 'Chile', 'Paraguai', 'Colômbia', 'Equador', 'Bolívia', 'Peru', 'Venezuela'];
 
     const pool = allClubs.filter(c => {
-      if (c.name === player.currentClub) return false;
+      if (c.id === currentClubObj.id || c.name === currentClubObj.name) return false;
       if (isChampions) {
         return c.continentalTournament === 'champions' || (!c.isContinentalOnly && euroCountries.includes(c.country) && c.prestige >= 4);
       }
@@ -738,7 +744,11 @@ export function getNextMatchFixture(player: PlayerProfile): MatchFixture {
       if (isSula) {
         return c.continentalTournament === 'sul_americana' || (!c.isContinentalOnly && southAmCountries.includes(c.country) && c.prestige <= 3 && c.leagueId !== 'serie_c');
       }
-      return c.country === 'Arábia Saudita' || c.prestige >= 4;
+      return (
+        c.country === 'Arábia Saudita' ||
+        c.leagueId === 'saudi_pro' ||
+        ['Japão', 'Coreia do Sul', 'Catar', 'Emirados Árabes', 'Austrália', 'China', 'Irã'].includes(c.country)
+      );
     });
 
     const opponent = pickDeterministicOpponent(pool.length > 0 ? pool : allClubs, fixtureSeed + 13 + matchDay);
@@ -773,7 +783,7 @@ export function getNextMatchFixture(player: PlayerProfile): MatchFixture {
   // 3. COPA NACIONAL (Copa do Brasil / Emirates FA Cup / Copa del Rey / Coppa Italia / etc.)
   const cupRounds = isBrazil ? [11, 16, 22, 29, 34] : [6, 14, 22, 29, 35];
   if (cupRounds.includes(matchDay) && !eliminated.includes('national_cup')) {
-    const nationalPool = allClubs.filter(c => c.country === currentClubObj.country && c.name !== player.currentClub);
+    const nationalPool = allClubs.filter(c => c.country === currentClubObj.country && c.id !== currentClubObj.id);
     const opponent = pickDeterministicOpponent(nationalPool.length > 0 ? nationalPool : allClubs, fixtureSeed + 29);
 
     let stageName = isBrazil ? '3ª Fase Eliminatória da Copa' : 'Fase Classificatória da Copa';
@@ -802,8 +812,8 @@ export function getNextMatchFixture(player: PlayerProfile): MatchFixture {
 
   // 4. LIGA NACIONAL (Campeonato de Pontos Corridos - Brasileirão Série A/B, Premier League, La Liga, etc.)
   const leagueId = currentClubObj.leagueId || 'serie_b';
-  const leagueClubs = allClubs.filter(c => c.leagueId === leagueId && c.name !== player.currentClub);
-  const candidates = leagueClubs.length > 0 ? leagueClubs : allClubs.filter(c => c.country === currentClubObj.country && c.name !== player.currentClub);
+  const leagueClubs = allClubs.filter(c => c.leagueId === leagueId && c.id !== currentClubObj.id);
+  const candidates = leagueClubs.length > 0 ? leagueClubs : allClubs.filter(c => c.country === currentClubObj.country && c.id !== currentClubObj.id);
 
   // Calcula exatamente qual é a próxima rodada da LIGA NACIONAL com base no histórico real da temporada
   const seasonYear = player.seasonYear || 2026;
@@ -1470,15 +1480,18 @@ export function getCupKnockoutBracket(
 
     const euroCountries = ['Inglaterra', 'Espanha', 'Alemanha', 'Itália', 'França', 'Portugal', 'Holanda', 'Turquia', 'Escócia', 'Bélgica'];
     const southAmCountries = ['Brasil', 'Argentina', 'Uruguai', 'Chile', 'Paraguai', 'Colômbia', 'Equador'];
-    const isChampions = cupName.includes('Champions');
+    const afcCountries = ['Arábia Saudita', 'Japão', 'Coreia do Sul', 'Catar', 'Emirados Árabes', 'Austrália', 'China', 'Irã'];
+    const isChampions = cupName.includes('UEFA Champions');
+    const isAfcChampions = cupName.includes('AFC Champions');
     const isEuropa = cupName.includes('Europa League');
     const isConference = cupName.includes('Conference');
     const isLiberta = cupName.includes('Libertadores');
     const isSula = cupName.includes('Sul-Americana');
 
     pool = allClubs.filter(c => {
-      if (c.name === currentClubObj.name) return false;
+      if (c.id === currentClubObj.id || c.name === currentClubObj.name) return false;
       if (isChampions) return c.continentalTournament === 'champions' || (!c.isContinentalOnly && euroCountries.includes(c.country) && c.prestige >= 4);
+      if (isAfcChampions) return c.leagueId === 'saudi_pro' || afcCountries.includes(c.country);
       if (isEuropa) return c.continentalTournament === 'europa_league' || (!c.isContinentalOnly && euroCountries.includes(c.country) && c.prestige >= 3);
       if (isConference) return c.continentalTournament === 'conference_league' || (!c.isContinentalOnly && euroCountries.includes(c.country) && c.prestige <= 3);
       if (isLiberta) return c.continentalTournament === 'libertadores' || (!c.isContinentalOnly && southAmCountries.includes(c.country) && c.prestige >= 4);

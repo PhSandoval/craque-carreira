@@ -5,6 +5,7 @@ import {
   PlayerProfile,
 } from '../types';
 import { findClub } from '../data/clubs';
+import { hydrateFMAttributes } from './footballManagerAttributes';
 import { createMemory } from './careerMemory';
 import { getEffectiveClubCoachName } from './backstageTwistsService';
 import { getCoachPersonality } from './coachPersonalityService';
@@ -53,6 +54,14 @@ export function getProactiveCooldownStatus(player: PlayerProfile): {
   mediaWaitRounds: number;
 } {
   const round = Math.max(1, player.currentMatchDay || 1);
+  if (player.isOffseasonWindow || round > 38) {
+    return {
+      canUseCoachRoom: false,
+      canUseMedia: false,
+      coachWaitRounds: 0,
+      mediaWaitRounds: 0,
+    };
+  }
   const lastCoach = player.proactiveCooldowns?.lastCoachRoomRound;
   const lastMedia = player.proactiveCooldowns?.lastMediaActionRound;
   const coachWaitRounds =
@@ -181,6 +190,14 @@ export function executeProactiveAction(
   const coachName = getEffectiveClubCoachName(player, club);
   const personality = getCoachPersonality(coachName, club.name);
   const round = Math.max(1, player.currentMatchDay || 1);
+  if (player.isOffseasonWindow || round > 38) {
+    return {
+      updatedPlayer: player,
+      title: 'Janela de Temporada Aberta',
+      outcomeText: 'Inicie a nova temporada ou feche transferência antes de abrir cobranças internas e entrevistas da semana.',
+      tone: 'amber',
+    };
+  }
   const coachTrust = player.relationships?.coach ?? 65;
   const recentAvg = getRecentAvgRating(player);
 
@@ -231,18 +248,38 @@ export function executeProactiveAction(
       recentAvg >= 7.0;
 
     if (coachOpen) {
-      const promise = createCareerPromise(player, {
-        title: `Responder à Chance de ${coachName}`,
-        description: `Somar 2 participações em gol até a rodada ${Math.min(38, round + 2)} para travar vaga no time.`,
-        issuer: 'coach',
-        issuerName: coachName,
-        metric: 'goal_contributions',
-        targetValue: 2,
-        startRound: round,
-        deadlineRound: Math.min(38, round + 2),
-        rewardSummary: '+12% Técnico, +9% Torcida e status em alta',
-        penaltySummary: '-12% Técnico por promessa não entregue',
-      });
+      const remainingSeasonRounds = Math.max(1, 38 - round + 1);
+      const deadline = Math.min(38, round + 2);
+      const isDefPos = player.position === 'GOL' || player.position === 'ZAG';
+      const goalTarget = Math.max(1, Math.min(2, remainingSeasonRounds));
+      const promise = createCareerPromise(
+        player,
+        isDefPos
+          ? {
+              title: `Responder à Chance de ${coachName}`,
+              description: `Manter nota média >= 7.2 até a rodada ${deadline} para travar vaga no time.`,
+              issuer: 'coach',
+              issuerName: coachName,
+              metric: 'avg_rating',
+              targetValue: 7.2,
+              startRound: round,
+              deadlineRound: deadline,
+              rewardSummary: '+12% Técnico, +9% Torcida e status em alta',
+              penaltySummary: '-12% Técnico por promessa não entregue',
+            }
+          : {
+              title: `Responder à Chance de ${coachName}`,
+              description: `Somar ${goalTarget} participação(ões) em gol até a rodada ${deadline} para travar vaga no time.`,
+              issuer: 'coach',
+              issuerName: coachName,
+              metric: 'goal_contributions',
+              targetValue: goalTarget,
+              startRound: round,
+              deadlineRound: deadline,
+              rewardSummary: '+12% Técnico, +9% Torcida e status em alta',
+              penaltySummary: '-12% Técnico por promessa não entregue',
+            }
+      );
 
       const news: NewsArticle = {
         id: `news_pro_min_${Date.now()}`,
@@ -271,7 +308,9 @@ export function executeProactiveAction(
       return {
         updatedPlayer,
         title: `${coachName} Topou o Desafio!`,
-        outcomeText: `${coachName} (${personality.shortTag}) respeitou sua cobrança por minutos e aumentou sua moral na fila (+5% Técnico), mas cobrou entrega: 2 participações em gol até a rodada ${promise.deadlineRound}!`,
+        outcomeText: isDefPos
+          ? `${coachName} (${personality.shortTag}) respeitou sua cobrança (+5% Técnico) e cobrou entrega: nota média >= 7.2 até a rodada ${promise.deadlineRound}!`
+          : `${coachName} (${personality.shortTag}) respeitou sua cobrança por minutos e aumentou sua moral na fila (+5% Técnico), mas cobrou entrega: ${goalTarget} participação(ões) em gol até a rodada ${promise.deadlineRound}!`,
         tone: 'emerald',
         createdPromise: promise,
       };
@@ -295,8 +334,17 @@ export function executeProactiveAction(
   }
 
   if (actionId === 'ask_set_pieces') {
-    const fkStat = player.attributes.freeKicks ?? player.attributes.passing ?? 65;
-    const penStat = player.attributes.penalties ?? player.attributes.finalization ?? 65;
+    if (player.freeKickTakerPrivilege) {
+      return {
+        updatedPlayer: player,
+        title: 'Batedor Oficial Confirmado',
+        outcomeText: 'Você já possui prioridade oficial para cobrar as faltas da equipe nesta temporada.',
+        tone: 'emerald',
+      };
+    }
+    const hydrated = hydrateFMAttributes(player.attributes, player.position);
+    const fkStat = hydrated.freeKicks ?? hydrated.passing ?? 65;
+    const penStat = hydrated.penalties ?? hydrated.finalization ?? 65;
     const approved = fkStat >= 68 || penStat >= 70 || coachTrust >= 76;
 
     if (approved) {
@@ -492,6 +540,7 @@ export function executeProactiveAction(
     const updatedPlayer = stampCooldown('coach_room', {
       ...player,
       transferStatus: newStatus,
+      lastMarketDecisionRound: undefined,
       relationships: {
         ...player.relationships,
         coach: clamp(coachTrust - 6, 0, 100),
@@ -511,18 +560,38 @@ export function executeProactiveAction(
 
   // ---------------- IMPRENSA & REDES SOCIAIS ----------------
   if (actionId === 'hype_next_match') {
-    const promise = createCareerPromise(player, {
-      title: `Decidir Contra o ${nextOppName}`,
-      description: `Entregar 1 participação em gol contra o ${nextOppName} na rodada ${round}.`,
-      issuer: 'self',
-      issuerName: 'Declaração Pública',
-      metric: 'goal_contributions',
-      targetValue: 1,
-      startRound: round,
-      deadlineRound: round,
-      rewardSummary: '+12% Moral, +9% Torcida e respeito do grupo',
-      penaltySummary: '-10% Moral e cobrança pesada por falar demais',
-    });
+    const isDefPos = player.position === 'GOL' || player.position === 'ZAG';
+    const promise = createCareerPromise(
+      player,
+      isDefPos
+        ? {
+            title: `Fechar o Gol Contra o ${nextOppName}`,
+            description:
+              player.position === 'GOL'
+                ? `Segurar o zero ou nota alta contra o ${nextOppName} na rodada ${round}.`
+                : `Manter solidez defensiva (nota >= 7.2) contra o ${nextOppName} na rodada ${round}.`,
+            issuer: 'self',
+            issuerName: 'Declaração Pública',
+            metric: player.position === 'GOL' ? 'clean_sheets' : 'avg_rating',
+            targetValue: player.position === 'GOL' ? 1 : 7.2,
+            startRound: round,
+            deadlineRound: round,
+            rewardSummary: '+12% Moral, +9% Torcida e respeito do grupo',
+            penaltySummary: '-10% Moral e cobrança pesada por falar demais',
+          }
+        : {
+            title: `Decidir Contra o ${nextOppName}`,
+            description: `Entregar 1 participação em gol contra o ${nextOppName} na rodada ${round}.`,
+            issuer: 'self',
+            issuerName: 'Declaração Pública',
+            metric: 'goal_contributions',
+            targetValue: 1,
+            startRound: round,
+            deadlineRound: round,
+            rewardSummary: '+12% Moral, +9% Torcida e respeito do grupo',
+            penaltySummary: '-10% Moral e cobrança pesada por falar demais',
+          }
+    );
 
     const news: NewsArticle = {
       id: `news_pro_hype_${Date.now()}`,
@@ -557,7 +626,11 @@ export function executeProactiveAction(
     return {
       updatedPlayer,
       title: `Estádio Inflamado Contra o ${nextOppName}!`,
-      outcomeText: `Sua declaração viralizou (+7% Torcida)! Agora você firmou promessa para o próximo jogo: entregue 1 gol ou assistência contra o ${nextOppName} ou a cobrança vai pesar.`,
+      outcomeText: isDefPos
+        ? player.position === 'GOL'
+          ? `Sua declaração viralizou (+7% Torcida)! Agora você firmou promessa para o próximo jogo: feche o gol sem sofrer tentos contra o ${nextOppName} ou a cobrança vai pesar.`
+          : `Sua declaração viralizou (+7% Torcida)! Agora você firmou promessa para o próximo jogo: garanta solidez defensiva (nota >= 7.2) contra o ${nextOppName} ou a cobrança vai pesar.`
+        : `Sua declaração viralizou (+7% Torcida)! Agora você firmou promessa para o próximo jogo: entregue 1 gol ou assistência contra o ${nextOppName} ou a cobrança vai pesar.`,
       tone: 'amber',
       createdPromise: promise,
     };
@@ -612,7 +685,7 @@ export function executeProactiveAction(
         ...targetMate,
         affinity: boosted,
         level: boosted >= 70 ? 'alta' : boosted >= 40 ? 'neutra' : 'baixa',
-        chemistryBonus: Number(Math.min(12, targetMate.chemistryBonus + 2).toFixed(1)),
+        chemistryBonus: Number(Math.min(18, targetMate.chemistryBonus + 2).toFixed(1)),
         lastInteraction: 'Você o blindou publicamente na entrevista coletiva!',
       };
     }

@@ -28,7 +28,7 @@ export const PositionTransitionModal: React.FC<PositionTransitionModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-fadeIn">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-fadeIn">
       <div className="relative w-full max-w-xl bg-gradient-to-b from-[#181d28] via-[#12151c] to-[#0f1117] border border-amber-500/50 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
         
         {/* Header */}

@@ -53,7 +53,20 @@ function geminiProxyPlugin(serverApiKey: string, monthlyBudgetUsd: number): Plug
 
   const isRateLimited = (ip: string): boolean => {
     const now = Date.now()
-    const recent = (ipHits.get(ip) || []).filter(ts => ts > now - 60_000)
+    const windowStart = now - 60_000
+    if (ipHits.size > 500) {
+      for (const [key, hits] of ipHits.entries()) {
+        const valid = hits.filter(ts => ts > windowStart)
+        if (valid.length === 0) ipHits.delete(key)
+        else ipHits.set(key, valid)
+      }
+      while (ipHits.size > 500) {
+        const firstKey = ipHits.keys().next().value
+        if (firstKey === undefined) break
+        ipHits.delete(firstKey)
+      }
+    }
+    const recent = (ipHits.get(ip) || []).filter(ts => ts > windowStart)
     if (recent.length >= MAX_CALLS_PER_MINUTE_PER_IP) {
       ipHits.set(ip, recent)
       return true
@@ -123,11 +136,26 @@ function geminiProxyPlugin(serverApiKey: string, monthlyBudgetUsd: number): Plug
         return
       }
 
+      const MAX_BODY_BYTES = 64 * 1024
       let rawBody = ''
+      let bodyBytes = 0
+      let payloadTooLarge = false
       req.on('data', (chunk: any) => {
+        if (payloadTooLarge) return
+        bodyBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk), 'utf8')
+        if (bodyBytes > MAX_BODY_BYTES) {
+          payloadTooLarge = true
+          if (!res.writableEnded) {
+            res.statusCode = 413
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify({ ok: false, error: 'Payload muito grande' }))
+          }
+          return
+        }
         rawBody += chunk
       })
       req.on('end', async () => {
+        if (payloadTooLarge || res.writableEnded) return
         try {
           const parsedBody = rawBody ? JSON.parse(rawBody) : {}
           const prompt = String(parsedBody.prompt || '').trim()
@@ -141,22 +169,33 @@ function geminiProxyPlugin(serverApiKey: string, monthlyBudgetUsd: number): Plug
             return
           }
 
-          const upstream = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${serverApiKey}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: {
-                  responseMimeType: 'application/json',
-                  temperature,
-                  maxOutputTokens: 1600,
-                  thinkingConfig: { thinkingBudget: 0 }
-                }
-              })
-            }
-          )
+          const controller = new AbortController()
+          const timeoutId = setTimeout(() => controller.abort(), 12000)
+          let upstream: Response
+          try {
+            upstream = await fetch(
+              'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': serverApiKey
+                },
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: prompt }] }],
+                  generationConfig: {
+                    responseMimeType: 'application/json',
+                    temperature,
+                    maxOutputTokens: 1600,
+                    thinkingConfig: { thinkingBudget: 0 }
+                  }
+                }),
+                signal: controller.signal
+              }
+            )
+          } finally {
+            clearTimeout(timeoutId)
+          }
 
           if (!upstream.ok) {
             res.statusCode = upstream.status
@@ -206,10 +245,12 @@ function geminiProxyPlugin(serverApiKey: string, monthlyBudgetUsd: number): Plug
               callsCount: ledger.callsCount
             }
           }))
-        } catch (err: any) {
-          res.statusCode = 500
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify({ ok: false, error: err?.message || 'Erro interno no proxy Gemini' }))
+        } catch {
+          if (!res.writableEnded) {
+            res.statusCode = 500
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify({ ok: false, error: 'Erro interno no proxy Gemini' }))
+          }
         }
       })
     })

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { PlayerProfile, TeammateAffinity } from '../types';
 import { CLUBS } from '../data/clubs';
 import { ClubBadge } from './ClubBadge';
@@ -49,17 +49,42 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
   embedded = false
 }) => {
   const currentClub = CLUBS[player.currentClub] || CLUBS['Grêmio Novorizontino'];
-  const [affinitiesMap, setAffinitiesMap] = useState<Record<string, TeammateAffinity>>(() => 
-    getOrInitTeammateAffinities(player, currentClub)
+  const affinitiesMap = useMemo<Record<string, TeammateAffinity>>(
+    () => getOrInitTeammateAffinities(player, currentClub),
+    [player, currentClub]
   );
 
   const [activeTab, setActiveTab] = useState<'elenco' | 'personalidade' | 'dilemas'>('personalidade');
   const [levelFilter, setLevelFilter] = useState<'all' | 'alta' | 'neutra' | 'baixa'>('all');
   const [cliqueFilter, setCliqueFilter] = useState<'all' | 'veteranos' | 'festeiros' | 'base' | 'profissionais'>('all');
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
   const [selectedPersonaId, setSelectedPersonaId] = useState<LifestylePersonaMeta['id']>(
     player.lifestylePersona || 'disciplinado_extremo'
   );
+
+  useEffect(() => {
+    setSelectedPersonaId(player.lifestylePersona || 'disciplinado_extremo');
+  }, [player.lifestylePersona]);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showTemporaryFeedback = (msg: string, ms = 6000) => {
+    setFeedbackMessage(msg);
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      feedbackTimerRef.current = null;
+      setFeedbackMessage(null);
+    }, ms);
+  };
 
   const teammatesList = Object.values(affinitiesMap);
 
@@ -81,23 +106,13 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
     setSelectedPersonaId(personaId);
     const { updatedPlayer, message } = setPlayerLifestylePersona(player, personaId);
     onUpdatePlayer(updatedPlayer);
-    setAffinitiesMap(updatedPlayer.teammateAffinities || {});
-    setFeedbackMessage(message);
-
-    setTimeout(() => {
-      setFeedbackMessage(null);
-    }, 6000);
+    showTemporaryFeedback(message, 6000);
   };
 
   const handleResolveDilemma = (choice: 'decline_focus' | 'accept_party' | 'diplomatic_short') => {
     const { updatedPlayer, resultMessage } = resolvePartyInvitationDilemma(player, choice);
     onUpdatePlayer(updatedPlayer);
-    setAffinitiesMap(updatedPlayer.teammateAffinities || {});
-    setFeedbackMessage(resultMessage);
-
-    setTimeout(() => {
-      setFeedbackMessage(null);
-    }, 6000);
+    showTemporaryFeedback(resultMessage, 6000);
   };
 
   const handleInteract = (
@@ -106,12 +121,7 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
   ) => {
     const { updatedPlayer, resultMessage } = interactWithTeammate(player, teammateId, action);
     onUpdatePlayer(updatedPlayer);
-    setAffinitiesMap(updatedPlayer.teammateAffinities || {});
-    setFeedbackMessage(resultMessage);
-
-    setTimeout(() => {
-      setFeedbackMessage(null);
-    }, 4500);
+    showTemporaryFeedback(resultMessage, 4500);
   };
 
   const currentRound = player.currentMatchDay || 1;
@@ -918,7 +928,11 @@ export const TeammateAffinityModal: React.FC<TeammateAffinityModalProps> = ({
   if (embedded) return cardContent;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md"
+    >
       {cardContent}
     </div>
   );

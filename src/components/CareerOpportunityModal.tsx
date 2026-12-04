@@ -29,6 +29,9 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
   const closeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    setSelectedOptionId(opportunity.options[0]?.id || '');
+    setChosenResult(null);
+    resolvedPlayerRef.current = null;
     triggerHaptic('opportunity');
     return () => {
       if (closeTimerRef.current !== null) {
@@ -36,6 +39,17 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
       }
     };
   }, [opportunity.id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (chosenResult) handleFinishClose();
+        else onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [chosenResult, onClose]);
 
   const handleFinishClose = () => {
     if (closeTimerRef.current !== null) {
@@ -48,7 +62,31 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
   };
 
   const handleDismiss = () => {
-    handleFinishClose();
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    let updated: PlayerProfile = { ...player, activeOpportunity: null };
+    if (opportunity.arcId) {
+      const shouldResolveNow =
+        opportunity.arcStage !== undefined &&
+        opportunity.arcMaxStages !== undefined &&
+        opportunity.arcStage >= opportunity.arcMaxStages;
+      updated = {
+        ...updated,
+        activeArcs: advanceOrResolveArc(updated, opportunity.arcId, shouldResolveNow, 'Decisão dispensada'),
+      };
+    }
+    onUpdatePlayer(updated);
+    onClose();
+  };
+
+  const handlePauseClose = () => {
+    if (chosenResult) {
+      handleFinishClose();
+      return;
+    }
+    onClose();
   };
 
   const handleConfirmChoice = () => {
@@ -125,7 +163,9 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
       const spRes = registerSponsorshipFromOpportunity(newPlayer, opportunity, opt.label);
       newPlayer = spRes.updatedPlayer;
       if (spRes.dealAdded) {
-        finalResultText = `${opt.consequenceText} Contrato assinado com ${spRes.dealAdded.brand}: +€${spRes.dealAdded.monthlyEur.toLocaleString('pt-BR')}/mês e +€${spRes.dealAdded.goalBonusEur.toLocaleString('pt-BR')} por gol!`;
+        finalResultText = `${finalResultText} Contrato assinado com ${spRes.dealAdded.brand}: +€${spRes.dealAdded.monthlyEur.toLocaleString('pt-BR')}/mês e +€${spRes.dealAdded.goalBonusEur.toLocaleString('pt-BR')} por gol!`;
+      } else if (spRes.capReached) {
+        finalResultText = `${finalResultText} (Você já atingiu o limite máximo de 3 patrocínios simultâneos.)`;
       }
     }
 
@@ -143,8 +183,16 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fadeIn">
-      <div className="relative w-full max-w-2xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-amber-500/40 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={handlePauseClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fadeIn"
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        className="relative w-full max-w-2xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-amber-500/40 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]"
+      >
         
         {/* Top Header */}
         <div className="px-6 py-5 bg-gradient-to-r from-amber-950/40 via-slate-800 to-slate-900 border-b border-amber-500/30 flex items-center justify-between">
@@ -163,7 +211,8 @@ export const CareerOpportunityModal: React.FC<CareerOpportunityModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={handleDismiss}
+            onClick={handlePauseClose}
+            aria-label="Fechar janela mantendo pendência"
             className="text-slate-400 hover:text-white text-xl font-bold p-1 rounded-lg hover:bg-slate-800"
           >
             ✕

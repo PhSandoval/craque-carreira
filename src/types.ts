@@ -187,6 +187,7 @@ export interface PlayerProfile {
   clubBackstage?: ClubBackstageState | null;
   proactiveCooldowns?: ProactiveActionCooldowns;
   freeKickTakerPrivilege?: boolean;
+  isOffseasonWindow?: boolean;
 }
 
 export type LiveMatchPosture =
@@ -276,6 +277,7 @@ export interface MatchHistoryEntry {
   minutesPlayed?: number;
   matchRole?: PlayingTimeRole;
   leagueRoundNumber?: number;
+  clubId?: string;
   opponentClubId?: string;
   isHome?: boolean;
   goalScorers?: { team: 'home' | 'away'; name: string; minute: number }[];
@@ -723,6 +725,7 @@ export interface ClubTransferSigning {
   reason: string; // Ex: "Reforço pedido pelo técnico para suprir carência no 3-5-2"
   coachQuote: string;
   matchDay: number;
+  seasonYear?: number;
   dateStr: string;
 }
 

@@ -2,6 +2,20 @@ import { Club, RealPlayer, Position, TacticalFormation, ClubTransferSigning } fr
 import { CLUBS } from '../data/clubs';
 
 const STORAGE_KEY = 'craque_club_signings_v1';
+const appliedSigningIds = new Set<string>();
+
+export function resetAppliedClubSigningsTracking(): void {
+  appliedSigningIds.clear();
+}
+
+export function clearClubSigningsStorage(): void {
+  appliedSigningIds.clear();
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (err) {
+    console.warn('[ClubTransferAI] Falha ao limpar contratações salvas:', err);
+  }
+}
 
 /**
  * BANCO DE DADOS DE TALENTOS & REFORÇOS DE MERCADO
@@ -86,10 +100,11 @@ export function getSavedClubSignings(): ClubTransferSigning[] {
 export function applySavedClubSigningsToClubs(): void {
   const signings = getSavedClubSignings();
   signings.forEach(signing => {
+    if (appliedSigningIds.has(signing.id)) return;
+    appliedSigningIds.add(signing.id);
     const club = CLUBS[signing.clubName];
-    if (club && !club.squad.some(p => p.id === signing.player.id)) {
+    if (club && !club.squad.some(p => p.id === signing.player.id || p.name === signing.player.name)) {
       club.squad.unshift(signing.player);
-      // Abate o custo do orçamento do clube
       club.budgetEur = Math.max(0.5, Number((club.budgetEur - signing.transferFeeEur).toFixed(1)));
     }
   });
@@ -151,13 +166,18 @@ export function evaluateClubTacticalNeed(club: Club): {
  */
 export function simulateMarketWindowForClubs(
   currentMatchDay: number,
-  userClubName: string
+  userClubName: string,
+  seasonYear = 2026
 ): ClubTransferSigning | null {
   const existing = getSavedClubSignings();
   
-  // Limita a 1 nova contratação inteligente a cada 4 rodadas para manter realismo
-  const alreadyDoneForRound = existing.some(s => s.matchDay === currentMatchDay);
+  // Limita a 1 nova contratação inteligente por rodada na mesma temporada
+  const alreadyDoneForRound = existing.some(
+    s => s.matchDay === currentMatchDay && (s.seasonYear === undefined || s.seasonYear === seasonYear)
+  );
   if (alreadyDoneForRound) return null;
+
+  const globallySignedNames = new Set(existing.map(s => s.player.name.toLowerCase()));
 
   // Seleciona um clube ativo (preferencialmente rivais ou concorrentes diretos)
   const candidateClubs = Object.values(CLUBS).filter(c => c.name !== userClubName && c.budgetEur >= 2.0);
@@ -173,7 +193,8 @@ export function simulateMarketWindowForClubs(
       (tacticalNeed.targetPosition === 'LE' && target.position === 'LD') ||
       (tacticalNeed.targetPosition === 'PE' && target.position === 'PD');
     const notAlreadyInSquad = !targetClub.squad.some(p => p.name === target.name);
-    return isAffordable && isPositionMatch && notAlreadyInSquad;
+    const notSignedGlobally = !globallySignedNames.has(target.name.toLowerCase());
+    return isAffordable && isPositionMatch && notAlreadyInSquad && notSignedGlobally;
   });
 
   if (eligiblePlayers.length === 0) return null;
@@ -211,6 +232,7 @@ export function simulateMarketWindowForClubs(
     reason: tacticalNeed.reason,
     coachQuote,
     matchDay: currentMatchDay,
+    seasonYear,
     dateStr: `Rodada ${currentMatchDay} de 38`
   };
 
@@ -218,7 +240,9 @@ export function simulateMarketWindowForClubs(
   const updated = [signing, ...existing].slice(0, 20);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-  } catch {}
+  } catch (err) {
+    console.warn('[ClubTransferAI] Falha ao persistir contratação:', err);
+  }
 
   // 2. Aplica imediatamente ao elenco em memória
   applySavedClubSigningsToClubs();

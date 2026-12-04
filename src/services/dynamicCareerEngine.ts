@@ -1,4 +1,4 @@
-import { PlayerProfile, Club, MatchDecisionMoment, CareerOpportunity, PlayerAttributes, LiveMatchPosture } from '../types';
+import { PlayerProfile, Club, MatchDecisionMoment, MatchDecisionOption, CareerOpportunity, PlayerAttributes, LiveMatchPosture } from '../types';
 import { CLUBS, findClub } from '../data/clubs';
 import { buildCareerPromptDossier } from './careerMemory';
 import { createContextualMoment } from './matchSimulator';
@@ -26,6 +26,56 @@ import {
 
 export { getEligibleOpportunityThemes, clearRecentOpportunities, trimPromptSafely };
 export type { OpportunityEligibility };
+
+const VALID_ACTION_TYPES = new Set<NonNullable<MatchDecisionOption['actionType']>>([
+  'finalizacao',
+  'passe',
+  'drible',
+  'desarme',
+  'posicionamento',
+  'cruzamento',
+  'retencao',
+  'torcida',
+  'lideranca',
+  'briga',
+  'malandragem',
+  'catimba',
+  'reclamacao',
+  'dividida_firme',
+]);
+
+function normalizeAIActionType(raw: unknown): NonNullable<MatchDecisionOption['actionType']> {
+  if (typeof raw !== 'string') return 'passe';
+  const norm = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (VALID_ACTION_TYPES.has(norm as NonNullable<MatchDecisionOption['actionType']>)) {
+    return norm as NonNullable<MatchDecisionOption['actionType']>;
+  }
+  if (norm.includes('chut') || norm.includes('finaliz')) return 'finalizacao';
+  if (norm.includes('cruz')) return 'cruzamento';
+  if (norm.includes('drib')) return 'drible';
+  if (norm.includes('desarm') || norm.includes('carrin')) return 'desarme';
+  if (norm.includes('reclam')) return 'reclamacao';
+  if (norm.includes('lider')) return 'lideranca';
+  if (norm.includes('posicion') || norm.includes('defes')) return 'posicionamento';
+  return 'passe';
+}
+
+function normalizeAIRisk(raw: unknown, idx: number): 'baixo' | 'medio' | 'alto' {
+  if (typeof raw === 'string') {
+    const norm = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    if (norm === 'baixo' || norm === 'medio' || norm === 'alto') return norm;
+  }
+  return idx === 2 ? 'alto' : idx === 0 ? 'medio' : 'baixo';
+}
+
+function clampFiniteDelta(val: unknown, min: number, max: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return 0;
+  return Math.max(min, Math.min(max, Math.round(val * 100) / 100));
+}
 
 export interface RecentMatchContext {
   opponentName?: string;
@@ -387,6 +437,8 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
       sanitizedSituation
     );
     const isDirectFreeKickMoment =
+      player.position !== 'GOL' &&
+      pz?.possession !== 'away' &&
       !isTeammateTakingSetPiece &&
       /(falta (direta|perigosa|frontal|na meia-lua|na entrada da [áa]rea|lateral)|barreira|cobran[cç]a de falta|bola parada.*(barreira|falta|meia-lua))/i.test(
         momentText
@@ -441,28 +493,31 @@ Responda ESTRITAMENTE em formato JSON com esta estrutura:
           }
         }
 
+        const normalizedActionType = normalizeAIActionType(opt.actionType);
+        const normalizedRisk = normalizeAIRisk(opt.risk, idx);
+
         return {
           id: opt.id || `opt_${idx}`,
-          label: opt.label || 'Ação Tática',
-          description: opt.description || '',
+          label: typeof opt.label === 'string' && opt.label.trim() ? opt.label : 'Ação Tática',
+          description: typeof opt.description === 'string' ? opt.description : '',
           primaryStat,
           ...(secondaryStat ? { secondaryStat } : {}),
-          risk: opt.risk || (idx === 2 ? 'alto' : idx === 0 ? 'medio' : 'baixo'),
-          actionType: opt.actionType || 'passe',
+          risk: normalizedRisk,
+          actionType: normalizedActionType,
           successImpact: sanitizedImpact,
-          successNarrative: opt.successNarrative,
-          failureNarrative: opt.failureNarrative,
-          statBonus: opt.risk === 'alto' ? 12 : opt.risk === 'medio' ? 8 : 5,
-          coachBonus: opt.actionType === 'lideranca' ? 6 : 3,
-          fansBonus: opt.risk === 'alto' || opt.actionType === 'briga' ? 8 : 3,
-          teammatesBonus: opt.actionType === 'briga' || opt.actionType === 'lideranca' ? 10 : 2
+          successNarrative: typeof opt.successNarrative === 'string' ? opt.successNarrative : undefined,
+          failureNarrative: typeof opt.failureNarrative === 'string' ? opt.failureNarrative : undefined,
+          statBonus: normalizedRisk === 'alto' ? 12 : normalizedRisk === 'medio' ? 8 : 5,
+          coachBonus: normalizedActionType === 'lideranca' ? 6 : 3,
+          fansBonus: normalizedRisk === 'alto' || normalizedActionType === 'briga' ? 8 : 3,
+          teammatesBonus: normalizedActionType === 'briga' || normalizedActionType === 'lideranca' ? 10 : 2
         };
       })
     };
   }
 
   if (lineupContext?.chainedEvent) {
-    return buildChainedProceduralMoment(lineupContext.chainedEvent, player, opponent);
+    return buildChainedProceduralMoment(lineupContext.chainedEvent, player, opponent, undefined, score);
   }
 
   // Fallback Inteligente Procedural Instantâneo alinhado à zona do mapa
@@ -507,6 +562,7 @@ export async function narratePlayOutcomeWithGemini(params: {
   optionLabel: string;
   impact: string;
   success: boolean;
+  concededGoal?: boolean;
   assisterName?: string;
   scorerName?: string;
   markerName: string;
@@ -530,6 +586,7 @@ export async function narratePlayOutcomeWithGemini(params: {
     optionLabel,
     impact,
     success,
+    concededGoal,
     assisterName,
     scorerName,
     markerName,
@@ -547,6 +604,8 @@ export async function narratePlayOutcomeWithGemini(params: {
       ? `DESFECHO OFICIAL CONFIRMADO: GOL DE ${player.name} "${player.surname}"! ${assisterName ? `Assistência de ${assisterName}.` : 'Jogada individual.'} Goleiro batido: ${gkName}. NÃO invente outro autor do gol.`
       : impact === 'assist'
       ? `DESFECHO OFICIAL CONFIRMADO: ASSISTÊNCIA DE ${player.surname} PARA O GOL DE ${scorerName || 'companheiro'}! Goleiro batido: ${gkName}.`
+      : concededGoal
+      ? `DESFECHO OFICIAL CONFIRMADO: GOL DO ${opponentName} SOFRIDO POR ${player.surname}! O atacante adversário superou o goleiro e a bola morreu no fundo da rede. NÃO diga que o lance foi defendido.`
       : impact === 'yellow_card' || impact === 'red_card'
       ? `DESFECHO OFICIAL CONFIRMADO: ${impact === 'red_card' ? 'CARTÃO VERMELHO / EXPULSÃO' : 'CARTÃO AMARELO'} no lance envolvendo ${markerName}. NÃO foi gol nem assistência.`
       : success
@@ -733,7 +792,10 @@ Responda ESTRITAMENTE em formato JSON:
 
   if (
     parsed &&
-    parsed.title &&
+    typeof parsed.title === 'string' &&
+    parsed.title.trim().length > 0 &&
+    typeof parsed.description === 'string' &&
+    parsed.description.trim().length > 0 &&
     Array.isArray(parsed.options) &&
     parsed.options.length >= 2 &&
     eligibility.allowedThemes.includes(parsed.type)
@@ -742,29 +804,32 @@ Responda ESTRITAMENTE em formato JSON:
     return {
       id: `gemini_opp_${round}_${Date.now()}`,
       type: parsed.type,
-      title: parsed.title,
-      subtitle: parsed.subtitle || 'Acontecimento de Carreira',
-      description: parsed.description,
-      source: parsed.source || 'Bastidores do Futebol',
-      badge: parsed.badge || '✨ OPORTUNIDADE',
-      badgeColor: parsed.badgeColor || '#F59E0B',
+      title: parsed.title.trim(),
+      subtitle: typeof parsed.subtitle === 'string' && parsed.subtitle.trim() ? parsed.subtitle : 'Acontecimento de Carreira',
+      description: parsed.description.trim(),
+      source: typeof parsed.source === 'string' && parsed.source.trim() ? parsed.source : 'Bastidores do Futebol',
+      badge: typeof parsed.badge === 'string' && parsed.badge.trim() ? parsed.badge : '✨ OPORTUNIDADE',
+      badgeColor: typeof parsed.badgeColor === 'string' && parsed.badgeColor.trim() ? parsed.badgeColor : '#F59E0B',
       options: parsed.options.slice(0, 3).map((opt: any, idx: number) => ({
         id: opt.id || `opt_${idx}`,
-        label: opt.label || 'Decisão',
-        description: opt.description || '',
-        risk: opt.risk || (idx === 0 ? 'medio' : idx === 1 ? 'alto' : 'baixo'),
-        consequenceText: opt.consequenceText || 'Sua escolha foi registrada nos bastidores.',
+        label: typeof opt.label === 'string' && opt.label.trim() ? opt.label : 'Decisão',
+        description: typeof opt.description === 'string' ? opt.description : '',
+        risk: normalizeAIRisk(opt.risk, idx),
+        consequenceText:
+          typeof opt.consequenceText === 'string' && opt.consequenceText.trim()
+            ? opt.consequenceText
+            : 'Sua escolha foi registrada nos bastidores.',
         effects: {
-          moralDelta: opt.effects?.moralDelta ?? 0,
-          energyDelta: opt.effects?.energyDelta ?? 0,
-          coachTrustDelta: opt.effects?.coachTrustDelta ?? 0,
-          fansTrustDelta: opt.effects?.fansTrustDelta ?? 0,
-          boardTrustDelta: opt.effects?.boardTrustDelta ?? 0,
-          teammatesTrustDelta: opt.effects?.teammatesTrustDelta ?? 0,
-          marketValueDeltaEur: opt.effects?.marketValueDeltaEur ?? 0,
-          tagEarned: opt.effects?.tagEarned,
-          memoryTitle: opt.effects?.memoryTitle,
-          memoryDesc: opt.effects?.memoryDesc
+          moralDelta: clampFiniteDelta(opt.effects?.moralDelta, -25, 25),
+          energyDelta: clampFiniteDelta(opt.effects?.energyDelta, -25, 25),
+          coachTrustDelta: clampFiniteDelta(opt.effects?.coachTrustDelta, -25, 25),
+          fansTrustDelta: clampFiniteDelta(opt.effects?.fansTrustDelta, -25, 25),
+          boardTrustDelta: clampFiniteDelta(opt.effects?.boardTrustDelta, -25, 25),
+          teammatesTrustDelta: clampFiniteDelta(opt.effects?.teammatesTrustDelta, -25, 25),
+          marketValueDeltaEur: clampFiniteDelta(opt.effects?.marketValueDeltaEur, -5, 5),
+          tagEarned: typeof opt.effects?.tagEarned === 'string' ? opt.effects.tagEarned : undefined,
+          memoryTitle: typeof opt.effects?.memoryTitle === 'string' ? opt.effects.memoryTitle : undefined,
+          memoryDesc: typeof opt.effects?.memoryDesc === 'string' ? opt.effects.memoryDesc : undefined
         }
       }))
     };

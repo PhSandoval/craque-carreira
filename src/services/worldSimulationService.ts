@@ -6,7 +6,7 @@ import {
   WorldTransferMovement, 
   WorldSeasonTransitionReport 
 } from '../types';
-import { CLUBS } from '../data/clubs';
+import { CLUBS, findClub } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
 import { createNewsArticle } from './newsService';
 import {
@@ -19,8 +19,8 @@ import {
 
 const WORLD_STATE_STORAGE_KEY = 'craque_world_state_v2';
 
-export function getActiveLeagueIds(): string[] {
-  return getUnifiedActiveLeagueIds();
+export function getActiveLeagueIds(forceIncludeLeagueId?: string): string[] {
+  return getUnifiedActiveLeagueIds(forceIncludeLeagueId);
 }
 
 export function setActiveLeagueIds(leagueIds: string[]): void {
@@ -173,7 +173,8 @@ export function simulateWorldSeasonAdvance(
 ): WorldSeasonTransitionReport {
   ensureSupplementalClubsHydrated();
   const nextYear = currentYear + 1;
-  const activeLeagueIds = getActiveLeagueIds();
+  const userClubLeagueId = findClub(playerClubName)?.leagueId;
+  const activeLeagueIds = getActiveLeagueIds(userClubLeagueId);
   const allClubs = Object.values(CLUBS);
   const generatedNews: import('../types').NewsArticle[] = [];
 
@@ -181,8 +182,8 @@ export function simulateWorldSeasonAdvance(
   // FASE 0: ACESSO E REBAIXAMENTO REAL EM TODA A PIRÂMIDE (Série A ↔ B ↔ C, Premier ↔ Championship, Serie A ↔ B Itália)
   // =========================================================================
   const seasonEndProbe: PlayerProfile = playerRef
-    ? { ...playerRef, currentMatchDay: 39, seasonYear: currentYear }
-    : ({ currentClub: playerClubName, currentMatchDay: 39, seasonYear: currentYear } as PlayerProfile);
+    ? { ...playerRef, currentMatchDay: 39, seasonYear: currentYear, isOffseasonWindow: false }
+    : ({ currentClub: playerClubName, currentMatchDay: 39, seasonYear: currentYear, isOffseasonWindow: false } as PlayerProfile);
 
   const standingsSnapshot: Record<string, ReturnType<typeof getSynchronizedLeagueStandings>> = {};
   Object.values(LEAGUES).forEach(lg => {
@@ -352,8 +353,13 @@ export function simulateWorldSeasonAdvance(
     if (sellers.length === 0) continue;
     const seller = sellers[Math.floor(Math.random() * sellers.length)];
 
-    // Seleciona um atleta negociável do vendedor
-    const targetPlayer = seller.squad[Math.floor(Math.random() * seller.squad.length)];
+    // Seleciona um atleta negociável do vendedor (preservando o último goleiro do clube)
+    const sellerGksCount = seller.squad.filter(p => p.position === 'GOL').length;
+    const negotiable = seller.squad.filter(
+      p => !(p.position === 'GOL' && sellerGksCount <= 1)
+    );
+    if (negotiable.length === 0) continue;
+    const targetPlayer = negotiable[Math.floor(Math.random() * negotiable.length)];
     if (!targetPlayer) continue;
 
     // Calcula valor e viabilidade

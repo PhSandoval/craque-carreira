@@ -323,6 +323,13 @@ export function setPlayerLifestylePersona(
 }
 
 /**
+ * Mapeia o nível de afinidade para o bônus de química em campo.
+ */
+export function chemistryBonusFromLevel(level: 'alta' | 'neutra' | 'baixa'): number {
+  return level === 'alta' ? 18 : level === 'neutra' ? 6 : 0;
+}
+
+/**
  * Resolve o dilema clássico do convite para a festa/noitada do elenco
  */
 export function resolvePartyInvitationDilemma(
@@ -379,7 +386,14 @@ export function resolvePartyInvitationDilemma(
 
       const newScore = Math.min(100, Math.max(10, t.affinity + delta));
       const level = newScore >= 75 ? 'alta' : newScore >= 45 ? 'neutra' : 'baixa';
-      updatedAffinities[id] = { ...t, affinity: newScore, level, lastInteraction, frictionReason };
+      updatedAffinities[id] = {
+        ...t,
+        affinity: newScore,
+        level,
+        chemistryBonus: chemistryBonusFromLevel(level),
+        lastInteraction,
+        frictionReason,
+      };
     }
   } else if (choice === 'accept_party') {
     // ACEITAR A FESTA E CURTIR A NOITE COM OS PARCEIROS
@@ -407,7 +421,14 @@ export function resolvePartyInvitationDilemma(
 
       const newScore = Math.min(100, Math.max(10, t.affinity + delta));
       const level = newScore >= 75 ? 'alta' : newScore >= 45 ? 'neutra' : 'baixa';
-      updatedAffinities[id] = { ...t, affinity: newScore, level, lastInteraction, frictionReason };
+      updatedAffinities[id] = {
+        ...t,
+        affinity: newScore,
+        level,
+        chemistryBonus: chemistryBonusFromLevel(level),
+        lastInteraction,
+        frictionReason,
+      };
     }
   } else {
     // POSTURA DIPLOMÁTICA: APARECER, CUMPRIMENTAR E SAIR CEDO
@@ -423,7 +444,7 @@ export function resolvePartyInvitationDilemma(
       const delta = +5;
       const newScore = Math.min(100, Math.max(10, t.affinity + delta));
       const level = newScore >= 75 ? 'alta' : newScore >= 45 ? 'neutra' : 'baixa';
-      updatedAffinities[id] = { ...t, affinity: newScore, level };
+      updatedAffinities[id] = { ...t, affinity: newScore, level, chemistryBonus: chemistryBonusFromLevel(level) };
     }
   }
 
@@ -579,7 +600,7 @@ export function recordMatchTeammateChemistry(
             ...target,
             affinity: newScore,
             level: newLevel,
-            chemistryBonus: newLevel === 'alta' ? 18 : 6,
+            chemistryBonus: newLevel === 'alta' ? 18 : newLevel === 'neutra' ? 6 : 0,
             lastInteraction: 'Assistência recebida dele para você marcar o gol!'
           }
         }
@@ -604,7 +625,7 @@ export function recordMatchTeammateChemistry(
             ...target,
             affinity: newScore,
             level: newLevel,
-            chemistryBonus: newLevel === 'alta' ? 18 : 6,
+            chemistryBonus: newLevel === 'alta' ? 18 : newLevel === 'neutra' ? 6 : 0,
             lastInteraction: 'Passe milimétrico seu que resultou em gol dele!'
           }
         }
@@ -634,7 +655,7 @@ export function recordBrawlTeammateDefense(
       ...mate,
       affinity: newScore,
       level: newLevel,
-      chemistryBonus: newLevel === 'alta' ? 18 : 6,
+      chemistryBonus: newLevel === 'alta' ? 18 : newLevel === 'neutra' ? 6 : 0,
       lastInteraction: `Comprou a briga pelo time e peitou ${oppDefName} de cabeça erguida!`
     };
   });

@@ -111,15 +111,27 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
       : player;
 
   const currentWeekDay = Math.min(4, Math.max(1, player.currentWeekDay || 1));
-  const isTransferWindowSeasonEnd = effectiveMatchDay > 38;
+  const isTransferWindowSeasonEnd = Boolean(player.isOffseasonWindow || effectiveMatchDay > 38);
   const isTrainingPending = !player.weeklyTrainingDone;
 
   const nextFixture = React.useMemo(
     () => getNextMatchFixture(effectivePlayer),
-    [effectivePlayer.currentClub, effectivePlayer.currentMatchDay, effectivePlayer.seasonYear, effectivePlayer.id, effectivePlayer.matchHistory?.length]
+    [
+      effectivePlayer.currentClub,
+      effectivePlayer.currentMatchDay,
+      effectivePlayer.seasonYear,
+      effectivePlayer.id,
+      effectivePlayer.ovr,
+      effectivePlayer.currentSeasonStats?.goals,
+      effectivePlayer.eliminatedCompetitions,
+      effectivePlayer.matchHistory?.length,
+    ]
   );
 
-  const isStateCupPhase = currentClubObj.country === 'Brasil' && effectiveMatchDay <= 8;
+  const isStateCupPhase =
+    currentClubObj.country === 'Brasil' &&
+    effectiveMatchDay <= 8 &&
+    !(effectivePlayer.eliminatedCompetitions || []).includes('state_cup');
   const stateCupInfo = React.useMemo(
     () => (isStateCupPhase ? getStateCupStandings(effectivePlayer) : null),
     [isStateCupPhase, effectivePlayer.currentClub, effectivePlayer.currentMatchDay, effectivePlayer.seasonYear]
@@ -127,7 +139,16 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
 
   const rawLeagueStandings = React.useMemo(
     () => getLeagueStandings(currentClubObj.leagueId || 'serie_b', effectivePlayer),
-    [currentClubObj.leagueId, effectivePlayer.currentMatchDay, effectivePlayer.currentSeasonStats?.games, effectivePlayer.currentSeasonStats?.goals, effectivePlayer.matchHistory?.length]
+    [
+      currentClubObj.leagueId,
+      effectivePlayer.currentClub,
+      effectivePlayer.seasonYear,
+      effectivePlayer.isOffseasonWindow,
+      effectivePlayer.currentMatchDay,
+      effectivePlayer.currentSeasonStats?.games,
+      effectivePlayer.currentSeasonStats?.goals,
+      effectivePlayer.matchHistory?.length,
+    ]
   );
   const leagueStandings = isStateCupPhase && stateCupInfo ? stateCupInfo.standings : rawLeagueStandings;
 
@@ -167,7 +188,13 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
   const upcomingAgenda = React.useMemo(() => {
     const agenda = buildSeasonAgenda(effectivePlayer);
     return agenda.allRounds.filter(item => item.round >= effectiveMatchDay).slice(0, 3);
-  }, [effectivePlayer.currentClub, effectivePlayer.currentMatchDay, effectivePlayer.seasonYear, effectiveMatchDay]);
+  }, [
+    effectivePlayer.currentClub,
+    effectivePlayer.currentMatchDay,
+    effectivePlayer.seasonYear,
+    effectivePlayer.eliminatedCompetitions,
+    effectiveMatchDay,
+  ]);
 
   const latestNews = React.useMemo(
     () => getOrInitNewsFeed(player).slice(0, 3),
@@ -251,27 +278,39 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
             </div>
           </section>
 
-          {/* Alerta único e discreto caso exista lesão ou decisão pendente */}
-          {(player.activeInjury || player.activeOpportunity) && (
-            <div className="bg-[#141821] border border-amber-500/30 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          {/* Alertas independentes de lesão no DM e decisão pendente */}
+          {player.activeInjury && (
+            <div className="bg-[#141821] border border-rose-500/35 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 text-xs">
-                {player.activeInjury ? (
-                  <HeartPulse className="w-4 h-4 text-rose-400 shrink-0" />
-                ) : (
-                  <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-                )}
+                <HeartPulse className="w-4 h-4 text-rose-400 shrink-0" />
                 <span className="text-slate-200 font-medium">
-                  {player.activeInjury
-                    ? `Departamento Médico: ${player.activeInjury.name} (${player.activeInjury.roundsRemaining} rod.)`
-                    : `Decisão pendente: ${player.activeOpportunity?.title}`}
+                  Departamento Médico: {player.activeInjury.name} ({player.activeInjury.roundsRemaining} rod.)
                 </span>
               </div>
               <button
                 type="button"
-                onClick={player.activeInjury ? onOpenMedicalCenter : onOpenOpportunity}
+                onClick={onOpenMedicalCenter}
+                className="px-3.5 py-1.5 rounded-lg bg-rose-400 hover:bg-rose-300 text-black font-bold text-xs transition-colors"
+              >
+                Abrir DM
+              </button>
+            </div>
+          )}
+
+          {player.activeOpportunity && (
+            <div className="bg-[#141821] border border-amber-500/30 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs">
+                <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="text-slate-200 font-medium">
+                  Decisão pendente: {player.activeOpportunity.title}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenOpportunity}
                 className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-bold text-xs transition-colors"
               >
-                {player.activeInjury ? 'Abrir DM' : 'Responder'}
+                Responder
               </button>
             </div>
           )}
@@ -285,7 +324,7 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
                 <div>
                   <span className="text-[11px] font-semibold text-emerald-400 block">
                     {isTransferWindowSeasonEnd
-                      ? `Fim da Temporada ${player.seasonYear}`
+                      ? `Janela de Transferências • Pré-Temporada ${player.seasonYear}`
                       : `Rodada ${effectiveMatchDay} de 38 • ${WEEK_DAY_LABELS[currentWeekDay - 1]}`}
                   </span>
                   <h2 className="text-base sm:text-lg font-bold text-white mt-0.5">
@@ -423,11 +462,11 @@ export const CareerDashboard: React.FC<CareerDashboardProps> = ({
                     ) : player.activeInjury && player.activeInjury.roundsRemaining > 0 && !player.activeInjury.isPlayingOnSacrifice && currentWeekDay >= 4 ? (
                       <button
                         type="button"
-                        onClick={onSimulateInjuryRound}
+                        onClick={player.activeInjury.treatmentChosen ? onSimulateInjuryRound : onOpenMedicalCenter}
                         className="flex-1 py-3 px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.12] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
                       >
                         <Clock className="w-4 h-4 text-amber-400" />
-                        <span>Avançar 1 Semana no DM</span>
+                        <span>{player.activeInjury.treatmentChosen ? 'Avançar 1 Semana no DM' : 'Definir Conduta no DM'}</span>
                       </button>
                     ) : currentWeekDay < 4 ? (
                       <>

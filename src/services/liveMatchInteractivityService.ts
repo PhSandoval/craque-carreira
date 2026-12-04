@@ -228,10 +228,10 @@ export function shouldTriggerMicroDuel(
   const combined = `${moment.contextTitle || ''} ${moment.situationText} ${option.label}`;
 
   if (player.position === 'GOL') {
+    const blockedGkActions = ['passe', 'retencao', 'lideranca', 'catimba', 'briga', 'reclamacao'];
     const isGkBigSave =
       /p[eê]nalti|1x1|cara a cara|bomba.*ângulo|defesa/i.test(combined) &&
-      option.actionType !== 'passe' &&
-      option.actionType !== 'retencao';
+      !blockedGkActions.includes(option.actionType);
     if (!isGkBigSave) return null;
     return {
       kind: 'gk_save',
@@ -242,7 +242,12 @@ export function shouldTriggerMicroDuel(
     };
   }
 
-  if (/p[eê]nalti/i.test(combined) && option.actionType === 'finalizacao') {
+  const isActualPenaltyKick =
+    option.actionType === 'finalizacao' &&
+    (/cobrar.*p[eê]nalti|bater.*p[eê]nalti|p[eê]nalti decisivo|bater na marca da cal/i.test(combined) ||
+      (/p[eê]nalti/i.test(moment.contextTitle || '') && !/marca do p[eê]nalti|pediu p[eê]nalti/i.test(combined)));
+
+  if (isActualPenaltyKick) {
     return {
       kind: 'penalty_kick',
       title: 'Cobrança de Pênalti · Decida o Canto e o Estilo!',

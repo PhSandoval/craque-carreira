@@ -92,7 +92,7 @@ export function createNarrativeArc(
     summary: meta.summary,
     stage: 1,
     maxStages: meta.maxStages,
-    nextTriggerRound: Math.min(38, round + Math.max(1, delayRounds)),
+    nextTriggerRound: round + Math.max(1, delayRounds),
     status: 'active',
     tone: meta.tone,
     keyActorName: keyActorName || fallbackActor,
@@ -128,7 +128,7 @@ export function advanceOrResolveArc(
     return {
       ...arc,
       stage: nextStage,
-      nextTriggerRound: Math.min(38, round + 2),
+      nextTriggerRound: round + 2,
       lastChoiceSummary: choiceSummary,
     };
   });
@@ -295,29 +295,62 @@ export function buildArcChapterOpportunity(
       options: [
         {
           id: `${arc.id}_s3_commit`,
-          label: 'Assinar meta: 2 participações em gol nos próximos 3 jogos',
-          description: 'Apostar no seu futebol decisivo para selar as pazes por cima.',
-          risk: 'medio',
-          consequenceText: 'O técnico aceitou o desafio! Cumpra 2 gols/assistências nas próximas 3 rodadas.',
-          effects: {
-            coachTrustDelta: 4,
-            fansTrustDelta: 5,
-            resolvesArcId: arc.id,
-            createsPromise: {
-              title: 'Redenção em Campo (Gols/Assistências)',
-              description: `Somar 2 participações diretas em gol até a rodada ${Math.min(38, round + 2)}.`,
-              issuer: 'coach',
-              issuerName: coachName,
-              metric: 'goal_contributions',
-              targetValue: 2,
-              startRound: round,
-              deadlineRound: Math.min(38, round + 2),
-              rewardSummary: '+14% Técnico, +10% Torcida e titularidade blindada',
-              penaltySummary: '-14% Técnico e desgaste pesado',
-            },
-            memoryTitle: `Pacto de Redenção com ${coachName}`,
-            memoryDesc: `Após semanas de tensão tática, assumiu meta pública de entrega em campo pelo ${club.shortName}.`,
-          },
+          ...(player.position === 'GOL' || player.position === 'ZAG'
+            ? {
+                label: 'Assinar meta: manter média >= 7.2 nos próximos jogos',
+                description: 'Apostar na sua segurança defensiva para selar as pazes por cima.',
+                risk: 'medio' as const,
+                consequenceText: 'O técnico aceitou o desafio! Entregue regularidade defensiva nas próximas rodadas.',
+                effects: {
+                  coachTrustDelta: 4,
+                  fansTrustDelta: 5,
+                  resolvesArcId: arc.id,
+                  createsPromise: {
+                    title: 'Redenção Defensiva em Campo',
+                    description: `Manter nota média >= 7.2 até a rodada ${Math.min(38, round + 2)}.`,
+                    issuer: 'coach' as const,
+                    issuerName: coachName,
+                    metric: 'avg_rating' as const,
+                    targetValue: 7.2,
+                    startRound: round,
+                    deadlineRound: Math.min(38, round + 2),
+                    rewardSummary: '+14% Técnico, +10% Torcida e titularidade blindada',
+                    penaltySummary: '-14% Técnico e desgaste pesado',
+                  },
+                  memoryTitle: `Pacto de Redenção com ${coachName}`,
+                  memoryDesc: `Após semanas de tensão tática, assumiu meta de nota defensiva pelo ${club.shortName}.`,
+                },
+              }
+            : (() => {
+                const remaining = Math.max(1, 38 - round + 1);
+                const target = Math.max(1, Math.min(2, remaining));
+                const deadline = Math.min(38, round + 2);
+                return {
+                  label: `Assinar meta: ${target} participação(ões) em gol até a rodada ${deadline}`,
+                  description: 'Apostar no seu futebol decisivo para selar as pazes por cima.',
+                  risk: 'medio' as const,
+                  consequenceText: `O técnico aceitou o desafio! Cumpra ${target} gol(s)/assistência(s) até a rodada ${deadline}.`,
+                  effects: {
+                    coachTrustDelta: 4,
+                    fansTrustDelta: 5,
+                    resolvesArcId: arc.id,
+                    createsPromise: {
+                      title: 'Redenção em Campo (Gols/Assistências)',
+                      description: `Somar ${target} participação(ões) direta(s) em gol até a rodada ${deadline}.`,
+                      issuer: 'coach' as const,
+                      issuerName: coachName,
+                      metric: 'goal_contributions' as const,
+                      targetValue: target,
+                      startRound: round,
+                      deadlineRound: deadline,
+                      rewardSummary: '+14% Técnico, +10% Torcida e titularidade blindada',
+                      penaltySummary: '-14% Técnico e desgaste pesado',
+                    },
+                    memoryTitle: `Pacto de Redenção com ${coachName}`,
+                    memoryDesc: `Após semanas de tensão tática, assumiu meta pública de entrega em campo pelo ${club.shortName}.`,
+                  },
+                };
+              })()),
         },
         {
           id: `${arc.id}_s3_disciplined`,
@@ -397,27 +430,34 @@ export function buildArcChapterOpportunity(
         options: [
           {
             id: `${arc.id}_board_promise`,
-            label: 'Propor meta de desempenho valendo respaldo e moral máxima',
-            description: 'Prometer 2 vitórias nos próximos 3 jogos para selar pazes.',
-            risk: 'medio',
-            consequenceText: 'Diretoria e torcida compraram a ideia — agora é entregar resultado!',
-            effects: {
-              boardTrustDelta: 6,
-              fansTrustDelta: 4,
-              resolvesArcId: arc.id,
-              createsPromise: {
-                title: 'Resposta à Torcida & Diretoria',
-                description: `Conquistar 2 vitórias com o ${club.shortName} até a rodada ${Math.min(38, round + 2)}.`,
-                issuer: 'board',
-                issuerName: `Diretoria (${club.shortName})`,
-                metric: 'wins',
-                targetValue: 2,
-                startRound: round,
-                deadlineRound: Math.min(38, round + 2),
-                rewardSummary: '+12% Diretoria, +10% Torcida e +€0.8M no passe',
-                penaltySummary: '-10% Diretoria e perda de prestígio',
-              },
-            },
+            ...(() => {
+              const remaining = Math.max(1, 38 - round + 1);
+              const winTarget = Math.max(1, Math.min(2, remaining));
+              const deadline = Math.min(38, round + 2);
+              return {
+                label: 'Propor meta de desempenho valendo respaldo e moral máxima',
+                description: `Prometer ${winTarget} vitória(s) até a rodada ${deadline} para selar pazes.`,
+                risk: 'medio' as const,
+                consequenceText: 'Diretoria e torcida compraram a ideia — agora é entregar resultado!',
+                effects: {
+                  boardTrustDelta: 6,
+                  fansTrustDelta: 4,
+                  resolvesArcId: arc.id,
+                  createsPromise: {
+                    title: 'Resposta à Torcida & Diretoria',
+                    description: `Conquistar ${winTarget} vitória(s) com o ${club.shortName} até a rodada ${deadline}.`,
+                    issuer: 'board' as const,
+                    issuerName: `Diretoria (${club.shortName})`,
+                    metric: 'wins' as const,
+                    targetValue: winTarget,
+                    startRound: round,
+                    deadlineRound: deadline,
+                    rewardSummary: '+12% Diretoria, +10% Torcida e +€0.8M no passe',
+                    penaltySummary: '-10% Diretoria e perda de prestígio',
+                  },
+                },
+              };
+            })(),
           },
           {
             id: `${arc.id}_board_keep_open`,
@@ -626,27 +666,58 @@ export function buildArcChapterOpportunity(
     options: [
       {
         id: `${arc.id}_media_pitch`,
-        label: 'Prometer resposta no gramado: participação em gol ou nota alta',
-        description: 'Encerrar microfone e transformar crítica em combustível.',
-        risk: 'medio',
-        consequenceText: 'A torcida comprou a briga com você! Agora é decidir dentro das quatro linhas.',
-        effects: {
-          fansTrustDelta: 6,
-          moralDelta: 5,
-          resolvesArcId: arc.id,
-          createsPromise: {
-            title: 'Calar os Críticos em Campo',
-            description: `Entregar 2 participações em gol até a rodada ${Math.min(38, round + 2)}.`,
-            issuer: 'fans',
-            issuerName: 'Torcida & Bancada',
-            metric: 'goal_contributions',
-            targetValue: 2,
-            startRound: round,
-            deadlineRound: Math.min(38, round + 2),
-            rewardSummary: '+12% Torcida e +€0.7M de valorização',
-            penaltySummary: '-10% Torcida e memes nas redes',
-          },
-        },
+        ...(player.position === 'GOL' || player.position === 'ZAG'
+          ? {
+              label: 'Prometer resposta no gramado: média alta e segurança lá atrás',
+              description: 'Encerrar microfone e transformar crítica em segurança defensiva.',
+              risk: 'medio' as const,
+              consequenceText: 'A torcida comprou a briga com você! Agora é fechar o setor defensivo.',
+              effects: {
+                fansTrustDelta: 6,
+                moralDelta: 5,
+                resolvesArcId: arc.id,
+                createsPromise: {
+                  title: 'Calar os Críticos na Defesa',
+                  description: `Manter nota média >= 7.2 até a rodada ${Math.min(38, round + 2)}.`,
+                  issuer: 'fans' as const,
+                  issuerName: 'Torcida & Bancada',
+                  metric: 'avg_rating' as const,
+                  targetValue: 7.2,
+                  startRound: round,
+                  deadlineRound: Math.min(38, round + 2),
+                  rewardSummary: '+12% Torcida e +€0.7M de valorização',
+                  penaltySummary: '-10% Torcida e memes nas redes',
+                },
+              },
+            }
+          : (() => {
+              const remaining = Math.max(1, 38 - round + 1);
+              const target = Math.max(1, Math.min(2, remaining));
+              const deadline = Math.min(38, round + 2);
+              return {
+                label: 'Prometer resposta no gramado: participação em gol ou nota alta',
+                description: 'Encerrar microfone e transformar crítica em combustível.',
+                risk: 'medio' as const,
+                consequenceText: 'A torcida comprou a briga com você! Agora é decidir dentro das quatro linhas.',
+                effects: {
+                  fansTrustDelta: 6,
+                  moralDelta: 5,
+                  resolvesArcId: arc.id,
+                  createsPromise: {
+                    title: 'Calar os Críticos em Campo',
+                    description: `Entregar ${target} participação(ões) em gol até a rodada ${deadline}.`,
+                    issuer: 'fans' as const,
+                    issuerName: 'Torcida & Bancada',
+                    metric: 'goal_contributions' as const,
+                    targetValue: target,
+                    startRound: round,
+                    deadlineRound: deadline,
+                    rewardSummary: '+12% Torcida e +€0.7M de valorização',
+                    penaltySummary: '-10% Torcida e memes nas redes',
+                  },
+                },
+              };
+            })()),
       },
       {
         id: `${arc.id}_media_quiet`,
@@ -733,8 +804,25 @@ export function evaluatePromisesAfterMatch(
   }>;
 } {
   const promises = player.activePromises || [];
-  if (promises.length === 0 || matchResult.skipped) {
+  if (promises.length === 0) {
     return { updatedPlayer: player, resolvedEvents: [] };
+  }
+
+  if (matchResult.skipped) {
+    const expiredUpdated = promises.map(p =>
+      p.status === 'active' && matchResult.round >= p.deadlineRound
+        ? { ...p, status: 'expired' as const }
+        : p
+    );
+    const activeOnlySkipped = expiredUpdated.filter(p => p.status === 'active');
+    const recentDoneSkipped = expiredUpdated.filter(p => p.status !== 'active').slice(0, 6);
+    return {
+      updatedPlayer: {
+        ...player,
+        activePromises: [...activeOnlySkipped, ...recentDoneSkipped],
+      },
+      resolvedEvents: [],
+    };
   }
 
   let nextPlayer: PlayerProfile = { ...player };
@@ -870,9 +958,9 @@ export function evaluatePromisesAfterMatch(
     return finalPromise;
   });
 
-  // Mantém ativas + últimas 6 concluídas para histórico enxuto
+  // Mantém ativas + 6 concluídas mais recentes para histórico enxuto
   const activeOnly = updatedPromises.filter(p => p.status === 'active');
-  const recentDone = updatedPromises.filter(p => p.status !== 'active').slice(-6);
+  const recentDone = updatedPromises.filter(p => p.status !== 'active').slice(0, 6);
 
   return {
     updatedPlayer: {

@@ -48,7 +48,7 @@ export const MatchPostMatchView: React.FC<MatchPostMatchViewProps> = ({
           Fim dos 90 Minutos
         </span>
         <div className="text-2xl sm:text-3xl font-black text-white font-['Teko'] tracking-wide">
-          {player.currentClub} {playerScore} × {opponentScore} {opponent.shortName}
+          {playerClub.shortName || playerClub.name} {playerScore} × {opponentScore} {opponent.shortName}
         </div>
         <span className="text-xs text-slate-300 block">
           Sua nota: <strong className="text-emerald-400 font-bold">{playerRating.toFixed(1)}</strong>

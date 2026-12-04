@@ -124,8 +124,10 @@ export const COACH_PERSONALITIES: Record<CoachPersonalityType, CoachPersonality>
  * Mapeia o treinador real ao seu perfil de personalidade
  */
 export function getCoachPersonality(coachName: string, clubName?: string): CoachPersonality {
-  const normCoach = coachName.toLowerCase();
-  const normClub = (clubName || '').toLowerCase();
+  const stripAccents = (s: string) =>
+    s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const normCoach = stripAccents(coachName);
+  const normClub = stripAccents(clubName || '');
 
   // Abel Ferreira, Simeone, Conte, Jorge Jesus, Carille, Eduardo Baptista
   if (
@@ -136,18 +138,18 @@ export function getCoachPersonality(coachName: string, clubName?: string): Coach
     normCoach.includes('carille') ||
     normCoach.includes('eduardo baptista') ||
     normCoach.includes('mancini') ||
-    normCoach.includes('bausá')
+    normCoach.includes('bausa')
   ) {
     return COACH_PERSONALITIES.disciplinador_tatico;
   }
 
   // Hansi Flick, Filipe Luís, Arteta, Xabi Alonso, Fabian Hürzeler, Nuri Şahin
   if (
-    normCoach.includes('filipe luís') ||
+    normCoach.includes('filipe luis') ||
     normCoach.includes('flick') ||
     normCoach.includes('arteta') ||
     normCoach.includes('xabi alonso') ||
-    normCoach.includes('hürzeler') ||
+    normCoach.includes('hurzeler') ||
     normCoach.includes('sahin') ||
     normCoach.includes('kompany')
   ) {
@@ -156,7 +158,6 @@ export function getCoachPersonality(coachName: string, clubName?: string): Coach
 
   // Ramón Díaz, Simone Inzaghi, Roger Machado, Mano Menezes, Ranieri
   if (
-    normCoach.includes('ramón díaz') ||
     normCoach.includes('ramon diaz') ||
     normCoach.includes('inzaghi') ||
     normCoach.includes('roger machado') ||
@@ -175,7 +176,6 @@ export function getCoachPersonality(coachName: string, clubName?: string): Coach
     normCoach.includes('luis enrique') ||
     normCoach.includes('milito') ||
     normCoach.includes('thiago motta') ||
-    normCoach.includes('céni') ||
     normCoach.includes('ceni')
   ) {
     return COACH_PERSONALITIES.doutrinador_autoral;
@@ -194,7 +194,6 @@ export function getCoachPersonality(coachName: string, clubName?: string): Coach
 
   // Zubeldía, Artur Jorge, Gasperini, Arne Slot, Postecoglou, Gallardo
   if (
-    normCoach.includes('zubeldía') ||
     normCoach.includes('zubeldia') ||
     normCoach.includes('artur jorge') ||
     normCoach.includes('gasperini') ||
@@ -217,7 +216,7 @@ export function getCoachPersonality(coachName: string, clubName?: string): Coach
   if (normClub.includes('manchester city') || normClub.includes('cruzeiro') || normClub.includes('psg')) {
     return COACH_PERSONALITIES.doutrinador_autoral;
   }
-  if (normClub.includes('real madrid') || normClub.includes('grêmio')) {
+  if (normClub.includes('real madrid') || (normClub.includes('gremio') && !normClub.includes('novorizontino'))) {
     return COACH_PERSONALITIES.relacional_paizao;
   }
 

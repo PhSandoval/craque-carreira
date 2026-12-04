@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { PlayerProfile } from '../types';
 import { findClub } from '../data/clubs';
 import { getEffectiveClubCoachName } from '../services/backstageTwistsService';
@@ -39,14 +39,24 @@ export const ProactiveActionsModal: React.FC<ProactiveActionsModalProps> = ({
   const club = findClub(player.currentClub);
   const coachName = getEffectiveClubCoachName(player, club);
   const personality = getCoachPersonality(coachName, club.name);
+  const isOffseason = Boolean(player.isOffseasonWindow || (player.currentMatchDay || 1) > 38);
   const cooldowns = getProactiveCooldownStatus(player);
   const { coachRoom, mediaSocial } = getAvailableProactiveActions(player);
 
-  const canActInTab = activeCat === 'coach_room' ? cooldowns.canUseCoachRoom : cooldowns.canUseMedia;
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
+  const canActInTab = !isOffseason && (activeCat === 'coach_room' ? cooldowns.canUseCoachRoom : cooldowns.canUseMedia);
   const waitRounds = activeCat === 'coach_room' ? cooldowns.coachWaitRounds : cooldowns.mediaWaitRounds;
   const currentList = activeCat === 'coach_room' ? coachRoom : mediaSocial;
 
   const handleRunAction = (actionId: string) => {
+    if (isOffseason) return;
     triggerHaptic('tap');
     const res = executeProactiveAction(player, actionId);
     onUpdatePlayer(res.updatedPlayer);
@@ -54,8 +64,16 @@ export const ProactiveActionsModal: React.FC<ProactiveActionsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fadeIn">
-      <div className="relative w-full max-w-2xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-emerald-500/35 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fadeIn"
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        className="relative w-full max-w-2xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-emerald-500/35 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]"
+      >
         {/* Header */}
         <div className="px-5 py-4 bg-gradient-to-r from-emerald-950/45 via-slate-800/90 to-slate-900 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-3 min-w-0">
@@ -179,7 +197,14 @@ export const ProactiveActionsModal: React.FC<ProactiveActionsModalProps> = ({
                 </button>
               </div>
 
-              {!canActInTab && (
+              {isOffseason ? (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2.5 text-xs text-amber-200">
+                  <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    Janela de fim de temporada — ações de vestiário e imprensa retornam na 1ª rodada da próxima temporada.
+                  </span>
+                </div>
+              ) : !canActInTab && (
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2.5 text-xs text-amber-200">
                   <Clock className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>

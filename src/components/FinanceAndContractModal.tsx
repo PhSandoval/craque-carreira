@@ -202,8 +202,8 @@ export const FinanceAndContractModal: React.FC<FinanceAndContractModalProps> = (
                   <div className="flex items-center gap-3">
                     <ClubBadge club={currentClub} size="md" />
                     <div>
-                      <span className="text-[10px] font-black uppercase text-emerald-400 tracking-wider block">
-                        Contrato Profissional Ativo
+                      <span className={`text-[10px] font-black uppercase tracking-wider block ${contract.yearsRemaining === 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                        {contract.yearsRemaining === 0 ? 'Contrato Expirado (Agente Livre)' : 'Contrato Profissional Ativo'}
                       </span>
                       <h3 className="text-lg font-black text-white">{player.currentClub}</h3>
                       <span className="text-xs text-slate-400">{contract.roleLabel} • Camisa #{player.number}</span>
@@ -214,7 +214,7 @@ export const FinanceAndContractModal: React.FC<FinanceAndContractModalProps> = (
                     <span className="text-[10px] text-slate-400 font-bold uppercase block">Próximo Pagamento</span>
                     <span className="text-xs font-black text-amber-300 flex items-center gap-1 sm:justify-end">
                       <Calendar className="w-3.5 h-3.5" />
-                      Rodada {nextPaydayRound} de 38
+                      {nextPaydayRound > 38 ? 'Próxima Temporada (R4)' : `Rodada ${nextPaydayRound} de 38`}
                     </span>
                   </div>
                 </div>
@@ -398,6 +398,8 @@ export const FinanceAndContractModal: React.FC<FinanceAndContractModalProps> = (
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-fadeIn"
     >

@@ -185,6 +185,10 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   const [replayFrameIndex, setReplayFrameIndex] = useState<number>(0);
   const replayTimersRef = useRef<number[]>([]);
   const replayTokenRef = useRef<number>(0);
+  const isMountedRef = useRef<boolean>(true);
+  const hasFinishedRef = useRef<boolean>(false);
+  const chosenInterviewAnswerRef = useRef<any | null>(null);
+  const subAlertTimerRef = useRef<number | null>(null);
 
   const clearReplayTimers = () => {
     replayTimersRef.current.forEach(id => window.clearTimeout(id));
@@ -192,8 +196,30 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   };
 
   useEffect(() => {
-    return () => clearReplayTimers();
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      replayTokenRef.current += 1;
+      clearReplayTimers();
+      if (subAlertTimerRef.current !== null) {
+        window.clearTimeout(subAlertTimerRef.current);
+        subAlertTimerRef.current = null;
+      }
+    };
   }, []);
+
+  const showSubAlertBanner = (subEvent: MatchSubstitutionEvent) => {
+    setActiveSubstitutionAlert(subEvent);
+    if (subAlertTimerRef.current !== null) {
+      window.clearTimeout(subAlertTimerRef.current);
+    }
+    subAlertTimerRef.current = window.setTimeout(() => {
+      subAlertTimerRef.current = null;
+      if (isMountedRef.current) {
+        setActiveSubstitutionAlert(null);
+      }
+    }, 4500);
+  };
 
   const startPlayReplay = (breakdown: ImmersivePlayBreakdown, onFinalFrameReached?: () => void) => {
     clearReplayTimers();
@@ -217,6 +243,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
   // Relógio Minuto a Minuto (0 a 90)
   const [currentMinute, setCurrentMinute] = useState(0);
+  const currentMinuteRef = useRef(0);
   const [isPaused, setIsPaused] = useState(false);
   const [simSpeed, setSimSpeed] = useState<1 | 2 | 4>(1); // 1 = normal (padrão), 2 = rápido, 4 = turbo
 
@@ -326,6 +353,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   const [livePosture, setLivePosture] = useState<LiveMatchPosture>('equilibrado');
   const livePostureRef = useRef<LiveMatchPosture>('equilibrado');
   const halftimeDoneRef = useRef<boolean>(false);
+  const halftimeWhistleShownRef = useRef<boolean>(false);
   const [halftimeData, setHalftimeData] = useState<HalftimeTalkData | null>(null);
   const [halftimeReaction, setHalftimeReaction] = useState<string | null>(null);
   const secondHalfBonusRef = useRef<number>(0);
@@ -339,6 +367,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   const playerIsSentOffRef = useRef<boolean>(false);
 
   // Sincroniza refs com states
+  useEffect(() => { currentMinuteRef.current = currentMinute; }, [currentMinute]);
   useEffect(() => { playerScoreRef.current = playerScore; }, [playerScore]);
   useEffect(() => { opponentScoreRef.current = opponentScore; }, [opponentScore]);
   useEffect(() => { momentMinutesRef.current = momentMinutes; }, [momentMinutes]);
@@ -410,6 +439,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     setActualEntryMinute(currentRole === 'start' ? 0 : null);
     actualEntryMinuteRef.current = currentRole === 'start' ? 0 : null;
     actualExitMinuteRef.current = null;
+    halftimeDoneRef.current = false;
+    halftimeWhistleShownRef.current = false;
     halftimeEnergyDeltaRef.current = 0;
     setInjuryDecisionResolved(false);
 
@@ -426,14 +457,22 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     setLivePosture('equilibrado');
     livePostureRef.current = 'equilibrado';
     halftimeDoneRef.current = false;
+    hasFinishedRef.current = false;
     setHalftimeData(null);
     setHalftimeReaction(null);
     secondHalfBonusRef.current = 0;
     setActiveMicroDuel(null);
     microDuelsCountRef.current = 0;
     matchRivalryRef.current = {};
+    liveTeammateAffinitiesRef.current = player.teammateAffinities;
 
-    const timeline = generateMatchTimeline(player, playerClub, opponent, [], odds);
+    const timeline = generateMatchTimeline(
+      player,
+      playerClub,
+      opponent,
+      mins.map(m => ({ minute: m } as MatchDecisionMoment)),
+      odds
+    );
     setAmbientEvents(timeline);
     ambientEventsRef.current = timeline;
 
@@ -470,6 +509,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     opponentScoreRef.current = 0;
     matchGoalEventsRef.current = [];
     setMatchGoalEvents([]);
+    currentMinuteRef.current = 0;
     setCurrentMinute(0);
     playerGoalsRef.current = 0;
     setPlayerGoals(0);
@@ -481,8 +521,30 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     setHighlightMoments([]);
     setRelationshipDeltas({ coach: 0, fans: 0, board: 0, teammates: 0 });
     setActiveMoment(null);
+    setActiveBreakdown(null);
+    setActiveFieldContext(null);
     setChosenMatchDecisions([]);
     setActiveSubstitutionAlert(null);
+    if (subAlertTimerRef.current !== null) {
+      window.clearTimeout(subAlertTimerRef.current);
+      subAlertTimerRef.current = null;
+    }
+    setMatchInjury(null);
+    setPlayerYellowCards(0);
+    setPlayerIsSentOff(false);
+    playerIsSentOffRef.current = false;
+    setInterview(null);
+    setChosenInterviewAnswer(null);
+    chosenInterviewAnswerRef.current = null;
+    setPostMatchStory(null);
+    setIsGeneratingStory(false);
+    setMatchMotm(null);
+    setShowSuperSubModal(false);
+    setLastDecisionTitle('');
+    setLastDecisionText('');
+    setLastDecisionSuccess(false);
+    setLastDecisionResult(null);
+    setLastDecisionEval(null);
   }, [matchSessionKey]);
 
   // Watchdog de Auto-recuperação: se stage for 'decision_prompt' mas activeMoment for null,
@@ -529,6 +591,16 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     if (matchOdds) {
       const newMins = generateMatchMomentMinutes(matchOdds, player, fixture, mode, plannedEntryMinute);
       setMomentMinutes(newMins);
+      momentMinutesRef.current = newMins;
+      const newTimeline = generateMatchTimeline(
+        player,
+        playerClub,
+        opponent,
+        newMins.map(m => ({ minute: m } as MatchDecisionMoment)),
+        matchOdds
+      );
+      setAmbientEvents(newTimeline);
+      ambientEventsRef.current = newTimeline;
     }
   };
 
@@ -661,6 +733,294 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     }
   }, [commentaryFeed]);
 
+  const pickWeightedOutfieldActor = (
+    lineup: MatchLineupPlayer[],
+    opts?: { excludeUser?: boolean; excludeId?: string }
+  ): MatchLineupPlayer | undefined => {
+    const pool = lineup.filter(
+      p =>
+        !p.isSubstituted &&
+        p.position !== 'GOL' &&
+        (!opts?.excludeUser || !p.isUserPlayer) &&
+        (!opts?.excludeId || p.id !== opts.excludeId)
+    );
+    if (pool.length === 0) return undefined;
+    const attacking = pool.filter(p =>
+      ['CA', 'PE', 'PD', 'MEI', 'MC', 'ME', 'MD'].includes(p.position)
+    );
+    const chosenGroup = attacking.length > 0 && Math.random() < 0.85 ? attacking : pool;
+    return chosenGroup[Math.floor(Math.random() * chosenGroup.length)] || pool[0];
+  };
+
+  const applySubstitutionCheckAtMinute = (
+    min: number,
+    outCommentary: MatchCommentaryItem[]
+  ) => {
+    const allowGarbageTimeEntry =
+      player.position !== 'GOL' &&
+      userRestModeRef.current === 'bench_unused' &&
+      min === 80 &&
+      playerScoreRef.current - opponentScoreRef.current >= 2;
+    const allowEmergencyGkEntry =
+      player.position === 'GOL' &&
+      userRestModeRef.current === 'bench_unused' &&
+      min === 65 &&
+      Math.random() < 0.04;
+
+    if (![56, 60, 65, 70, 74, 79, 80, 84, plannedEntryMinute].includes(min)) {
+      return { userJustSubbedIn: false, emergencyGk: false, garbageTime: false };
+    }
+
+    let userJustSubbedIn = false;
+    const hSub = triggerTacticalSubstitution(
+      min,
+      homeLineupRef.current,
+      homeBenchRef.current,
+      playerClub.shortName,
+      true,
+      userRestModeRef.current,
+      plannedEntryMinute,
+      allowGarbageTimeEntry || allowEmergencyGkEntry
+    );
+    if (hSub.subEvent) {
+      homeLineupRef.current = hSub.updatedLineup;
+      homeBenchRef.current = hSub.updatedBench;
+      setHomeLineup(hSub.updatedLineup);
+      setHomeBench(hSub.updatedBench);
+      showSubAlertBanner(hSub.subEvent);
+
+      const isUserIn = Boolean(hSub.subEvent.playerIn.isUserPlayer);
+      if (isUserIn) {
+        userJustSubbedIn = true;
+        setHasSubbedIn(true);
+        hasSubbedInRef.current = true;
+        setActualEntryMinute(min);
+        actualEntryMinuteRef.current = min;
+        if ((allowGarbageTimeEntry || allowEmergencyGkEntry) && momentMinutesRef.current.length === 0) {
+          const extraMin = allowEmergencyGkEntry ? 78 : 85;
+          momentMinutesRef.current = [extraMin];
+          setMomentMinutes([extraMin]);
+        }
+      }
+      outCommentary.push({
+        id: 'sub_h_' + min,
+        minute: min,
+        text: isUserIn
+          ? allowEmergencyGkEntry
+            ? `EMERGÊNCIA NO GOL (${min}')! ${hSub.subEvent.playerOut.name} sentiu lesão na queda — você entra debaixo das traves pelo ${playerClub.shortName}!`
+            : `O PROFESSOR CHAMA! ${player.surname} (#${player.number}) entra no jogo aos ${min}' para mudar o rumo da partida!`
+          : `NO ${playerClub.shortName} (${min}'): Sai ${hSub.subEvent.playerOut.name} (${hSub.subEvent.playerOut.position}), entra ${hSub.subEvent.playerIn.name}. ${hSub.subEvent.reason === 'cansaco' ? 'Atleta exausto em campo.' : 'Ajuste tático.'}`,
+        type: isUserIn ? 'decision' : 'whistle'
+      });
+    }
+
+    const aSub = triggerTacticalSubstitution(
+      min,
+      awayLineupRef.current,
+      awayBenchRef.current,
+      opponent.shortName,
+      false
+    );
+    if (aSub.subEvent) {
+      awayLineupRef.current = aSub.updatedLineup;
+      awayBenchRef.current = aSub.updatedBench;
+      setAwayLineup(aSub.updatedLineup);
+      setAwayBench(aSub.updatedBench);
+      outCommentary.push({
+        id: 'sub_a_' + min,
+        minute: min,
+        text: `NO ${opponent.shortName} (${min}'): Sai ${aSub.subEvent.playerOut.name} (${aSub.subEvent.playerOut.position}), entra ${aSub.subEvent.playerIn.name}.`,
+        type: 'info'
+      });
+    }
+
+    return { userJustSubbedIn, emergencyGk: allowEmergencyGkEntry, garbageTime: allowGarbageTimeEntry };
+  };
+
+  const applySingleAmbientEvent = (
+    evt: AmbientMatchEvent,
+    liveTick: boolean
+  ): MatchCommentaryItem | null => {
+    if (evt.type === 'goal') {
+      if (evt.team === 'opponentTeam') {
+        opponentScoreRef.current += 1;
+        setOpponentScore(opponentScoreRef.current);
+        if (liveTick) {
+          setBallCoords({ x: 6, y: 50 });
+          triggerHaptic('goal_conceded');
+        }
+        const oppScorer = pickWeightedOutfieldActor(awayLineupRef.current);
+        const oppAssist =
+          Math.random() > 0.35
+            ? pickWeightedOutfieldActor(awayLineupRef.current, { excludeId: oppScorer?.id })
+            : undefined;
+        const scorerName = oppScorer?.name || opponent.shortName;
+        const assistName = oppAssist?.name;
+        const homeGkName =
+          homeLineupRef.current.find(p => !p.isSubstituted && p.position === 'GOL')?.name || 'o goleiro';
+        const narration = buildAmbientGoalNarration(scorerName, assistName, homeGkName, opponent.shortName, false);
+
+        appendGoalEvent({
+          id: `goal_opp_${evt.minute}_${Date.now()}_${Math.random()}`,
+          minute: evt.minute,
+          scorerName,
+          assistName,
+          team: 'away',
+          clubId: opponent.id,
+          clubName: opponent.shortName
+        });
+        const updated = updateRatingsOnGoal(
+          awayLineupRef.current,
+          homeLineupRef.current,
+          scorerName,
+          assistName || 'Companheiro'
+        );
+        awayLineupRef.current = updated.scoring;
+        homeLineupRef.current = updated.conceding;
+        setAwayLineup(updated.scoring);
+        setHomeLineup(updated.conceding);
+        appendHighlightMoment({ minute: evt.minute, text: narration, type: 'goal' });
+        return { id: 'amb_goal_' + evt.minute, minute: evt.minute, text: narration, type: 'danger' };
+      }
+
+      playerScoreRef.current += 1;
+      setPlayerScore(playerScoreRef.current);
+      if (liveTick) {
+        setBallCoords({ x: 94, y: 50 });
+        triggerHaptic('goal_team');
+      }
+      const tmScorer = pickWeightedOutfieldActor(homeLineupRef.current, { excludeUser: true });
+      const tmAssist =
+        Math.random() > 0.35
+          ? pickWeightedOutfieldActor(homeLineupRef.current, { excludeUser: true, excludeId: tmScorer?.id })
+          : undefined;
+      const scorerName = tmScorer?.name || playerClub.shortName;
+      const assistName = tmAssist?.name;
+      const awayGkName =
+        awayLineupRef.current.find(p => !p.isSubstituted && p.position === 'GOL')?.name || 'o goleiro rival';
+      const narration = buildAmbientGoalNarration(scorerName, assistName, awayGkName, playerClub.shortName, true);
+
+      appendGoalEvent({
+        id: `goal_tm_${evt.minute}_${Date.now()}_${Math.random()}`,
+        minute: evt.minute,
+        scorerName,
+        assistName,
+        team: 'home',
+        clubId: playerClub.id,
+        clubName: playerClub.shortName
+      });
+      const updated = updateRatingsOnGoal(
+        homeLineupRef.current,
+        awayLineupRef.current,
+        scorerName,
+        assistName || 'Companheiro'
+      );
+      homeLineupRef.current = updated.scoring;
+      awayLineupRef.current = updated.conceding;
+      setHomeLineup(updated.scoring);
+      setAwayLineup(updated.conceding);
+      appendHighlightMoment({ minute: evt.minute, text: narration, type: 'goal' });
+      return { id: 'amb_tm_goal_' + evt.minute, minute: evt.minute, text: narration, type: 'goal' };
+    }
+
+    const ambRated = updateRatingsOnAmbientEvent(
+      homeLineupRef.current,
+      awayLineupRef.current,
+      evt.text,
+      evt.team
+    );
+    homeLineupRef.current = ambRated.home;
+    awayLineupRef.current = ambRated.away;
+    setHomeLineup(ambRated.home);
+    setAwayLineup(ambRated.away);
+    return {
+      id: 'amb_dang_' + evt.minute,
+      minute: evt.minute,
+      text: stripBracketTags(evt.text),
+      type: evt.team === 'opponentTeam' ? 'danger' : 'info'
+    };
+  };
+
+  const applyMissedEventsUpTo = (
+    limitMin: number,
+    withTenMenDanger = false,
+    stopOnNewMoment = false
+  ): {
+    updatedHome: number;
+    updatedAway: number;
+    missedCommentary: MatchCommentaryItem[];
+    reachedMomentMinute: number | null;
+  } => {
+    const startMin = currentMinuteRef.current;
+    const missedCommentary: MatchCommentaryItem[] = [];
+    const userDrainMult =
+      matchWeather.staminaDrainMult *
+      (LIVE_POSTURE_CONFIGS[livePostureRef.current]?.staminaDrainMult || 1.0);
+    let reachedMomentMinute: number | null = null;
+    let finalMinute = limitMin;
+
+    for (let m = startMin + 1; m <= limitMin; m++) {
+      if (homeLineupRef.current.length > 0) {
+        homeLineupRef.current = tickLineupStamina(homeLineupRef.current, playerClub.playStyle, userDrainMult);
+      }
+      if (awayLineupRef.current.length > 0) {
+        awayLineupRef.current = tickLineupStamina(awayLineupRef.current, opponent.playStyle);
+      }
+
+      const eventsAtMin = ambientEventsRef.current.filter(e => e.minute === m);
+      for (const evt of eventsAtMin) {
+        const item = applySingleAmbientEvent(evt, false);
+        if (item) missedCommentary.push(item);
+      }
+
+      if (m % 6 === 0 && m < 90 && homeLineupRef.current.length > 0 && awayLineupRef.current.length > 0) {
+        const rated = tickLineupLiveRatings(homeLineupRef.current, awayLineupRef.current, {
+          minute: m,
+          homeScore: playerScoreRef.current,
+          awayScore: opponentScoreRef.current,
+          pitchX: livePitchStateRef.current.x,
+          possession: livePitchStateRef.current.possession
+        });
+        homeLineupRef.current = rated.home;
+        awayLineupRef.current = rated.away;
+      }
+      applySubstitutionCheckAtMinute(m, missedCommentary);
+
+      if (stopOnNewMoment && momentMinutesRef.current.includes(m)) {
+        reachedMomentMinute = m;
+        finalMinute = m;
+        break;
+      }
+    }
+    setHomeLineup([...homeLineupRef.current]);
+    setAwayLineup([...awayLineupRef.current]);
+
+    if (withTenMenDanger && finalMinute - startMin >= 12) {
+      const redRisk = Math.min(0.45, ((finalMinute - startMin) / 90) * 0.52);
+      if (Math.random() < redRisk) {
+        const extraMin = Math.min(89, startMin + Math.max(4, Math.floor((finalMinute - startMin) * 0.6)));
+        const item = applySingleAmbientEvent(
+          {
+            minute: extraMin,
+            type: 'goal',
+            team: 'opponentTeam',
+            text: `Com um jogador a mais após a expulsão, o ${opponent.shortName} aproveitou o espaço e balançou a rede!`
+          },
+          false
+        );
+        if (item) missedCommentary.push(item);
+      }
+    }
+
+    currentMinuteRef.current = finalMinute;
+    return {
+      updatedHome: playerScoreRef.current,
+      updatedAway: opponentScoreRef.current,
+      missedCommentary,
+      reachedMomentMinute
+    };
+  };
+
   // Loop de Simulação Minuto a Minuto com Acontecimentos Dinâmicos Reais
   useEffect(() => {
     if (stage !== 'simulating' || isPaused) return;
@@ -668,458 +1028,278 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     const intervalTime = simSpeed === 4 ? 60 : simSpeed === 2 ? 160 : 350;
 
     const timer = setInterval(() => {
-      setCurrentMinute(prevMin => {
-        const nextMin = prevMin + 1;
+      if (hasFinishedRef.current) {
+        clearInterval(timer);
+        return;
+      }
 
-        // Desgaste de Stamina / Fôlego em tempo real (considerando clima + postura ao vivo)
-        if (homeLineupRef.current.length > 0) {
-          const userDrainMult =
-            matchWeather.staminaDrainMult *
-            (LIVE_POSTURE_CONFIGS[livePostureRef.current]?.staminaDrainMult || 1.0);
-          const updatedHome = tickLineupStamina(homeLineupRef.current, playerClub.playStyle, userDrainMult);
-          homeLineupRef.current = updatedHome;
-          setHomeLineup(updatedHome);
+      const nextMin = currentMinuteRef.current + 1;
+      currentMinuteRef.current = nextMin;
+      setCurrentMinute(nextMin);
+
+      // Desgaste de Stamina / Fôlego em tempo real (considerando clima + postura ao vivo)
+      if (homeLineupRef.current.length > 0) {
+        const userDrainMult =
+          matchWeather.staminaDrainMult *
+          (LIVE_POSTURE_CONFIGS[livePostureRef.current]?.staminaDrainMult || 1.0);
+        const updatedHome = tickLineupStamina(homeLineupRef.current, playerClub.playStyle, userDrainMult);
+        homeLineupRef.current = updatedHome;
+        setHomeLineup(updatedHome);
+      }
+      if (awayLineupRef.current.length > 0) {
+        const updatedAway = tickLineupStamina(awayLineupRef.current, opponent.playStyle);
+        awayLineupRef.current = updatedAway;
+        setAwayLineup(updatedAway);
+      }
+
+      // Evolução contínua das notas ao vivo em jogo aberto a cada 6 minutos
+      if (nextMin % 6 === 0 && nextMin < 90 && homeLineupRef.current.length > 0 && awayLineupRef.current.length > 0) {
+        const rated = tickLineupLiveRatings(homeLineupRef.current, awayLineupRef.current, {
+          minute: nextMin,
+          homeScore: playerScoreRef.current,
+          awayScore: opponentScoreRef.current,
+          pitchX: livePitchStateRef.current.x,
+          possession: livePitchStateRef.current.possession
+        });
+        homeLineupRef.current = rated.home;
+        awayLineupRef.current = rated.away;
+        setHomeLineup(rated.home);
+        setAwayLineup(rated.away);
+      }
+
+      // Substituições Táticas / Cansaço Automáticas + Minutagem Dinâmica
+      const subCommentaries: MatchCommentaryItem[] = [];
+      const subRes = applySubstitutionCheckAtMinute(nextMin, subCommentaries);
+      if (subCommentaries.length > 0) {
+        setCommentaryFeed(feed => [...feed, ...subCommentaries]);
+      }
+      if (subRes.userJustSubbedIn) {
+        setIsPaused(true);
+        setShowSuperSubModal(true);
+      }
+
+      // Processa evento ambiental deste minuto antes de eventual parada para lance decisivo
+      const ambientEvt = ambientEventsRef.current.find(e => e.minute === nextMin);
+      if (ambientEvt) {
+        const ambItem = applySingleAmbientEvent(ambientEvt, true);
+        if (ambItem) {
+          setCommentaryFeed(feed => [...feed, ambItem]);
         }
-        if (awayLineupRef.current.length > 0) {
-          const updatedAway = tickLineupStamina(awayLineupRef.current, opponent.playStyle);
-          awayLineupRef.current = updatedAway;
-          setAwayLineup(updatedAway);
-        }
+      }
 
-        // Evolução contínua das notas ao vivo em jogo aberto a cada 6 minutos
-        if (nextMin % 6 === 0 && nextMin < 90 && homeLineupRef.current.length > 0 && awayLineupRef.current.length > 0) {
-          const rated = tickLineupLiveRatings(homeLineupRef.current, awayLineupRef.current, {
-            minute: nextMin,
-            homeScore: playerScoreRef.current,
-            awayScore: opponentScoreRef.current,
-            pitchX: livePitchStateRef.current.x,
-            possession: livePitchStateRef.current.possession
-          });
-          homeLineupRef.current = rated.home;
-          awayLineupRef.current = rated.away;
-          setHomeLineup(rated.home);
-          setAwayLineup(rated.away);
-        }
+      // 1. Verifica se este minuto é um momento de decisão orgânico do atleta
+      const isMoment = momentMinutesRef.current.includes(nextMin);
+      if (isMoment) {
+        momentMinutesRef.current = momentMinutesRef.current.filter(m => m !== nextMin);
+        setMomentMinutes(momentMinutesRef.current);
 
-        // Substituições Táticas / Cansaço Automáticas + Minutagem Dinâmica
-        const allowGarbageTimeEntry =
-          player.position !== 'GOL' &&
-          userRestModeRef.current === 'bench_unused' &&
-          nextMin === 80 &&
-          playerScoreRef.current - opponentScoreRef.current >= 2;
-        const allowEmergencyGkEntry =
-          player.position === 'GOL' &&
-          userRestModeRef.current === 'bench_unused' &&
-          nextMin === 65 &&
-          Math.random() < 0.04;
-
-        if ([56, 60, 65, 70, 74, 79, 80, 84, plannedEntryMinute].includes(nextMin)) {
-          // Substituição Mandante
-          const hSub = triggerTacticalSubstitution(
-            nextMin,
+        if (userRestModeRef.current !== 'start' && !hasSubbedInRef.current) {
+          const entryAt = Math.min(nextMin, plannedEntryMinute);
+          setHasSubbedIn(true);
+          hasSubbedInRef.current = true;
+          setActualEntryMinute(entryAt);
+          actualEntryMinuteRef.current = entryAt;
+          const subApplied = triggerTacticalSubstitution(
+            entryAt,
             homeLineupRef.current,
             homeBenchRef.current,
             playerClub.shortName,
             true,
             userRestModeRef.current,
-            plannedEntryMinute,
-            allowGarbageTimeEntry || allowEmergencyGkEntry
+            entryAt,
+            true
           );
-          if (hSub.subEvent) {
-            homeLineupRef.current = hSub.updatedLineup;
-            homeBenchRef.current = hSub.updatedBench;
-            setHomeLineup(hSub.updatedLineup);
-            setHomeBench(hSub.updatedBench);
-            setActiveSubstitutionAlert(hSub.subEvent);
-            setTimeout(() => setActiveSubstitutionAlert(null), 4500);
-
-            const isUserIn = hSub.subEvent.playerIn.isUserPlayer;
-            if (isUserIn) {
-              setHasSubbedIn(true);
-              hasSubbedInRef.current = true;
-              setActualEntryMinute(nextMin);
-              actualEntryMinuteRef.current = nextMin;
-              if ((allowGarbageTimeEntry || allowEmergencyGkEntry) && momentMinutesRef.current.length === 0) {
-                const extraMin = allowEmergencyGkEntry ? 78 : 85;
-                momentMinutesRef.current = [extraMin];
-                setMomentMinutes([extraMin]);
-              }
-              setIsPaused(true);
-              setShowSuperSubModal(true);
-            }
-            setCommentaryFeed(feed => [
-              ...feed,
-              {
-                id: 'sub_h_' + nextMin,
-                minute: nextMin,
-                text: isUserIn
-                  ? allowEmergencyGkEntry
-                    ? `EMERGÊNCIA NO GOL (${nextMin}')! ${hSub.subEvent!.playerOut.name} sentiu lesão na queda — você entra debaixo das traves pelo ${playerClub.shortName}!`
-                    : `O PROFESSOR CHAMA! ${player.surname} (#${player.number}) entra no jogo aos ${nextMin}' para mudar o rumo da partida!`
-                  : `NO ${playerClub.shortName} (${nextMin}'): Sai ${hSub.subEvent.playerOut.name} (${hSub.subEvent.playerOut.position}), entra ${hSub.subEvent.playerIn.name}. ${hSub.subEvent.reason === 'cansaco' ? 'Atleta exausto em campo.' : 'Ajuste tático.'}`,
-                type: isUserIn ? 'decision' : 'whistle'
-              }
-            ]);
-          }
-
-          // Substituição Visitante
-          const aSub = triggerTacticalSubstitution(
-            nextMin,
-            awayLineupRef.current,
-            awayBenchRef.current,
-            opponent.shortName,
-            false
-          );
-          if (aSub.subEvent) {
-            awayLineupRef.current = aSub.updatedLineup;
-            awayBenchRef.current = aSub.updatedBench;
-            setAwayLineup(aSub.updatedLineup);
-            setAwayBench(aSub.updatedBench);
-            setCommentaryFeed(feed => [
-              ...feed,
-              {
-                id: 'sub_a_' + nextMin,
-                minute: nextMin,
-                text: `NO ${opponent.shortName} (${nextMin}'): Sai ${aSub.subEvent.playerOut.name} (${aSub.subEvent.playerOut.position}), entra ${aSub.subEvent.playerIn.name}.`,
-                type: 'info'
-              }
-            ]);
+          if (subApplied.subEvent) {
+            homeLineupRef.current = subApplied.updatedLineup;
+            homeBenchRef.current = subApplied.updatedBench;
+            setHomeLineup(subApplied.updatedLineup);
+            setHomeBench(subApplied.updatedBench);
           }
         }
 
-        // 1. Verifica se este minuto é um momento de decisão orgânico do atleta
-        const isMoment = momentMinutesRef.current.includes(nextMin);
-        if (isMoment) {
-          // Remove este minuto para não disparar em duplicidade
-          momentMinutesRef.current = momentMinutesRef.current.filter(m => m !== nextMin);
-          setMomentMinutes(momentMinutesRef.current);
+        const prefetched = prefetchedAIMomentRef.current;
+        const chainForMin =
+          pendingChainRef.current && pendingChainRef.current.minute === nextMin
+            ? pendingChainRef.current
+            : undefined;
+        if (chainForMin) {
+          pendingChainRef.current = null;
+          activeChainKindRef.current = chainForMin.kind;
+        } else {
+          activeChainKindRef.current = undefined;
+        }
 
-          // Garante que o atleta esteja oficialmente em campo ao assumir um lance de decisão
-          if (userRestModeRef.current !== 'start' && !hasSubbedInRef.current) {
-            const entryAt = Math.min(nextMin, plannedEntryMinute);
-            setHasSubbedIn(true);
-            hasSubbedInRef.current = true;
-            setActualEntryMinute(entryAt);
-            actualEntryMinuteRef.current = entryAt;
-            const subApplied = triggerTacticalSubstitution(
-              entryAt,
-              homeLineupRef.current,
-              homeBenchRef.current,
-              playerClub.shortName,
-              true,
-              userRestModeRef.current,
-              entryAt,
-              true
-            );
-            if (subApplied.subEvent) {
-              homeLineupRef.current = subApplied.updatedLineup;
-              homeBenchRef.current = subApplied.updatedBench;
-              setHomeLineup(subApplied.updatedLineup);
-              setHomeBench(subApplied.updatedBench);
-            }
-          }
-
-          // GERA O MOMENTO DINAMICAMENTE COM O PLACAR REAL E A ZONA REAL DO MAPA (Usa IA pré-carregada se pronta!)
-          const prefetched = prefetchedAIMomentRef.current;
-          const chainForMin =
-            pendingChainRef.current && pendingChainRef.current.minute === nextMin
-              ? pendingChainRef.current
-              : undefined;
-          if (chainForMin) {
-            pendingChainRef.current = null;
-            activeChainKindRef.current = chainForMin.kind;
-          } else {
-            activeChainKindRef.current = undefined;
-          }
-
-          const momentPitchState = chainForMin
-            ? chainForMin.pitchZone
-            : prefetched && prefetched.minute === nextMin
-            ? prefetched.pitchState ||
-              alignPitchStateForPositionDecision(
+        const momentPitchState = chainForMin
+          ? chainForMin.pitchZone
+          : prefetched && prefetched.minute === nextMin
+          ? prefetched.pitchState ||
+            alignPitchStateForPositionDecision(
+              livePitchStateRef.current,
+              player.position,
+              nextMin,
+              { home: playerScoreRef.current, away: opponentScoreRef.current }
+            )
+          : alignPitchStateForPositionDecision(
+              advanceLivePitchState(
                 livePitchStateRef.current,
-                player.position,
+                matchOdds?.homeWinProb || 50,
                 nextMin,
-                { home: playerScoreRef.current, away: opponentScoreRef.current }
-              )
-            : alignPitchStateForPositionDecision(
-                advanceLivePitchState(
-                  livePitchStateRef.current,
-                  matchOdds?.homeWinProb || 50,
-                  nextMin,
-                  player.position
-                ),
-                player.position,
-                nextMin,
-                { home: playerScoreRef.current, away: opponentScoreRef.current }
-              );
-          livePitchStateRef.current = momentPitchState;
-          setLivePitchState(momentPitchState);
+                player.position
+              ),
+              player.position,
+              nextMin,
+              { home: playerScoreRef.current, away: opponentScoreRef.current }
+            );
+        livePitchStateRef.current = momentPitchState;
+        setLivePitchState(momentPitchState);
 
-          const dynamicMoment: MatchDecisionMoment =
-            prefetched && prefetched.minute === nextMin
-              ? {
-                  ...prefetched.moment,
-                  minute: nextMin,
-                  scoreBefore: { home: playerScoreRef.current, away: opponentScoreRef.current },
-                  ...(chainForMin ? { isChainedFollowUp: true, chainSourceLabel: chainForMin.sourceLabel } : {})
-                }
-              : chainForMin
-              ? {
-                  ...buildChainedProceduralMoment(chainForMin, player, opponent, {
-                    home: homeLineupRef.current,
-                    away: awayLineupRef.current
-                  }),
-                  scoreBefore: { home: playerScoreRef.current, away: opponentScoreRef.current }
-                }
-              : createContextualMoment(
+        const dynamicMoment: MatchDecisionMoment =
+          prefetched && prefetched.minute === nextMin
+            ? {
+                ...prefetched.moment,
+                minute: nextMin,
+                scoreBefore: { home: playerScoreRef.current, away: opponentScoreRef.current },
+                ...(chainForMin ? { isChainedFollowUp: true, chainSourceLabel: chainForMin.sourceLabel } : {})
+              }
+            : chainForMin
+            ? {
+                ...buildChainedProceduralMoment(
+                  chainForMin,
                   player,
                   opponent,
-                  nextMin,
-                  { home: playerScoreRef.current, away: opponentScoreRef.current },
-                  usedScenarioKeys.current,
-                  momentPitchState,
-                  { home: homeLineupRef.current, away: awayLineupRef.current }
-                );
-          if (prefetched?.minute === nextMin) {
-            prefetchedAIMomentRef.current = null;
-          }
-
-          const fieldCtx = getMomentFieldContext(
-            dynamicMoment,
-            player,
-            opponent,
-            playerClub,
-            homeLineupRef.current,
-            awayLineupRef.current,
-            { home: playerScoreRef.current, away: opponentScoreRef.current }
-          );
-
-          setActiveMoment(dynamicMoment);
-          setActiveFieldContext(fieldCtx);
-          setActiveBreakdown(null);
-          setIsBallWithPlayer(true);
-          setBallCoords(fieldCtx.playerCoords);
-          setStage('decision_prompt');
-          triggerHaptic('decision_prompt');
-
-          setCommentaryFeed(feed => [
-            ...feed,
-            {
-              id: 'comm_' + nextMin,
-              minute: nextMin,
-              text: `${stripBracketTags(dynamicMoment.contextTitle) || `A bola chega no domínio de ${player.surname} (#${player.number})!`} (${fieldCtx.zoneLabel})`,
-              type: 'decision'
-            }
-          ]);
-          return nextMin;
-        }
-
-        // 2. Verifica se há um acontecimento tático ambiental (gol ao vivo, bola na trave, defesaça)
-        const ambientEvt = ambientEventsRef.current.find(e => e.minute === nextMin);
-        if (ambientEvt) {
-          if (ambientEvt.type === 'goal') {
-            if (ambientEvt.team === 'opponentTeam') {
-              opponentScoreRef.current += 1;
-              setOpponentScore(opponentScoreRef.current);
-              setBallCoords({ x: 6, y: 50 }); // Bola na rede da defesa
-              triggerHaptic('goal_conceded');
-
-              const outfieldAway = awayLineupRef.current.filter(p => p.position !== 'GOL');
-              const oppScorer = outfieldAway[Math.floor(Math.random() * Math.min(outfieldAway.length, 5))] || outfieldAway[0];
-              const remainingAway = outfieldAway.filter(p => p.id !== oppScorer?.id);
-              const oppAssist = Math.random() > 0.35 && remainingAway.length > 0 ? remainingAway[Math.floor(Math.random() * remainingAway.length)] : undefined;
-              const scorerName = oppScorer?.name || opponent.shortName;
-              const assistName = oppAssist?.name;
-              const homeGkName = homeLineupRef.current.find(p => p.position === 'GOL')?.name || 'o goleiro';
-              const goalNarration = buildAmbientGoalNarration(scorerName, assistName, homeGkName, opponent.shortName, false);
-
-              appendGoalEvent({
-                id: `goal_opp_${nextMin}_${Date.now()}`,
-                minute: nextMin,
-                scorerName,
-                assistName,
-                team: 'away',
-                clubId: opponent.id,
-                clubName: opponent.shortName
-              });
-
-              // Atualiza notas ao vivo da defesa e do adversário
-              const updated = updateRatingsOnGoal(awayLineupRef.current, homeLineupRef.current, scorerName, assistName || 'Companheiro');
-              awayLineupRef.current = updated.scoring;
-              homeLineupRef.current = updated.conceding;
-              setAwayLineup(updated.scoring);
-              setHomeLineup(updated.conceding);
-
-              setCommentaryFeed(feed => [
-                ...feed,
-                {
-                  id: 'amb_goal_' + nextMin,
-                  minute: nextMin,
-                  text: goalNarration,
-                  type: 'danger'
-                }
-              ]);
-              appendHighlightMoment({ minute: nextMin, text: goalNarration, type: 'goal' });
-            } else {
-              playerScoreRef.current += 1;
-              setPlayerScore(playerScoreRef.current);
-              setBallCoords({ x: 94, y: 50 }); // Bola na rede do ataque
-              triggerHaptic('goal_team');
-
-              const outfieldHome = homeLineupRef.current.filter(p => !p.isUserPlayer && p.position !== 'GOL');
-              const tmScorer = outfieldHome[Math.floor(Math.random() * Math.min(outfieldHome.length, 5))] || outfieldHome[0];
-              const remainingHome = outfieldHome.filter(p => p.id !== tmScorer?.id);
-              const tmAssist = Math.random() > 0.35 && remainingHome.length > 0 ? remainingHome[Math.floor(Math.random() * remainingHome.length)] : undefined;
-              const scorerName = tmScorer?.name || playerClub.shortName;
-              const assistName = tmAssist?.name;
-              const awayGkName = awayLineupRef.current.find(p => p.position === 'GOL')?.name || 'o goleiro rival';
-              const goalNarration = buildAmbientGoalNarration(scorerName, assistName, awayGkName, playerClub.shortName, true);
-
-              appendGoalEvent({
-                id: `goal_tm_${nextMin}_${Date.now()}`,
-                minute: nextMin,
-                scorerName,
-                assistName,
-                team: 'home',
-                clubId: playerClub.id,
-                clubName: playerClub.shortName
-              });
-
-              // Atualiza notas ao vivo do mandante
-              const updated = updateRatingsOnGoal(homeLineupRef.current, awayLineupRef.current, scorerName, assistName || 'Companheiro');
-              homeLineupRef.current = updated.scoring;
-              awayLineupRef.current = updated.conceding;
-              setHomeLineup(updated.scoring);
-              setAwayLineup(updated.conceding);
-
-              setCommentaryFeed(feed => [
-                ...feed,
-                {
-                  id: 'amb_tm_goal_' + nextMin,
-                  minute: nextMin,
-                  text: goalNarration,
-                  type: 'goal'
-                }
-              ]);
-              appendHighlightMoment({ minute: nextMin, text: goalNarration, type: 'goal' });
-            }
-          } else {
-            // Defesa milagrosa ou bola na trave
-            const ambRated = updateRatingsOnAmbientEvent(
-              homeLineupRef.current,
-              awayLineupRef.current,
-              ambientEvt.text,
-              ambientEvt.team
-            );
-            homeLineupRef.current = ambRated.home;
-            awayLineupRef.current = ambRated.away;
-            setHomeLineup(ambRated.home);
-            setAwayLineup(ambRated.away);
-
-            setCommentaryFeed(feed => [
-              ...feed,
-              {
-                id: 'amb_dang_' + nextMin,
-                minute: nextMin,
-                text: ambientEvt.text,
-                type: ambientEvt.team === 'opponentTeam' ? 'danger' : 'info'
+                  { home: homeLineupRef.current, away: awayLineupRef.current },
+                  { home: playerScoreRef.current, away: opponentScoreRef.current }
+                ),
+                scoreBefore: { home: playerScoreRef.current, away: opponentScoreRef.current }
               }
-            ]);
-          }
-        } else if (nextMin % 9 === 0 && nextMin < 90) {
-          // Lances de ambientação e controle de bola
-          const ambientEventsList = [
-            `Troca de passes paciente do ${player.currentClub} no meio-campo buscando espaço.`,
-            `O ${opponent.shortName} tenta o cruzamento na área, mas a zaga rebate firme de cabeça.`,
-            `Disputa acirrada pela posse no círculo central com muita pegada tática.`,
-            `A torcida canta alto e empurra o time das arquibancadas!`,
-            `Tentativa de inversão de jogo interceptada com categoria.`,
-            `O técnico gesticula na beira do gramado cobrando mais compactação.`
-          ];
-          const text = ambientEventsList[Math.floor(Math.random() * ambientEventsList.length)];
-          const ambTeam: 'playerTeam' | 'opponentTeam' = text.includes(opponent.shortName) ? 'opponentTeam' : 'playerTeam';
-          const ambRated = updateRatingsOnAmbientEvent(
-            homeLineupRef.current,
-            awayLineupRef.current,
-            text,
-            ambTeam
-          );
-          homeLineupRef.current = ambRated.home;
-          awayLineupRef.current = ambRated.away;
-          setHomeLineup(ambRated.home);
-          setAwayLineup(ambRated.away);
-
-          setCommentaryFeed(feed => [
-            ...feed.slice(-8),
-            {
-              id: 'comm_' + nextMin,
-              minute: nextMin,
-              text,
-              type: 'info'
-            }
-          ]);
+            : createContextualMoment(
+                player,
+                opponent,
+                nextMin,
+                { home: playerScoreRef.current, away: opponentScoreRef.current },
+                usedScenarioKeys.current,
+                momentPitchState,
+                { home: homeLineupRef.current, away: awayLineupRef.current }
+              );
+        if (prefetched?.minute === nextMin) {
+          prefetchedAIMomentRef.current = null;
         }
 
-        // Movimentação orgânica e tática da bola pelo campo (com posse e zona) durante o minuto
-        const nextPitch = advanceLivePitchState(
-          livePitchStateRef.current,
-          matchOdds?.homeWinProb || 50,
-          nextMin,
-          player.position
+        const fieldCtx = getMomentFieldContext(
+          dynamicMoment,
+          player,
+          opponent,
+          playerClub,
+          homeLineupRef.current,
+          awayLineupRef.current,
+          { home: playerScoreRef.current, away: opponentScoreRef.current }
         );
-        livePitchStateRef.current = nextPitch;
-        setLivePitchState(nextPitch);
 
-        // Intervalo do 1º Tempo (45') — Vestiário Interativo!
-        if (nextMin === 45) {
-          setCommentaryFeed(feed => [
-            ...feed,
-            {
-              id: 'comm_ht',
-              minute: 45,
-              text: `⏱️ Apito do árbitro: Fim do Primeiro Tempo! Instruções táticas no vestiário.`,
-              type: 'whistle'
-            }
-          ]);
+        setActiveMoment(dynamicMoment);
+        setActiveFieldContext(fieldCtx);
+        setActiveBreakdown(null);
+        setIsBallWithPlayer(true);
+        setBallCoords(fieldCtx.playerCoords);
+        setStage('decision_prompt');
+        triggerHaptic('decision_prompt');
 
-          if (
-            !halftimeDoneRef.current &&
-            !playerIsSentOffRef.current &&
-            userRestModeRef.current !== 'rest_full' &&
-            (hasSubbedInRef.current || plannedEntryMinute <= 78)
-          ) {
-            halftimeDoneRef.current = true;
-            const userLiveRow = homeLineupRef.current.find(p => p.isUserPlayer);
-            const talk = buildHalftimeTalk({
-              player,
-              opponentShortName: opponent.shortName,
-              coachName: effectiveCoachName,
-              coachPersonality: effectiveCoachPersonality,
-              score: { home: playerScoreRef.current, away: opponentScoreRef.current },
-              liveRating: playerRatingRef.current,
-              liveEnergy: Math.round(userLiveRow?.stamina ?? player.energy ?? 75),
-              weatherLabel: matchWeather.label,
-            });
-            setHalftimeData(talk);
-            setHalftimeReaction(null);
-            setIsPaused(true);
-            setStage('halftime_talk');
-            return 45;
+        setCommentaryFeed(feed => [
+          ...feed,
+          {
+            id: 'comm_' + nextMin,
+            minute: nextMin,
+            text: `${stripBracketTags(dynamicMoment.contextTitle) || `A bola chega no domínio de ${player.surname} (#${player.number})!`} (${fieldCtx.zoneLabel})`,
+            type: 'decision'
           }
-        }
+        ]);
+        return;
+      }
 
-        // Apito Final (90')
-        if (nextMin >= 90) {
-          clearInterval(timer);
-          finishMatch();
-          return 90;
-        }
+      if (!ambientEvt && nextMin % 9 === 0 && nextMin < 90) {
+        const ambientEventsList = [
+          `Troca de passes paciente do ${playerClub.shortName || playerClub.name} no meio-campo buscando espaço.`,
+          `O ${opponent.shortName} tenta o cruzamento na área, mas a zaga rebate firme de cabeça.`,
+          `Disputa acirrada pela posse no círculo central com muita pegada tática.`,
+          `A torcida canta alto e empurra o time das arquibancadas!`,
+          `Tentativa de inversão de jogo interceptada com categoria.`,
+          `O técnico gesticula na beira do gramado cobrando mais compactação.`
+        ];
+        const text = ambientEventsList[Math.floor(Math.random() * ambientEventsList.length)];
+        const ambTeam: 'playerTeam' | 'opponentTeam' = text.includes(opponent.shortName) ? 'opponentTeam' : 'playerTeam';
+        const ambRated = updateRatingsOnAmbientEvent(
+          homeLineupRef.current,
+          awayLineupRef.current,
+          text,
+          ambTeam
+        );
+        homeLineupRef.current = ambRated.home;
+        awayLineupRef.current = ambRated.away;
+        setHomeLineup(ambRated.home);
+        setAwayLineup(ambRated.away);
 
-        setBallCoords({ x: nextPitch.x, y: nextPitch.y });
-        setIsBallWithPlayer(false);
-        return nextMin;
-      });
+        setCommentaryFeed(feed => [
+          ...feed.slice(-8),
+          { id: 'comm_' + nextMin, minute: nextMin, text, type: 'info' }
+        ]);
+      }
+
+      const nextPitch = advanceLivePitchState(
+        livePitchStateRef.current,
+        matchOdds?.homeWinProb || 50,
+        nextMin,
+        player.position
+      );
+      livePitchStateRef.current = nextPitch;
+      setLivePitchState(nextPitch);
+
+      // Intervalo do 1º Tempo (45') — Vestiário Interativo!
+      if (nextMin >= 45 && !halftimeWhistleShownRef.current) {
+        halftimeWhistleShownRef.current = true;
+        setCommentaryFeed(feed => [
+          ...feed,
+          {
+            id: 'comm_ht',
+            minute: 45,
+            text: `⏱️ Apito do árbitro: Fim do Primeiro Tempo! Instruções táticas no vestiário.`,
+            type: 'whistle'
+          }
+        ]);
+
+        if (
+          !halftimeDoneRef.current &&
+          actualExitMinuteRef.current === null &&
+          !playerIsSentOffRef.current &&
+          userRestModeRef.current !== 'rest_full' &&
+          (hasSubbedInRef.current || plannedEntryMinute <= 78)
+        ) {
+          halftimeDoneRef.current = true;
+          const userLiveRow = homeLineupRef.current.find(p => p.isUserPlayer);
+          const talk = buildHalftimeTalk({
+            player,
+            opponentShortName: opponent.shortName,
+            coachName: effectiveCoachName,
+            coachPersonality: effectiveCoachPersonality,
+            score: { home: playerScoreRef.current, away: opponentScoreRef.current },
+            liveRating: playerRatingRef.current,
+            liveEnergy: Math.round(userLiveRow?.stamina ?? player.energy ?? 75),
+            weatherLabel: matchWeather.label,
+          });
+          setHalftimeData(talk);
+          setHalftimeReaction(null);
+          setIsPaused(true);
+          setStage('halftime_talk');
+          return;
+        }
+      }
+
+      if (nextMin >= 90) {
+        clearInterval(timer);
+        finishMatch();
+        return;
+      }
+
+      setBallCoords({ x: nextPitch.x, y: nextPitch.y });
+      setIsBallWithPlayer(false);
     }, intervalTime);
 
     return () => clearInterval(timer);
@@ -1127,115 +1307,35 @@ export const MatchModal: React.FC<MatchModalProps> = ({
 
   const handleStartMatch = () => {
     setStage('simulating');
+    currentMinuteRef.current = 1;
     setCurrentMinute(1);
     setCommentaryFeed([
       {
         id: 'comm_0',
         minute: 0,
-        text: `Autoriza o árbitro! Começa o duelo entre ${player.currentClub} e ${opponent.name}!`,
+        text: `Autoriza o árbitro! Começa o duelo entre ${playerClub.shortName || playerClub.name} e ${opponent.name}!`,
         type: 'whistle'
       }
     ]);
   };
 
   const handleSkipToNextLance = () => {
-    const applyMissedEventsUpTo = (limitMin: number) => {
-      const missedEvents = ambientEvents.filter(e => e.minute > currentMinute && e.minute <= limitMin);
-      let updatedHome = playerScoreRef.current;
-      let updatedAway = opponentScoreRef.current;
-      const missedCommentary: MatchCommentaryItem[] = [];
-      missedEvents.forEach(evt => {
-        if (evt.type === 'goal') {
-          if (evt.team === 'opponentTeam') {
-            updatedAway += 1;
-            const outfieldAway = awayLineupRef.current.filter(p => p.position !== 'GOL');
-            const oppScorer = outfieldAway[Math.floor(Math.random() * Math.min(outfieldAway.length, 5))] || outfieldAway[0];
-            const remainingAway = outfieldAway.filter(p => p.id !== oppScorer?.id);
-            const oppAssist = Math.random() > 0.35 && remainingAway.length > 0 ? remainingAway[Math.floor(Math.random() * remainingAway.length)] : undefined;
-            const scorerName = oppScorer?.name || opponent.shortName;
-            const homeGkName = homeLineupRef.current.find(p => p.position === 'GOL')?.name || 'o goleiro';
-            const narration = buildAmbientGoalNarration(scorerName, oppAssist?.name, homeGkName, opponent.shortName, false);
-            missedCommentary.push({
-              id: 'missed_' + evt.minute,
-              minute: evt.minute,
-              text: narration,
-              type: 'danger'
-            });
-            appendGoalEvent({
-              id: `goal_missed_opp_${evt.minute}_${Date.now()}_${Math.random()}`,
-              minute: evt.minute,
-              scorerName,
-              assistName: oppAssist?.name,
-              team: 'away',
-              clubId: opponent.id,
-              clubName: opponent.shortName
-            });
-            appendHighlightMoment({ minute: evt.minute, text: narration, type: 'goal' });
-            const rated = updateRatingsOnGoal(awayLineupRef.current, homeLineupRef.current, scorerName, oppAssist?.name || 'Companheiro');
-            awayLineupRef.current = rated.scoring;
-            homeLineupRef.current = rated.conceding;
-            setAwayLineup(rated.scoring);
-            setHomeLineup(rated.conceding);
-          } else {
-            updatedHome += 1;
-            const outfieldHome = homeLineupRef.current.filter(p => !p.isUserPlayer && p.position !== 'GOL');
-            const tmScorer = outfieldHome[Math.floor(Math.random() * Math.min(outfieldHome.length, 5))] || outfieldHome[0];
-            const remainingHome = outfieldHome.filter(p => p.id !== tmScorer?.id);
-            const tmAssist = Math.random() > 0.35 && remainingHome.length > 0 ? remainingHome[Math.floor(Math.random() * remainingHome.length)] : undefined;
-            const scorerName = tmScorer?.name || playerClub.shortName;
-            const awayGkName = awayLineupRef.current.find(p => p.position === 'GOL')?.name || 'o goleiro rival';
-            const narration = buildAmbientGoalNarration(scorerName, tmAssist?.name, awayGkName, playerClub.shortName, true);
-            missedCommentary.push({
-              id: 'missed_' + evt.minute,
-              minute: evt.minute,
-              text: narration,
-              type: 'goal'
-            });
-            appendGoalEvent({
-              id: `goal_missed_tm_${evt.minute}_${Date.now()}_${Math.random()}`,
-              minute: evt.minute,
-              scorerName,
-              assistName: tmAssist?.name,
-              team: 'home',
-              clubId: playerClub.id,
-              clubName: playerClub.shortName
-            });
-            appendHighlightMoment({ minute: evt.minute, text: narration, type: 'goal' });
-            const rated = updateRatingsOnGoal(homeLineupRef.current, awayLineupRef.current, scorerName, tmAssist?.name || 'Companheiro');
-            homeLineupRef.current = rated.scoring;
-            awayLineupRef.current = rated.conceding;
-            setHomeLineup(rated.scoring);
-            setAwayLineup(rated.conceding);
-          }
-        } else {
-          missedCommentary.push({
-            id: 'missed_' + evt.minute,
-            minute: evt.minute,
-            text: stripBracketTags(evt.text),
-            type: 'info'
-          });
-        }
-      });
-      playerScoreRef.current = updatedHome;
-      opponentScoreRef.current = updatedAway;
-      setPlayerScore(updatedHome);
-      setOpponentScore(updatedAway);
-      return { updatedHome, updatedAway, missedCommentary };
-    };
-
     const canTriggerHalftime =
-      currentMinute < 45 &&
+      currentMinuteRef.current <= 45 &&
+      !halftimeWhistleShownRef.current &&
       !halftimeDoneRef.current &&
+      actualExitMinuteRef.current === null &&
       !playerIsSentOffRef.current &&
       userRestModeRef.current !== 'rest_full' &&
       (hasSubbedInRef.current || plannedEntryMinute <= 78);
 
-    const nextTargetMin = momentMinutes.length > 0 ? momentMinutes[0] : 90;
+    const queuedFirstMin = momentMinutesRef.current.length > 0 ? momentMinutesRef.current[0] : 90;
 
-    // Ao pular do 1º tempo cruzando os 45', para no intervalo interativo sem descartar o lance futuro!
-    if (canTriggerHalftime && nextTargetMin >= 45) {
+    // Ao pular do 1º tempo cruzando os 45' (sem pular um lance exato aos 45'), para no intervalo interativo!
+    if (canTriggerHalftime && queuedFirstMin > 45) {
       const { updatedHome, updatedAway, missedCommentary } = applyMissedEventsUpTo(45);
       halftimeDoneRef.current = true;
+      halftimeWhistleShownRef.current = true;
       const userLiveRow = homeLineupRef.current.find(p => p.isUserPlayer);
       const talk = buildHalftimeTalk({
         player,
@@ -1247,6 +1347,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         liveEnergy: Math.round(userLiveRow?.stamina ?? player.energy ?? 75),
         weatherLabel: matchWeather.label,
       });
+      currentMinuteRef.current = 45;
       setCurrentMinute(45);
       setHalftimeData(talk);
       setHalftimeReaction(null);
@@ -1265,11 +1366,31 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       return;
     }
 
-    if (momentMinutes.length > 0) {
-      const nextQueue = momentMinutes.slice(1);
+    let nextTargetMin: number | null = momentMinutesRef.current.length > 0 ? momentMinutesRef.current[0] : null;
+    let skipResult: {
+      updatedHome: number;
+      updatedAway: number;
+      missedCommentary: MatchCommentaryItem[];
+      reachedMomentMinute: number | null;
+    };
+
+    if (nextTargetMin !== null) {
+      const nextQueue = momentMinutesRef.current.slice(1);
       momentMinutesRef.current = nextQueue;
       setMomentMinutes(nextQueue);
-      const { updatedHome, updatedAway, missedCommentary } = applyMissedEventsUpTo(nextTargetMin);
+      skipResult = applyMissedEventsUpTo(nextTargetMin);
+    } else {
+      skipResult = applyMissedEventsUpTo(90, false, true);
+      if (skipResult.reachedMomentMinute !== null && momentMinutesRef.current.length > 0) {
+        nextTargetMin = momentMinutesRef.current[0];
+        const nextQueue = momentMinutesRef.current.slice(1);
+        momentMinutesRef.current = nextQueue;
+        setMomentMinutes(nextQueue);
+      }
+    }
+
+    if (nextTargetMin !== null) {
+      const { updatedHome, updatedAway, missedCommentary } = skipResult;
 
       // Se entrou no 2º tempo ao pular até o lance, marca entrada oficial em campo
       if (userRestModeRef.current !== 'start' && !hasSubbedInRef.current) {
@@ -1285,7 +1406,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           playerClub.shortName,
           true,
           userRestModeRef.current,
-          entryAt
+          entryAt,
+          true
         );
         if (subApplied.subEvent) {
           homeLineupRef.current = subApplied.updatedLineup;
@@ -1339,10 +1461,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
             }
           : chainForMin
           ? {
-              ...buildChainedProceduralMoment(chainForMin, player, opponent, {
-                home: homeLineupRef.current,
-                away: awayLineupRef.current
-              }),
+              ...buildChainedProceduralMoment(
+                chainForMin,
+                player,
+                opponent,
+                { home: homeLineupRef.current, away: awayLineupRef.current },
+                { home: updatedHome, away: updatedAway }
+              ),
               scoreBefore: { home: updatedHome, away: updatedAway }
             }
           : createContextualMoment(
@@ -1367,6 +1492,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         { home: updatedHome, away: updatedAway }
       );
 
+      currentMinuteRef.current = nextTargetMin;
       setCurrentMinute(nextTargetMin);
       setActiveMoment(dynamicMoment);
       setActiveFieldContext(fieldCtx);
@@ -1388,10 +1514,10 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       ]);
     } else {
       // Se não há mais momentos de decisão, avança para o minuto 90 sincronizando refs antes de finishMatch()
-      const { missedCommentary } = applyMissedEventsUpTo(90);
-      if (missedCommentary.length > 0) {
-        setCommentaryFeed(feed => [...feed, ...missedCommentary]);
+      if (skipResult.missedCommentary.length > 0) {
+        setCommentaryFeed(feed => [...feed, ...skipResult.missedCommentary]);
       }
+      currentMinuteRef.current = 90;
       setCurrentMinute(90);
       finishMatch();
     }
@@ -1421,7 +1547,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       }));
     }
 
-    if (opt.extraMomentMin && !momentMinutesRef.current.includes(opt.extraMomentMin)) {
+    if (
+      opt.extraMomentMin &&
+      actualExitMinuteRef.current === null &&
+      !playerIsSentOffRef.current &&
+      (hasSubbedInRef.current || opt.extraMomentMin >= plannedEntryMinute) &&
+      !momentMinutesRef.current.includes(opt.extraMomentMin)
+    ) {
       const nextMins = [...momentMinutesRef.current, opt.extraMomentMin].sort((a, b) => a - b);
       momentMinutesRef.current = nextMins;
       setMomentMinutes(nextMins);
@@ -1460,9 +1592,9 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     microDuelOverrides?: { chanceDelta: number; narrativePrefix: string }
   ) => {
     if (!activeMoment) return;
+    setActiveMicroDuel(null);
     if (microDuelOverrides) {
       microDuelsCountRef.current += 1;
-      setActiveMicroDuel(null);
     }
     const baseMatchPlayer = {
       ...player,
@@ -1501,6 +1633,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       setPlayerYellowCards(currentYellows);
       if (currentYellows >= 2) {
         isNowSentOff = true;
+        playerIsSentOffRef.current = true;
+        actualExitMinuteRef.current = activeMoment.minute;
         setPlayerIsSentOff(true);
         result.cardType = 'red';
         result.isSentOff = true;
@@ -1510,6 +1644,12 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       } else {
         triggerHaptic('yellow_card');
       }
+      homeLineupRef.current = homeLineupRef.current.map(p =>
+        p.isUserPlayer
+          ? { ...p, yellowCard: true, redCard: currentYellows >= 2 ? true : p.redCard, isSubstituted: currentYellows >= 2 ? true : p.isSubstituted }
+          : p
+      );
+      setHomeLineup([...homeLineupRef.current]);
       setCommentaryFeed(feed => [
         ...feed,
         {
@@ -1526,6 +1666,10 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       playerIsSentOffRef.current = true;
       actualExitMinuteRef.current = activeMoment.minute;
       setPlayerIsSentOff(true);
+      homeLineupRef.current = homeLineupRef.current.map(p =>
+        p.isUserPlayer ? { ...p, redCard: true, isSubstituted: true } : p
+      );
+      setHomeLineup([...homeLineupRef.current]);
       triggerHaptic('red_card');
       setCommentaryFeed(feed => [
         ...feed,
@@ -1650,16 +1794,15 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       newGoals += 1;
       newPlayerScore += 1;
 
-      const outfieldHome = homeLineupRef.current.filter(
-        p => !p.isSubstituted && !p.isUserPlayer && p.position !== 'GOL'
-      );
       const namedAssister = findNamedTeammateInTexts(
         [activeMoment.situationText, option.label, option.successNarrative],
         homeLineupRef.current
       );
-      const tmAssist = namedAssister || (Math.random() > 0.3 && outfieldHome.length > 0
-        ? outfieldHome[Math.floor(Math.random() * Math.min(outfieldHome.length, 4))]
-        : undefined);
+      const tmAssist = namedAssister || (
+        Math.random() > 0.3
+          ? pickWeightedOutfieldActor(homeLineupRef.current, { excludeUser: true })
+          : undefined
+      );
       resolvedAssisterName = tmAssist?.name;
 
       celebrationFn = () => {
@@ -1679,7 +1822,12 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       });
 
       // Atualiza notas ao vivo na escalação
-      const updated = updateRatingsOnGoal(homeLineupRef.current, awayLineupRef.current, player.surname, resolvedAssisterName);
+      const updated = updateRatingsOnGoal(
+        homeLineupRef.current,
+        awayLineupRef.current,
+        `${player.name} ${player.surname}`,
+        resolvedAssisterName
+      );
       homeLineupRef.current = updated.scoring;
       awayLineupRef.current = updated.conceding;
       setHomeLineup(updated.scoring);
@@ -1717,7 +1865,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         id: `goal_assist_${activeMoment.minute}_${Date.now()}`,
         minute: activeMoment.minute,
         scorerName: tmScorerName,
-        assistName: `${player.surname}`,
+        assistName: `${player.name} ${player.surname}`,
         team: 'home',
         clubId: playerClub.id,
         clubName: playerClub.shortName,
@@ -1725,7 +1873,12 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       });
 
       // Atualiza notas ao vivo na escalação
-      const updated = updateRatingsOnGoal(homeLineupRef.current, awayLineupRef.current, tmScorerName, player.surname);
+      const updated = updateRatingsOnGoal(
+        homeLineupRef.current,
+        awayLineupRef.current,
+        tmScorerName,
+        `${player.name} ${player.surname}`
+      );
       homeLineupRef.current = updated.scoring;
       awayLineupRef.current = updated.conceding;
       setHomeLineup(updated.scoring);
@@ -1775,7 +1928,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       appendHighlightMoment({ minute: activeMoment.minute, text: `Gol de ${player.surname}! ${cleanSummary}`, type: 'goal' });
       setCommentaryFeed(feed => [
         ...feed,
-        { id: 'comm_g_' + activeMoment.minute, minute: activeMoment.minute, text: `GOOOOL DO ${player.currentClub}! ${cleanSummary}`, type: 'goal' }
+        { id: 'comm_g_' + activeMoment.minute, minute: activeMoment.minute, text: `GOOOOL DO ${playerClub.shortName || playerClub.name}! ${cleanSummary}`, type: 'goal' }
       ]);
     } else if (result.impact === 'assist') {
       const cleanSummary = breakdown.steps.map(s => s.text).join(' ');
@@ -1923,7 +2076,11 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     prefetchRequestIdRef.current += 1;
 
     const remainingMinutes = momentMinutesRef.current.filter(m => m > activeMoment.minute);
-    if (chained) {
+    if (isNowSentOff) {
+      pendingChainRef.current = null;
+      momentMinutesRef.current = [];
+      setMomentMinutes([]);
+    } else if (chained) {
       pendingChainRef.current = chained;
       const updatedMins = Array.from(new Set([chained.minute, ...remainingMinutes])).sort((a, b) => a - b);
       momentMinutesRef.current = updatedMins;
@@ -1950,12 +2107,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       opponentName: opponent.shortName || opponent.name,
       stadium: playerClub.stadium || 'Estádio',
       minute: activeMoment.minute,
-      score: { home: newPlayerScore, away: opponentScore },
+      score: { home: newPlayerScore, away: opponentScoreRef.current },
       zoneLabel: fieldCtx.zoneLabel,
       situationText: activeMoment.situationText,
       optionLabel: option.label,
       impact: result.impact,
       success: result.success,
+      concededGoal: player.position === 'GOL' && result.title.includes('GOL SOFRIDO'),
       assisterName: resolvedAssisterName,
       scorerName: resolvedScorerName,
       markerName: fieldCtx.opponentCoords.name,
@@ -1967,7 +2125,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       coachPersonalityTag: effectiveCoachPersonality.shortTag,
       apiKey,
     }).then(aiNarration => {
-      if (!aiNarration || replayTokenRef.current !== currentToken) return;
+      if (!aiNarration || !isMountedRef.current || replayTokenRef.current !== currentToken) return;
       setActiveBreakdown(prev => {
         if (!prev) return prev;
         return {
@@ -1996,23 +2154,31 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     setActiveFieldContext(null);
     setIsBallWithPlayer(false);
 
-    if (playerIsSentOff) {
-      // O atleta foi expulso: simula o restante da partida com um jogador a menos e finaliza
+    if (playerIsSentOff || playerIsSentOffRef.current) {
+      const { missedCommentary } = applyMissedEventsUpTo(90, true);
       setCommentaryFeed(feed => [
         ...feed,
+        ...missedCommentary,
         {
           id: 'comm_sentoff_end',
-          minute: currentMinute,
+          minute: 90,
           text: `[APITO FINAL] O time precisou segurar o resultado com 10 jogadores após a expulsão de ${player.surname}!`,
           type: 'danger'
         }
       ]);
+      currentMinuteRef.current = 90;
       setCurrentMinute(90);
       finishMatch();
       return;
     }
 
-    if (momentMinutes.length === 0 && currentMinute >= 88) {
+    if (momentMinutesRef.current.length === 0 && currentMinuteRef.current >= 88) {
+      const { missedCommentary } = applyMissedEventsUpTo(90, false);
+      if (missedCommentary.length > 0) {
+        setCommentaryFeed(feed => [...feed, ...missedCommentary]);
+      }
+      currentMinuteRef.current = 90;
+      setCurrentMinute(90);
       finishMatch();
     } else {
       setStage('simulating');
@@ -2020,23 +2186,38 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   };
 
   const handleInjurySubOut = () => {
+    const exitMin = currentMinuteRef.current;
     setActiveMoment(null);
     setIsBallWithPlayer(false);
     setInjuryDecisionResolved(true);
-    actualExitMinuteRef.current = currentMinute;
+    actualExitMinuteRef.current = exitMin;
 
-    // Marca saída de campo real na escalação para travar fôlego e minutagem correta
-    homeLineupRef.current = homeLineupRef.current.map(p =>
-      p.isUserPlayer ? { ...p, isSubstituted: true, substitutedMinute: currentMinute } : p
+    // Traz um substituto elegível do banco para não deixar a equipe com 10 em campo
+    const benchPool = homeBenchRef.current.filter(p => !p.isUserPlayer && !p.isSubstituted);
+    const subIn =
+      player.position === 'GOL'
+        ? benchPool.find(p => p.position === 'GOL') || benchPool[0]
+        : benchPool.find(p => p.position === player.position) ||
+          benchPool.find(p => p.position !== 'GOL') ||
+          benchPool[0];
+
+    const updatedLineup = homeLineupRef.current.map(p =>
+      p.isUserPlayer ? { ...p, isSubstituted: true, substitutedMinute: exitMin } : p
     );
-    setHomeLineup(homeLineupRef.current);
+    if (subIn) {
+      updatedLineup.push({ ...subIn, stamina: Math.min(100, subIn.stamina || 96) });
+      homeBenchRef.current = homeBenchRef.current.filter(p => p.id !== subIn.id);
+      setHomeBench(homeBenchRef.current);
+    }
+    homeLineupRef.current = updatedLineup;
+    setHomeLineup(updatedLineup);
 
     setCommentaryFeed(feed => [
       ...feed,
       {
-        id: 'comm_inj_sub_' + currentMinute,
-        minute: currentMinute,
-        text: `[SUBSTITUIÇÃO MÉDICA] O camisa #${player.number} (${player.surname}) sentiu o trauma e sai de campo sob aplausos de pé da torcida. O reserva entra aos ${currentMinute}'!`,
+        id: 'comm_inj_sub_' + exitMin,
+        minute: exitMin,
+        text: `[SUBSTITUIÇÃO MÉDICA] O camisa #${player.number} (${player.surname}) sentiu o trauma e sai de campo sob aplausos de pé da torcida. ${subIn ? `${subIn.name} entra` : 'O reserva entra'} aos ${exitMin}'!`,
         type: 'danger'
       }
     ]);
@@ -2082,6 +2263,8 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   };
 
   const finishMatch = async () => {
+    if (hasFinishedRef.current) return;
+    hasFinishedRef.current = true;
     setStage('post_match');
     setIsGeneratingStory(true);
 
@@ -2102,12 +2285,12 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         setPlayerScore(finalHomeScore);
         appendHighlightMoment({
           minute: 90,
-          text: `Vitória emocionante nos pênaltis classificando o ${player.currentClub} no ${fixture.competitionShort}!`,
+          text: `Vitória emocionante nos pênaltis classificando o ${playerClub.shortName || playerClub.name} no ${fixture.competitionShort}!`,
           type: 'goal'
         });
         extraHighlights.push({
           minute: 90,
-          text: `Vitória emocionante nos pênaltis classificando o ${player.currentClub} no ${fixture.competitionShort}!`,
+          text: `Vitória emocionante nos pênaltis classificando o ${playerClub.shortName || playerClub.name} no ${fixture.competitionShort}!`,
           type: 'goal'
         });
       } else {
@@ -2210,14 +2393,22 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       generatePostMatchStory(player, outcome, apiKey)
     ]);
 
-    setInterview(aiInterview);
+    if (!isMountedRef.current) return;
+    if (!chosenInterviewAnswerRef.current) {
+      setInterview(aiInterview);
+    }
     setPostMatchStory(story);
     setIsGeneratingStory(false);
   };
 
   const handleFinalizeAndSave = () => {
     const isWin = playerScore > opponentScore;
-    const isRival = opponent.rivalClubs.includes(player.currentClub);
+    const clubLabel = playerClub.shortName || playerClub.name;
+    const isRival = (opponent.rivalClubs || []).some(
+      r =>
+        r.toLowerCase() === playerClub.name.toLowerCase() ||
+        r.toLowerCase() === playerClub.shortName.toLowerCase()
+    );
 
     let newOvr = player.ovr;
     let newMarketValue = player.marketValueEur;
@@ -2235,14 +2426,18 @@ export const MatchModal: React.FC<MatchModalProps> = ({
     if (playerGoals >= 2 || (isRival && playerGoals >= 1) || playerRating >= 8.5) {
       const memTitle = playerGoals >= 2
         ? `Doblete decisivo contra o ${opponent.shortName}`
-        : `Atuação heroica de gala no clássico`;
+        : isRival
+        ? `Atuação heroica de gala no clássico`
+        : `Atuação de gala contra o ${opponent.shortName}`;
 
       const mem = createMemory(player, {
         title: memTitle,
         description: `Na rodada ${player.currentMatchDay}, marcou ${playerGoals} gol(s) e teve nota ${playerRating.toFixed(1)} contra o ${opponent.name}.`,
         category: 'match',
-        impactSummary: `Ganhou moral gigantesco e idolatria com a torcida do ${player.currentClub}`,
-        tags: [opponent.shortName.toLowerCase(), 'gols', 'classico'],
+        impactSummary: `Ganhou moral gigantesco e idolatria com a torcida do ${clubLabel}`,
+        tags: isRival
+          ? [opponent.shortName.toLowerCase(), 'gols', 'classico']
+          : [opponent.shortName.toLowerCase(), 'gols'],
         importance: isRival ? 'alta' : 'media'
       });
       newMemories.unshift(mem);
@@ -2278,7 +2473,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         title: `${fixture.trophyName}`,
         description: `Conquistou a taça histórica da ${fixture.competitionName} após vencer o ${opponent.name} por ${playerScore}x${opponentScore}!`,
         category: 'milestone',
-        impactSummary: `Campeão eternizado na história do ${player.currentClub}!`,
+        impactSummary: `Campeão eternizado na história do ${clubLabel}!`,
         tags: ['campeao', 'titulo', fixture.competitionShort.toLowerCase()],
         importance: 'lendaria'
       });
@@ -2319,8 +2514,13 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         d.label.toLowerCase().includes('passe') || d.label.toLowerCase().includes('enfiada') || d.label.toLowerCase().includes('toca')
       ).length;
       const tacticalCount = chosenMatchDecisions.filter(d => 
-        d.actionType === 'tatica' || d.actionType === 'retencao' || 
-        d.label.toLowerCase().includes('posse') || d.label.toLowerCase().includes('falta') || d.label.toLowerCase().includes('cadencia')
+        d.actionType === 'posicionamento' ||
+        d.actionType === 'retencao' ||
+        d.actionType === 'desarme' ||
+        d.actionType === 'lideranca' ||
+        d.label.toLowerCase().includes('posse') ||
+        d.label.toLowerCase().includes('falta') ||
+        d.label.toLowerCase().includes('cadencia')
       ).length;
 
       let styleTag = 'escolha_equilibrada';
@@ -2435,7 +2635,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       }
       newMemories.unshift(createMemory(player, {
         title: `Eliminação no ${fixture.competitionName}`,
-        description: `O ${player.currentClub} caiu em ${fixture.stageName} diante do ${opponent.name} (${playerScore}x${opponentScore}) e deu adeus à disputa da taça nesta temporada.`,
+        description: `O ${clubLabel} caiu em ${fixture.stageName} diante do ${opponent.name} (${playerScore}x${opponentScore}) e deu adeus à disputa da taça nesta temporada.`,
         category: 'match',
         impactSummary: `Fora da disputa do ${fixture.competitionShort} em ${player.seasonYear}`,
         tags: ['eliminacao', fixture.competitionShort.toLowerCase()],
@@ -2509,6 +2709,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
       minutesPlayed,
       matchRole: userRestMode,
       leagueRoundNumber: fixture?.leagueRoundNumber,
+      clubId: playerClub.id,
       opponentClubId: opponent.id,
       isHome: fixture?.isHome ?? true,
       goalScorers: matchGoalEvents.map(g => ({
@@ -2574,7 +2775,11 @@ export const MatchModal: React.FC<MatchModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/80 backdrop-blur-sm">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/80 backdrop-blur-sm"
+    >
       <div className="relative w-full max-w-3xl bg-[#0f131b] border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
         {/* Header Limpo do Placar + Alternância Partida / Escalações */}
         <div className="bg-[#141923] border-b border-white/[0.07] px-3.5 sm:px-5 py-3 flex items-center justify-between gap-2 shrink-0">
@@ -2734,7 +2939,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                     awayTeamColor={opponent.colors.primary}
                     homeFormation={playerClub.formation || '4-3-3'}
                     awayFormation={opponent.formation || '4-3-3'}
-                    homeTeamName={player.currentClub}
+                    homeTeamName={playerClub.shortName || playerClub.name}
                     awayTeamName={opponent.shortName}
                     isUserOnBench={userRestMode !== 'start' && !hasSubbedIn}
                     starterNameInPosition={(() => {
@@ -3125,7 +3330,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                     ) : null}
                     {lastDecisionResult?.fansBonus ? (
                       <span className="bg-white/[0.05] text-slate-200 px-2.5 py-0.5 rounded-md">
-                        +{lastDecisionResult.fansBonus}% Torcida
+                        {lastDecisionResult.fansBonus > 0 ? `+${lastDecisionResult.fansBonus}%` : `${lastDecisionResult.fansBonus}%`} Torcida
                       </span>
                     ) : null}
                     {lastDecisionResult?.coachBonus ? (
@@ -3234,6 +3439,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
                   isGeneratingStory={isGeneratingStory}
                   postMatchStory={postMatchStory}
                   onSelectInterviewAnswer={opt => {
+                    chosenInterviewAnswerRef.current = opt;
                     setChosenInterviewAnswer(opt);
                     confetti({ particleCount: 70, spread: 60, origin: { y: 0.8 } });
                   }}

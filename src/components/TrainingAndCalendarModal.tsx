@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { PlayerProfile, Position, WeeklyTrainingResult } from '../types';
 import { 
   getTrainingFocusOptions, 
@@ -82,6 +82,19 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
     [effectivePlayer.currentClub, effectivePlayer.currentMatchDay, effectivePlayer.seasonYear, effectivePlayer.matchHistory?.length, effectivePlayer.eliminatedCompetitions?.length]
   );
 
+  const trainTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (trainTimerRef.current !== null) {
+        window.clearTimeout(trainTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (embedded) return;
     const onKey = (e: KeyboardEvent) => {
@@ -91,9 +104,15 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, embedded]);
 
+  const isOffseason = Boolean(effectivePlayer.isOffseasonWindow || effectiveMatchDay > 38);
+
   // Executa o treino focado escolhido (com cálculo de resultado positivo, estável ou negativo)
   const handleExecuteFocus = (focusId: string) => {
-    if (player.weeklyTrainingDone) {
+    if (isOffseason) {
+      setFeedbackMessage('Janela de transferências aberta: defina seu futuro na aba Mercado antes de treinar.');
+      return;
+    }
+    if (effectivePlayer.weeklyTrainingDone) {
       setFeedbackMessage('A sessão de foco semanal desta rodada já foi realizada. Aguarde a disputa da partida para abrir o próximo ciclo.');
       return;
     }
@@ -101,14 +120,19 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
     const focus = focusOptions.find(f => f.id === focusId);
     if (!focus) return;
 
-    if (player.energy < 20) {
+    if (effectivePlayer.energy < 20) {
       setFeedbackMessage('Energia física criticamente baixa. Faça uma sessão de fisioterapia antes de se expor a cargas de treino.');
       return;
     }
 
     setIsProcessing(true);
-    setTimeout(() => {
-      const { updatedPlayer, result } = executeWeeklyTrainingFocus(player, focusId);
+    if (trainTimerRef.current !== null) {
+      window.clearTimeout(trainTimerRef.current);
+    }
+    trainTimerRef.current = window.setTimeout(() => {
+      trainTimerRef.current = null;
+      if (!isMountedRef.current) return;
+      const { updatedPlayer, result } = executeWeeklyTrainingFocus(effectivePlayer, focusId);
       onUpdatePlayer(updatedPlayer);
       if (onTrainingCompleted) {
         onTrainingCompleted(result, updatedPlayer);
@@ -131,10 +155,16 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
 
   // Recuperação de emergência no DM
   const handlePhysioSession = () => {
-    const { updatedPlayer, message } = applyWeeklyPhysioRecovery(player);
+    if (isOffseason) {
+      setFeedbackMessage('Janela de transferências aberta: sessões de fisioterapia do CT retomam na próxima temporada.');
+      return;
+    }
+    const { updatedPlayer, message } = applyWeeklyPhysioRecovery(effectivePlayer);
     onUpdatePlayer(updatedPlayer);
     setFeedbackMessage(message);
-    confetti({ particleCount: 30, spread: 50, origin: { y: 0.7 } });
+    if (updatedPlayer !== effectivePlayer) {
+      confetti({ particleCount: 30, spread: 50, origin: { y: 0.7 } });
+    }
   };
 
   const renderFocusIcon = (type: string) => {
@@ -401,8 +431,8 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
                   const pBadge = getFMAttributeBadge(pVal);
                   const sBadge = getFMAttributeBadge(sVal);
 
-                  const isTrained = player.weeklyTrainingDone;
-                  const canAfford = player.energy >= focus.energyCost;
+                  const isTrained = effectivePlayer.weeklyTrainingDone || isOffseason;
+                  const canAfford = effectivePlayer.energy >= Math.max(20, focus.energyCost);
 
                   return (
                     <div
@@ -754,11 +784,13 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
                   <div className="bg-black/40 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
                     <div>
                       <span className="text-[10px] font-bold text-amber-400 block uppercase">Titular Principal</span>
-                      <span className="text-xs font-black text-white">{hierarchy.topCompetitor?.name}</span>
-                      <span className="text-[10px] text-slate-400 block">{hierarchy.topCompetitor?.position} • Experiente</span>
+                      <span className="text-xs font-black text-white">{hierarchy.topCompetitor?.name || 'Concorrência Direta'}</span>
+                      <span className="text-[10px] text-slate-400 block">{hierarchy.topCompetitor?.position || player.position} • Experiente</span>
                     </div>
                     <div className="text-right">
-                      <span className="text-xl font-black text-amber-300 font-mono">{hierarchy.topCompetitor?.ovr} OVR</span>
+                      <span className="text-xl font-black text-amber-300 font-mono">
+                        {hierarchy.topCompetitor ? `${hierarchy.topCompetitor.ovr} OVR` : '—'}
+                      </span>
                     </div>
                   </div>
 
@@ -930,7 +962,12 @@ export const TrainingAndCalendarModal: React.FC<TrainingAndCalendarModalProps> =
   if (embedded) return cardContent;
 
   return (
-    <div onClick={onClose} className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md select-none">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md select-none"
+    >
       {cardContent}
     </div>
   );

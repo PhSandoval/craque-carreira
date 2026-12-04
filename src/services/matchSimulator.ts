@@ -414,7 +414,9 @@ export function calculateMatchProbabilities(
     ? awayClub.squad.reduce((acc, p) => acc + p.ovr, 0) / awayClub.squad.length 
     : awayClub.prestige * 14 + 10;
 
-  const isPlayerHome = player.currentClub === homeClub.name;
+  const isPlayerHome =
+    player.currentClub === homeClub.name ||
+    (homeClub.leagueId === 'international' && player.currentClub !== awayClub.name);
   let homeStrength = homeSquadOvr + (homeClub.prestige * 4) + (isPlayerHome ? (player.ovr - 65) * 0.35 : 0);
   let awayStrength = awaySquadOvr + (awayClub.prestige * 4) + (!isPlayerHome ? (player.ovr - 65) * 0.35 : 0);
 
@@ -514,8 +516,10 @@ export function generateMatchTimeline(
   const oppMid = opponent.squad?.find(p => p.position === 'MC' || p.position === 'MEI')?.name || 'meia rival';
 
   const myGk = playerClub.squad?.find(p => p.position === 'GOL')?.name || 'nosso goleiro';
-  const myStriker = playerClub.squad?.find(p => p.position === 'CA' && p.name !== player.name)?.name || 
-                    playerClub.squad?.find(p => p.name !== player.name)?.[0]?.name || 'centroavante da equipe';
+  const myStriker =
+    playerClub.squad?.find(p => p.position === 'CA' && p.name !== player.name)?.name ||
+    playerClub.squad?.find(p => p.name !== player.name && p.position !== 'GOL')?.name ||
+    'centroavante da equipe';
 
   // 1. Gols do adversário simulados ao longo dos 90 minutos
   let oppGoalsToScore = 0;
@@ -924,13 +928,21 @@ export function generateTeamLineupAndBench(
   const savedSignings = getSavedClubSignings();
   const signingPlayerIds = new Set(savedSignings.map(s => s.player.id));
 
+  const matchDay = matchContext?.matchDay ?? (userPlayer?.currentMatchDay || 1);
+  const injuredCompName =
+    isUserTeam &&
+    userPlayer?.clubBackstage?.clubName === club.name &&
+    (userPlayer.clubBackstage.starCompetitorInjuredUntilRound || 0) >= matchDay
+      ? userPlayer.clubBackstage.injuredCompetitorName?.trim().toLowerCase()
+      : undefined;
+
   const formation = club.formation || '4-3-3';
   const positionsNeeded = getPositionsForFormation(formation);
-  const squad = [...(club.squad || [])];
+  const squad = [...(club.squad || [])].filter(
+    p => !injuredCompName || p.name.trim().toLowerCase() !== injuredCompName
+  );
   const starters: MatchLineupPlayer[] = [];
   const usedSquadIds = new Set<string>();
-
-  const matchDay = matchContext?.matchDay ?? (userPlayer?.currentMatchDay || 1);
   const isDerby = matchContext?.isDerby || club.rivalClubs?.some(r => matchContext?.opponentName?.includes(r));
   const coachStyle = (club.playStyle + ' ' + club.coachName).toLowerCase();
 
@@ -1219,7 +1231,9 @@ export function triggerTacticalSubstitution(
     isPlayerTeam &&
     userRestMode === 'bench_unused' &&
     allowGarbageTimeEntry &&
-    (minute === 80 || (minute === 65 && bench.some(b => b.isUserPlayer && b.position === 'GOL')));
+    (minute === 80 ||
+      minute === plannedEntryMinute ||
+      (minute === 65 && bench.some(b => b.isUserPlayer && b.position === 'GOL')));
 
   if (shouldEnterPlanned || shouldEnterGarbageTime) {
     const userInBench = bench.find(b => b.isUserPlayer);
@@ -1270,6 +1284,16 @@ export function triggerTacticalSubstitution(
         }
       };
     }
+  }
+
+  // Reserva 1 vaga de substituição enquanto o usuário aguarda no banco para entrar
+  const userWaitingOnBench =
+    isPlayerTeam &&
+    bench.some(b => b.isUserPlayer) &&
+    (((userRestMode === 'sub_60' || userRestMode === 'sub_late') && minute <= plannedEntryMinute) ||
+      (userRestMode === 'bench_unused' && minute < 80));
+  if (userWaitingOnBench && currentSubsCount >= MAX_SUBS_PER_MATCH - 1) {
+    return { updatedLineup: lineup, updatedBench: bench, subEvent: null };
   }
 
   // Substituições normais da IA (até 5 por equipe, jamais puxando o usuário nem goleiro para linha)
@@ -1343,16 +1367,30 @@ export function updateRatingsOnGoal(
   scorerName: string,
   assisterName?: string
 ): { scoring: MatchLineupPlayer[]; conceding: MatchLineupPlayer[] } {
+  const norm = (s: string) => s.replace(/"/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const findSingleId = (target?: string, excludeId?: string): string | undefined => {
+    if (!target) return undefined;
+    const needle = norm(target);
+    if (!needle) return undefined;
+    const eligible = scoringLineup.filter(p => !p.isSubstituted && p.id !== excludeId);
+    const exact = eligible.find(p => norm(p.name) === needle);
+    if (exact) return exact.id;
+    return eligible.find(p => norm(p.name).includes(needle) || needle.includes(norm(p.name)))?.id;
+  };
+
+  const scorerId = findSingleId(scorerName);
+  const assisterId = findSingleId(assisterName, scorerId);
+
   const scoring = scoringLineup.map(p => {
     if (p.isSubstituted) return p;
     let delta = 0.1;
     let goals = p.goals;
     let assists = p.assists;
 
-    if (p.name.toLowerCase().includes(scorerName.toLowerCase()) || scorerName.toLowerCase().includes(p.name.toLowerCase())) {
+    if (p.id === scorerId) {
       delta = 1.3;
       goals += 1;
-    } else if (assisterName && (p.name.toLowerCase().includes(assisterName.toLowerCase()) || assisterName.toLowerCase().includes(p.name.toLowerCase()))) {
+    } else if (p.id === assisterId) {
       delta = 0.8;
       assists += 1;
     }
@@ -1565,8 +1603,9 @@ export function updateRatingsOnDecisionDuel(
   const defNeedle = params.oppDefName?.trim().toLowerCase() || '';
   const gkNeedle = params.oppGkName?.trim().toLowerCase() || '';
   const allyNeedle = params.allyName?.trim().toLowerCase() || '';
+  const isUserGoalkeeper = nextHome.some(p => p.isUserPlayer && p.position === 'GOL');
 
-  if (!params.success && params.impact === 'neutral') {
+  if (!params.success && params.impact === 'neutral' && !isUserGoalkeeper) {
     // Quase gol / defesa difícil valoriza o goleiro adversário ativo
     const matchedGk = nextAway.some(
       p => !p.isSubstituted && !p.isUserPlayer && p.position === 'GOL' && (!gkNeedle || p.name.toLowerCase().includes(gkNeedle) || gkNeedle.includes(p.name.toLowerCase()))
@@ -1849,10 +1888,16 @@ function resolveDecisionCore(
   const isSuccess = roll < evaluation.totalChance;
 
   const activeAway = activeLineups?.away?.filter(p => !p.isSubstituted) || [];
+  const keyOppNeedle = moment?.keyOpponentPlayer?.name?.trim().toLowerCase() || '';
   const oppDefObj =
+    (keyOppNeedle
+      ? activeAway.find(p => p.position !== 'GOL' && p.name.toLowerCase() === keyOppNeedle) ||
+        activeAway.find(p => p.position !== 'GOL' && p.name.toLowerCase().includes(keyOppNeedle)) ||
+        opponent?.squad?.find(p => p.position !== 'GOL' && p.name.toLowerCase() === keyOppNeedle)
+      : undefined) ||
     activeAway.find(p => p.position === 'ZAG' || p.position === 'VOL' || p.position === 'LE' || p.position === 'LD') ||
     opponent?.squad?.find(p => p.position === 'ZAG' || p.position === 'VOL' || p.position === 'LE' || p.position === 'LD');
-  const oppDef = oppDefObj?.name || 'marcador adversário';
+  const oppDef = oppDefObj?.name || moment?.keyOpponentPlayer?.name || 'marcador adversário';
 
   const oppGkObj =
     activeAway.find(p => p.position === 'GOL') ||
@@ -1991,14 +2036,19 @@ function resolveDecisionCore(
   if (option.actionType === 'catimba') {
     const clockRoll = Math.random() * 100;
     const cleanCatimbaCut = Math.max(35, Math.min(85, 65 - cardRiskMod));
+    const isCornerHold =
+      !option.successNarrative &&
+      moment?.possession !== 'away' &&
+      !/(falta t[áa]tica|matar o contra|cavar falta|retraso)/i.test(option.label);
 
     if (clockRoll < cleanCatimbaCut) {
-      // Catimba perfeita, gastou tempo com maestria
       return {
         success: true,
         impact: 'catimba',
-        title: '[CATIMBA DE COPERO] PRENDEU A BOLA NA BANDEIRINHA!',
-        text: `Aula de futebol copeiro! Você levou a bola para a bandeirinha de escanteio, protegeu de costas para ${oppDef}, sofreu duas faltas e fez o relógio voar sob aplausos calorosos do treinador e da torcida!`,
+        title: isCornerHold ? '[CATIMBA DE COPERO] PRENDEU A BOLA NA BANDEIRINHA!' : '[MALANDRAGEM] JOGO ESFRIADO COM INTELIGÊNCIA!',
+        text:
+          option.successNarrative ||
+          `Aula de futebol copeiro! Você administrou o tempo diante de ${oppDef}, quebrou o ritmo do ${oppName} e fez o relógio jogar a favor do time!`,
         cardType: 'none',
         coachBonus: 10,
         fansBonus: 8,
@@ -2008,12 +2058,13 @@ function resolveDecisionCore(
         evaluation
       };
     } else {
-      // Cartão amarelo por retardar o reinício
       return {
         success: false,
         impact: 'yellow_card',
         title: '[CARTÃO AMARELO] CARTÃO POR RETARDAR O JOGO',
-        text: `Você segurou a bola para ganhar segundos valiosos no fim da partida, mas o árbitro não perdoou e aplicou cartão amarelo por retardar o reinício do jogo. A torcida e a comissão técnica aplaudiram o sacrifício.`,
+        text:
+          option.failureNarrative ||
+          `Você forçou o anti-jogo para ganhar segundos contra o ${oppName}, mas o árbitro aplicou cartão amarelo.`,
         cardType: 'yellow',
         coachBonus: 6,
         fansBonus: 5,
@@ -2087,7 +2138,7 @@ function resolveDecisionCore(
   // ----------------------------------------------------
   // TRATAMENTO NÃO-BINÁRIO ESPECIAL 5: DIVIDIDA FIRME / RAÇA
   // ----------------------------------------------------
-  if (option.actionType === 'dividida_firme') {
+  if (option.actionType === 'dividida_firme' && option.successImpact !== 'goal' && option.successImpact !== 'assist') {
     const tackleRoll = Math.random() * 100;
     const cleanTackleCut = Math.max(35, Math.min(80, 60 - cardRiskMod));
 
@@ -2096,7 +2147,9 @@ function resolveDecisionCore(
         success: true,
         impact: 'great_play',
         title: '[RAÇA PURA!] CARRINHO LIMPO NA BOLA!',
-        text: `Entrada duríssima, mas 100% na bola! Você travou o contragolpe perigoso de ${oppDef} e o estádio inteiro veio abaixo cantando seu nome!`,
+        text:
+          option.successNarrative ||
+          `Entrada duríssima, mas 100% na bola! Você travou o contragolpe perigoso de ${oppDef} e o estádio inteiro veio abaixo cantando seu nome!`,
         cardType: 'none',
         fansBonus: 15,
         lockerRoomBonus: 10,
@@ -2110,7 +2163,9 @@ function resolveDecisionCore(
         success: false,
         impact: 'yellow_card',
         title: '[CARTÃO AMARELO] FALTA TÁTICA & CARTÃO',
-        text: `Você chegou firme demais para matar o contragolpe e cometeu falta dura em ${oppDef}. O árbitro aplicou o cartão amarelo tático necessário para estancar o perigo.`,
+        text:
+          option.failureNarrative ||
+          `Você chegou firme demais para matar o contragolpe e cometeu falta dura em ${oppDef}. O árbitro aplicou o cartão amarelo tático necessário para estancar o perigo.`,
         cardType: 'yellow',
         fansBonus: 8,
         lockerRoomBonus: 6,
@@ -2120,26 +2175,6 @@ function resolveDecisionCore(
         evaluation
       };
     }
-  }
-
-  // ----------------------------------------------------
-  // TRATAMENTO NÃO-BINÁRIO ESPECIAL 6: LIDERANÇA
-  // ----------------------------------------------------
-  if (option.actionType === 'lideranca') {
-    return {
-      success: true,
-      impact: 'lideranca',
-      title: '[LIDERANÇA] POSTURA DE CAPITÃO & COMANDO',
-      text: `Com frieza e discernimento de líder, você organizou a equipe, acalmou os companheiros mais exaltados e orientou a postura tática da equipe em campo.`,
-      cardType: 'none',
-      coachBonus: 9,
-      lockerRoomBonus: 12,
-      boardBonus: 5,
-      fansBonus: 4,
-      ratingDelta: +0.4,
-      tagSummary: ['Espírito de Liderança (+9% Treinador)', 'Respeito do Vestiário (+12%)'],
-      evaluation
-    };
   }
 
   // ----------------------------------------------------
@@ -2206,6 +2241,28 @@ function resolveDecisionCore(
   }
 
   // ----------------------------------------------------
+  // TRATAMENTO NÃO-BINÁRIO ESPECIAL 6: LIDERANÇA
+  // ----------------------------------------------------
+  if (option.actionType === 'lideranca') {
+    return {
+      success: true,
+      impact: 'lideranca',
+      title: '[LIDERANÇA] POSTURA DE CAPITÃO & COMANDO',
+      text:
+        option.successNarrative ||
+        `Com frieza e discernimento de líder, você organizou a equipe, acalmou os companheiros mais exaltados e orientou a postura tática da equipe em campo.`,
+      cardType: 'none',
+      coachBonus: 9,
+      lockerRoomBonus: 12,
+      boardBonus: 5,
+      fansBonus: 4,
+      ratingDelta: +0.4,
+      tagSummary: ['Espírito de Liderança (+9% Treinador)', 'Respeito do Vestiário (+12%)'],
+      evaluation
+    };
+  }
+
+  // ----------------------------------------------------
   // AÇÕES TÉCNICAS (FINALIZAÇÃO, PASSE, DRIBLE, CRUZAMENTO)
   // ----------------------------------------------------
   if (isSuccess) {
@@ -2222,7 +2279,7 @@ function resolveDecisionCore(
     const narrativeLower = (option.successNarrative || '').toLowerCase();
 
     const isGoalOutcome =
-      !isDefensiveAction &&
+      (!isDefensiveAction || option.successImpact === 'goal') &&
       (option.successImpact === 'goal' ||
         (option.successImpact === undefined &&
           (option.actionType === 'finalizacao' ||
@@ -2233,7 +2290,7 @@ function resolveDecisionCore(
             option.id.includes('curl'))));
 
     const isAssistOutcome =
-      !isDefensiveAction &&
+      (!isDefensiveAction || (option.actionType === 'desarme' && option.successImpact === 'assist')) &&
       (option.successImpact === 'assist' ||
         (option.successImpact === undefined &&
           !isGoalOutcome &&

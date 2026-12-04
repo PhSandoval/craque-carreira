@@ -13,6 +13,7 @@ import { createMemory } from './careerMemory';
 import { hasSeasonalHyperbaricUpgrade } from './economyAndContractService';
 import { getSquadHierarchy } from './squadHierarchyService';
 import { getEffectiveClubCoachName } from './backstageTwistsService';
+import { getNextMatchFixture } from './tournamentService';
 
 /**
  * SERVIÇO DE CALENDÁRIO SEMANAL & SISTEMA DE TREINAMENTO BASEADO EM RESULTADOS
@@ -938,8 +939,25 @@ export function executeWeeklyTrainingFocus(
   earnedRole = postTrainingHierarchy.naturalRole;
   earnedRoleLabel = postTrainingHierarchy.naturalRoleLabel;
 
+  // Alinha a fala do técnico ao papel real atribuído pós-treino
+  if (outcomeType === 'crit_success' || outcomeType === 'success') {
+    const statPhrase = focus.primaryStatLabel.toLowerCase();
+    if (earnedRole === 'start') {
+      coachFeedback = `"${coachName}: 'Ótima semana no CT! A evolução em ${statPhrase} foi clara e você garantiu presença no 11 inicial para a partida!' "`;
+    } else if (earnedRole === 'sub_60') {
+      coachFeedback = `"${coachName}: 'Excelente entrega em ${statPhrase}. A disputa é forte no grupo, mas você entra com moral aos 60 minutos para mudar o jogo!' "`;
+    } else if (earnedRole === 'sub_late') {
+      coachFeedback = `"${coachName}: 'Boa sessão em ${statPhrase}. Mantenha esse ritmo que você está no banco pronto para entrar na reta final!' "`;
+    } else if (earnedRole === 'rest_full') {
+      coachFeedback = `"${coachName}: 'Bom foco em ${statPhrase}, mas o DM recomendou preservar sua minutagem nesta rodada pelo desgaste.' "`;
+    } else {
+      coachFeedback = `"${coachName}: 'Boa dedicação em ${statPhrase} nos treinos. Siga evoluindo para ganhar minutos nas próximas rodadas.' "`;
+    }
+  }
+
   const result: WeeklyTrainingResult = {
     ...preliminaryResult,
+    coachFeedback,
     earnedRole,
     earnedRoleLabel,
   };
@@ -1012,7 +1030,14 @@ export function applyWeeklyPhysioRecovery(player: PlayerProfile): { updatedPlaye
  */
 export function getCleanWeeklyCalendar(player: PlayerProfile): CalendarWeekDay[] {
   const matchDay = player.currentMatchDay || 1;
-  const isCupWeek = [2, 5, 8, 9, 12, 14, 16, 18, 20, 23, 27, 29, 33, 35, 37].includes(matchDay);
+  const weekDay = player.currentWeekDay || 1;
+  let isCupWeek = false;
+  try {
+    const fx = getNextMatchFixture(player);
+    isCupWeek = fx.competitionType !== 'league';
+  } catch {
+    isCupWeek = false;
+  }
 
   return [
     {
@@ -1022,7 +1047,7 @@ export function getCleanWeeklyCalendar(player: PlayerProfile): CalendarWeekDay[]
       type: 'physio',
       icon: 'activity',
       description: 'Banheira de gelo, massagem miofascial e recuperação de fôlego após o último confronto.',
-      completed: true
+      completed: weekDay >= 2 || Boolean(player.weeklyPhysioDone)
     },
     {
       dayName: 'Terça-feira',
@@ -1031,7 +1056,7 @@ export function getCleanWeeklyCalendar(player: PlayerProfile): CalendarWeekDay[]
       type: 'training',
       icon: 'dumbbell',
       description: 'Trabalho de impulsão, força explosiva e potência física no centro de excelência.',
-      completed: true
+      completed: weekDay >= 2
     },
     {
       dayName: 'Quarta-feira',
@@ -1040,7 +1065,7 @@ export function getCleanWeeklyCalendar(player: PlayerProfile): CalendarWeekDay[]
       type: 'tactical',
       icon: 'target',
       description: 'Simulações de jogo reduzido, calibragem de passes e transições ofensivas rápidas.',
-      completed: true
+      completed: weekDay >= 3
     },
     {
       dayName: 'Quinta-feira',
@@ -1049,7 +1074,7 @@ export function getCleanWeeklyCalendar(player: PlayerProfile): CalendarWeekDay[]
       type: 'training',
       icon: 'target',
       description: 'Fundamentos da sua posição, movimentação sem bola e cobranças de bola parada.',
-      completed: player.weeklyTrainingDone || false
+      completed: Boolean(player.weeklyTrainingDone) || weekDay >= 4
     },
     {
       dayName: 'Sexta-feira',
@@ -1058,7 +1083,7 @@ export function getCleanWeeklyCalendar(player: PlayerProfile): CalendarWeekDay[]
       type: 'pre_match',
       icon: 'clipboard',
       description: 'Estudo das fragilidades táticas do adversário da rodada e ajustes de posicionamento.',
-      completed: false
+      completed: weekDay >= 4
     },
     {
       dayName: 'Fim de Semana',

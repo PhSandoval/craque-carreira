@@ -75,8 +75,18 @@ export const EventPopupModal: React.FC<EventPopupModalProps> = ({
 }) => {
   const meta = CATEGORY_ICONS[event.category] || CATEGORY_ICONS.welcome;
 
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onDismiss();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onDismiss]);
+
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-[65] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn"
       onClick={onDismiss}
     >

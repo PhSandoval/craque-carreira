@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { PlayerProfile, Club } from '../types';
 import { CLUBS, getTransferOffersForPlayer, WORLD_TRANSFERS_FEED } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
@@ -59,6 +59,19 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
     .filter((c): c is Club => Boolean(c && !c.isContinentalOnly && LEAGUES[c.leagueId]));
 
   const clubSignings = getSavedClubSignings();
+
+  useEffect(() => {
+    if (embedded) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [embedded, onClose]);
+
+  const validSeasonOfferClubs = offersClubNames
+    .map(name => CLUBS[name])
+    .filter((c): c is Club => Boolean(c));
 
   const cardContent = (
     <div
@@ -122,7 +135,7 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
             <div className="text-left sm:text-right bg-[#12151c]/70 p-3 rounded-xl border border-slate-800 shrink-0">
               <span className="text-[10px] font-bold text-slate-400 block">VALOR DE MERCADO</span>
               <span className="text-2xl font-black text-emerald-400 font-['Teko'] tracking-wider">
-                €{player.marketValueEur.toFixed(1)}M
+                €{(player.marketValueEur || 1.5).toFixed(1)}M
               </span>
             </div>
           </div>
@@ -177,20 +190,35 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
                         <span className="text-[10px] text-slate-400 block">{offer.targetClub.league}</span>
                         <span className="text-[10px] font-semibold text-emerald-400 block">{offer.expectedRoleLabel}</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (offer.type === 'loan' && onAcceptLoan) {
-                            onAcceptLoan(offer.targetClub.name);
-                          } else {
-                            onSelectTransferClub(offer.targetClub.name);
-                          }
-                          onClose();
-                        }}
-                        className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-[11px] transition-colors"
-                      >
-                        {offer.type === 'loan' ? 'Aceitar Empréstimo' : 'Aceitar Venda'}
-                      </button>
+                      {(() => {
+                        const isExpiredLoan = (player.contract?.yearsRemaining ?? 0) === 0 && offer.type === 'loan';
+                        return (
+                          <button
+                            type="button"
+                            disabled={isExpiredLoan}
+                            onClick={() => {
+                              if (isExpiredLoan) return;
+                              if (offer.type === 'loan' && onAcceptLoan) {
+                                onAcceptLoan(offer.targetClub.name);
+                              } else {
+                                onSelectTransferClub(offer.targetClub.name);
+                              }
+                              onClose();
+                            }}
+                            className={`w-full py-1.5 px-2.5 rounded-lg font-bold text-[11px] transition-colors ${
+                              isExpiredLoan
+                                ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                                : 'bg-emerald-500 hover:bg-emerald-400 text-black'
+                            }`}
+                          >
+                            {isExpiredLoan
+                              ? 'Contrato Expirado'
+                              : offer.type === 'loan'
+                              ? 'Aceitar Empréstimo'
+                              : 'Aceitar Venda'}
+                          </button>
+                        );
+                      })()}
                     </div>
                   ))}
                 </div>
@@ -245,15 +273,14 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
                   <Briefcase className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Propostas Oficiais na Mesa ({offersClubNames.length})</span>
+                  <span>Propostas Oficiais na Mesa ({validSeasonOfferClubs.length})</span>
                 </h3>
                 <span className="text-[11px] text-slate-400">Baseado no seu OVR ({player.ovr})</span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {offersClubNames.map(clubName => {
-                  const targetClub = CLUBS[clubName];
-                  if (!targetClub) return null;
+                {validSeasonOfferClubs.map(targetClub => {
+                  const clubName = targetClub.name;
                   const isCurrent = clubName === player.currentClub;
                   const offer = calculateContractOffer(targetClub, player, isCurrent);
 
@@ -478,8 +505,15 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
   if (embedded) return cardContent;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
-      {cardContent}
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md"
+    >
+      <div onClick={e => e.stopPropagation()} className="w-full max-w-3xl flex justify-center">
+        {cardContent}
+      </div>
     </div>
   );
 };

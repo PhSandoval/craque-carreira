@@ -330,6 +330,9 @@ function pickBestActor(
       const found = activePool.find(p => p.position === pos);
       if (found) return { name: found.name, position: found.position };
     }
+    if (preferredPositions.length === 1 && preferredPositions[0] === 'GOL') {
+      return { name: fallbackName, position: 'GOL' };
+    }
     const nonGk = activePool.find(p => p.position !== 'GOL');
     if (nonGk) return { name: nonGk.name, position: nonGk.position };
   }
@@ -1467,9 +1470,9 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
           id: 'opt4',
           label: 'Pressionar no corpo, roubar e bater pro gol!',
           description: 'Imposição física para roubar na quina da área e finalizar.',
-          actionType: 'dividida_firme',
+          actionType: 'finalizacao',
           primaryStat: 'physical',
-          secondaryStat: 'defense',
+          secondaryStat: 'finalization',
           risk: 'alto',
           contextFit: 'oportuna',
           tacticalInsight: 'Recuperação agressiva perto da meta adversária.',
@@ -2011,7 +2014,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
           tacticalInsight: 'Mão trocada amplia o alcance nos chutes colocados no ângulo.',
           successImpact: 'great_play',
           successNarrative: `DEFESA DE PLACA NO ÂNGULO! Mão trocada cirúrgica para tirar o golaço de ${keyOppName}!`,
-          failureNarrative: `A bola foi exatamente na gaveta de ${opponent.shortName}, impossível de alcançar!`
+          failureNarrative: `A bola de ${keyOppName} entrou no ângulo do seu gol, impossível de alcançar!`
         },
         {
           id: 'opt2',
@@ -2188,7 +2191,7 @@ const ZONE_SCENARIOS: ZoneScenarioBlueprint[] = [
           id: 'opt4',
           label: 'Cobrar firme mais um homem na barreira antes do apito!',
           description: 'Comandar o posicionamento defensivo para fechar completamente o ângulo.',
-          actionType: 'lideranca',
+          actionType: 'posicionamento',
           primaryStat: 'concentration',
           secondaryStat: 'positioning',
           risk: 'baixo',
@@ -2418,12 +2421,14 @@ export function createZoneAwareMoment(
   else if (effectivePitch.zoneId === 'attacking_box') preferredOppPos = ['ZAG', 'GOL', 'VOL'];
 
   const oppFromLineup = pickBestActor(lineups?.away, preferredOppPos, `craque do ${opponent.shortName}`);
-  const oppReal: RealPlayer | undefined =
-    awayRealPool.find(p => p.name === oppFromLineup.name) ||
-    awayRealPool.find(p => preferredOppPos.includes(p.position)) ||
-    awayRealPool[0];
+  const hasAwayLineup = Boolean(lineups?.away?.some(p => !p.isSubstituted && p.position !== 'GOL'));
+  const oppReal: RealPlayer | undefined = hasAwayLineup
+    ? awayRealPool.find(p => p.name === oppFromLineup.name)
+    : awayRealPool.find(p => p.name === oppFromLineup.name) ||
+      awayRealPool.find(p => preferredOppPos.includes(p.position)) ||
+      awayRealPool[0];
 
-  const keyOppName = oppReal ? oppReal.name : oppFromLineup.name;
+  const keyOppName = hasAwayLineup ? oppFromLineup.name : oppReal ? oppReal.name : oppFromLineup.name;
 
   const mateActor = pickBestActor(
     lineups?.home,

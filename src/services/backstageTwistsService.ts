@@ -7,6 +7,7 @@ import {
   PlayerProfile,
 } from '../types';
 import { CLUBS, findClub } from '../data/clubs';
+import { LEAGUES } from '../data/leagues';
 import { createMemory } from './careerMemory';
 import { getCoachPersonality } from './coachPersonalityService';
 import { createNarrativeArc } from './narrativeArcService';
@@ -245,25 +246,51 @@ export function evaluateWeeklyBackstageTwist(
   const flashEnd = injEnd + (canFlashOffer ? flashChance : 0);
 
   if (canFlashOffer && roll < flashEnd) {
-    const minPre = Math.max(45, (player.ovr || 70) - 8);
-    const maxPre = Math.min(99, (player.ovr || 70) + 12);
+    const ovr = player.ovr || 70;
+    const targetPrestige = ovr >= 85 ? 5 : ovr >= 78 ? 4 : ovr >= 71 ? 3 : ovr >= 64 ? 2 : 1;
+    const minPrestige = Math.max(1, targetPrestige - 1);
+    const maxPrestige = Math.min(5, targetPrestige + 1);
+    const isRivalClub = (a: Club, b: Club): boolean => {
+      const bName = b.name.toLowerCase();
+      const bShort = b.shortName.toLowerCase();
+      const aName = a.name.toLowerCase();
+      const aShort = a.shortName.toLowerCase();
+      return (
+        (a.rivalClubs || []).some(r => {
+          const rn = r.toLowerCase();
+          return rn === bName || rn === bShort;
+        }) ||
+        (b.rivalClubs || []).some(r => {
+          const rn = r.toLowerCase();
+          return rn === aName || rn === aShort;
+        })
+      );
+    };
     const uniqueClubs = Array.from(
       new Map(Object.values(CLUBS).map(c => [c.id, c])).values()
     );
     const pool = uniqueClubs.filter(
       c =>
         !c.isContinentalOnly &&
+        Boolean(LEAGUES[c.leagueId || '']) &&
+        c.id !== club.id &&
         c.name !== club.name &&
-        c.prestige >= minPre &&
-        c.prestige <= maxPre
+        !isRivalClub(club, c) &&
+        c.prestige >= minPrestige &&
+        c.prestige <= maxPrestige
     );
-    const rivalsFirst = pool.filter(
-      c => (club.rivalClubs || []).includes(c.name) || c.country !== club.country
-    );
-    const targetPool = rivalsFirst.length > 0 ? rivalsFirst : pool;
+    const foreignFirst = pool.filter(c => c.country !== club.country);
+    const targetPool = foreignFirst.length > 0 ? foreignFirst : pool;
     const targetClub =
-      targetPool[Math.abs(round * 17 + Math.round(player.ovr || 70)) % Math.max(1, targetPool.length)] ||
-      uniqueClubs.find(c => c.name !== club.name && !c.isContinentalOnly);
+      targetPool[Math.abs(round * 17 + Math.round(ovr)) % Math.max(1, targetPool.length)] ||
+      uniqueClubs.find(
+        c =>
+          c.id !== club.id &&
+          c.name !== club.name &&
+          !c.isContinentalOnly &&
+          Boolean(LEAGUES[c.leagueId || '']) &&
+          !isRivalClub(club, c)
+      );
 
     if (targetClub) {
       const oppId = `opp_flash_offer_${round}_${Date.now()}`;

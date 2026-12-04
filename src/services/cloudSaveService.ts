@@ -42,6 +42,12 @@ const WORLD_STORAGE_KEYS = [
   'craque_state_cup_results_v1'
 ];
 
+const EXPORT_WORLD_STORAGE_KEYS = [
+  ...WORLD_STORAGE_KEYS,
+  'craque_world_state_v2',
+  'craque_club_signings_v1'
+];
+
 export function compactSaveBundleForCloud(
   bundle: FullSaveBundle,
   maxBytes = 880_000
@@ -97,9 +103,13 @@ export function compactSaveBundleForCloud(
   throw new Error('Save excede o limite máximo suportado para sincronização na nuvem (880 KB).');
 }
 
-export function buildFullSaveBundle(player: PlayerProfile): FullSaveBundle {
+export function buildFullSaveBundle(
+  player: PlayerProfile,
+  includeWorldState = false
+): FullSaveBundle {
+  const keys = includeWorldState ? EXPORT_WORLD_STORAGE_KEYS : WORLD_STORAGE_KEYS;
   const worldStorage: Record<string, string | null> = {};
-  WORLD_STORAGE_KEYS.forEach(k => {
+  keys.forEach(k => {
     try {
       worldStorage[k] = localStorage.getItem(k);
     } catch {
@@ -121,8 +131,16 @@ function validatePlayerSaveShape(rawPlayer: any): void {
     typeof rawPlayer !== 'object' ||
     typeof rawPlayer.name !== 'string' ||
     !rawPlayer.name.trim() ||
+    typeof rawPlayer.surname !== 'string' ||
+    !rawPlayer.surname.trim() ||
     typeof rawPlayer.currentClub !== 'string' ||
     !rawPlayer.currentClub.trim() ||
+    typeof rawPlayer.ovr !== 'number' ||
+    !Number.isFinite(rawPlayer.ovr) ||
+    typeof rawPlayer.age !== 'number' ||
+    !Number.isFinite(rawPlayer.age) ||
+    typeof rawPlayer.energy !== 'number' ||
+    !Number.isFinite(rawPlayer.energy) ||
     !rawPlayer.attributes ||
     typeof rawPlayer.attributes !== 'object' ||
     !rawPlayer.relationships ||
@@ -143,7 +161,7 @@ export function restoreFullSaveBundle(bundle: FullSaveBundle): PlayerProfile {
   validatePlayerSaveShape(bundle.player);
   if (bundle.worldStorage && typeof bundle.worldStorage === 'object') {
     Object.entries(bundle.worldStorage).forEach(([k, val]) => {
-      if (!WORLD_STORAGE_KEYS.includes(k)) return;
+      if (!EXPORT_WORLD_STORAGE_KEYS.includes(k)) return;
       try {
         if (typeof val === 'string') {
           JSON.parse(val);
@@ -160,7 +178,7 @@ export function restoreFullSaveBundle(bundle: FullSaveBundle): PlayerProfile {
 }
 
 export function exportSaveToJsonString(player: PlayerProfile): string {
-  return JSON.stringify(buildFullSaveBundle(player), null, 2);
+  return JSON.stringify(buildFullSaveBundle(player, true), null, 2);
 }
 
 export function importSaveFromJsonString(raw: string): PlayerProfile {

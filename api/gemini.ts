@@ -50,9 +50,27 @@ function getLedger(): BudgetLedger {
   return memoryLedger;
 }
 
-function isRateLimited(ip: string): boolean {
+function pruneIpHits(windowStart: number): void {
+  if (ipHits.size <= 500) return;
+  for (const [key, hits] of ipHits.entries()) {
+    const valid = hits.filter(ts => ts > windowStart);
+    if (valid.length === 0) {
+      ipHits.delete(key);
+    } else {
+      ipHits.set(key, valid);
+    }
+  }
+  while (ipHits.size > 500) {
+    const firstKey = ipHits.keys().next().value;
+    if (firstKey === undefined) break;
+    ipHits.delete(firstKey);
+  }
+}
+
+function isRateLimitedMemory(ip: string): boolean {
   const now = Date.now();
   const windowStart = now - 60_000;
+  pruneIpHits(windowStart);
   const recent = (ipHits.get(ip) || []).filter(ts => ts > windowStart);
   if (recent.length >= MAX_CALLS_PER_MINUTE_PER_IP) {
     ipHits.set(ip, recent);
@@ -63,10 +81,95 @@ function isRateLimited(ip: string): boolean {
   return false;
 }
 
+async function redisPipeline(commands: Array<Array<string | number>>): Promise<any[] | null> {
+  const url = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+  const token = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  if (!url || !token) return null;
+  try {
+    const resp = await fetch(`${url}/pipeline`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(commands)
+    });
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    return Array.isArray(json) ? json : null;
+  } catch {
+    return null;
+  }
+}
+
+async function isRateLimited(ip: string): Promise<boolean> {
+  const minuteBucket = Math.floor(Date.now() / 60_000);
+  const key = `craque:rl:${ip}:${minuteBucket}`;
+  const res = await redisPipeline([
+    ['INCR', key],
+    ['EXPIRE', key, 70]
+  ]);
+  if (res && typeof res[0]?.result === 'number') {
+    return res[0].result > MAX_CALLS_PER_MINUTE_PER_IP;
+  }
+  return isRateLimitedMemory(ip);
+}
+
+async function readEffectiveLedger(): Promise<BudgetLedger> {
+  const mk = getCurrentMonthKey();
+  const key = `craque:budget:${mk}`;
+  const res = await redisPipeline([
+    ['HGETALL', key]
+  ]);
+  const rawList = res?.[0]?.result;
+  if (Array.isArray(rawList) && rawList.length > 0) {
+    const map: Record<string, string> = {};
+    for (let i = 0; i < rawList.length; i += 2) {
+      map[String(rawList[i])] = String(rawList[i + 1]);
+    }
+    return {
+      monthKey: mk,
+      spentUsd: Number(map.spentUsd || 0),
+      callsCount: Number(map.callsCount || 0),
+      inputTokens: Number(map.inputTokens || 0),
+      outputTokens: Number(map.outputTokens || 0)
+    };
+  }
+  return getLedger();
+}
+
+async function recordLedgerSpend(inTokens: number, outTokens: number, callCostUsd: number): Promise<BudgetLedger> {
+  const mem = getLedger();
+  mem.inputTokens += inTokens;
+  mem.outputTokens += outTokens;
+  mem.callsCount += 1;
+  mem.spentUsd += callCostUsd;
+
+  const mk = getCurrentMonthKey();
+  const key = `craque:budget:${mk}`;
+  const res = await redisPipeline([
+    ['HINCRBYFLOAT', key, 'spentUsd', callCostUsd],
+    ['HINCRBY', key, 'callsCount', 1],
+    ['HINCRBY', key, 'inputTokens', inTokens],
+    ['HINCRBY', key, 'outputTokens', outTokens],
+    ['EXPIRE', key, 60 * 60 * 24 * 45]
+  ]);
+  if (res && res[0]?.result !== undefined) {
+    return {
+      monthKey: mk,
+      spentUsd: Number(res[0].result || mem.spentUsd),
+      callsCount: Number(res[1]?.result || mem.callsCount),
+      inputTokens: Number(res[2]?.result || mem.inputTokens),
+      outputTokens: Number(res[3]?.result || mem.outputTokens)
+    };
+  }
+  return mem;
+}
+
 export default async function handler(req: any, res: any) {
   const serverKey = (process.env.GEMINI_API_KEY || '').trim();
   const monthlyBudgetUsd = Math.max(0.5, Number(process.env.GEMINI_MONTHLY_BUDGET_USD || '9.00'));
-  const ledger = getLedger();
+  const ledger = await readEffectiveLedger();
 
   // GET /api/gemini -> Status de saúde + saldo do teto mensal (nunca expõe a chave!)
   if (req.method === 'GET') {
@@ -132,8 +235,8 @@ export default async function handler(req: any, res: any) {
   }
 
   // Camada 3: Rate Limit por IP
-  const ip = String(req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
-  if (isRateLimited(ip)) {
+  const ip = String(req.headers?.['x-real-ip'] || req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+  if (await isRateLimited(ip)) {
     res.statusCode = 429;
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ ok: false, error: 'Rate limit exceeded' }));
@@ -166,22 +269,33 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
-    const upstream = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${serverKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature,
-            maxOutputTokens: 1600,
-            thinkingConfig: { thinkingBudget: 0 }
-          }
-        })
-      }
-    );
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    let upstream: Response;
+    try {
+      upstream = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': serverKey
+          },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature,
+              maxOutputTokens: 1600,
+              thinkingConfig: { thinkingBudget: 0 }
+            }
+          }),
+          signal: controller.signal
+        }
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!upstream.ok) {
       res.statusCode = upstream.status;
@@ -196,10 +310,7 @@ export default async function handler(req: any, res: any) {
     const outTokens = Number(usage.candidatesTokenCount || 350);
     const callCostUsd = (inTokens / 1_000_000) * INPUT_USD_PER_MILLION + (outTokens / 1_000_000) * OUTPUT_USD_PER_MILLION;
 
-    ledger.inputTokens += inTokens;
-    ledger.outputTokens += outTokens;
-    ledger.callsCount += 1;
-    ledger.spentUsd += callCostUsd;
+    const updatedLedger = await recordLedgerSpend(inTokens, outTokens, callCostUsd);
 
     const parts: any[] = raw?.candidates?.[0]?.content?.parts || [];
     const rawJsonText = parts
@@ -225,14 +336,14 @@ export default async function handler(req: any, res: any) {
       configured: true,
       data: parsed,
       budget: {
-        spentUsd: Number(ledger.spentUsd.toFixed(4)),
+        spentUsd: Number(updatedLedger.spentUsd.toFixed(4)),
         limitUsd: monthlyBudgetUsd,
-        callsCount: ledger.callsCount
+        callsCount: updatedLedger.callsCount
       }
     }));
-  } catch (err: any) {
+  } catch {
     res.statusCode = 500;
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ ok: false, error: err?.message || 'Internal proxy error' }));
+    res.end(JSON.stringify({ ok: false, error: 'Internal proxy error' }));
   }
 }

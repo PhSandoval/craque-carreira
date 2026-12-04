@@ -2,6 +2,7 @@ import { Club, LeagueStanding, PlayerProfile } from '../types';
 import { CLUBS, ensureCompleteClubSquad } from '../data/clubs';
 import { LEAGUES } from '../data/leagues';
 import { applyRealSquad2026ToClub } from '../data/realSquads2026';
+import { resetAppliedClubSigningsTracking } from './clubTransferAIService';
 import {
   SUPPLEMENTAL_LEAGUE_TABLES,
   CONTINENTAL_ONLY_CLUBS,
@@ -139,6 +140,37 @@ function pseudoHash(str: string): number {
 }
 
 let supplementalHydrated = false;
+let baselineClubsSnapshot: Record<string, Club> | null = null;
+
+function cloneClubsRegistryPreservingRefs(source: Record<string, Club>): Record<string, Club> {
+  const byIdentity = new Map<Club, Club>();
+  const out: Record<string, Club> = {};
+  for (const [k, v] of Object.entries(source)) {
+    if (!v) continue;
+    let copy = byIdentity.get(v);
+    if (!copy) {
+      copy = structuredClone(v);
+      byIdentity.set(v, copy);
+    }
+    out[k] = copy;
+  }
+  return out;
+}
+
+export function resetClubsMemoryToBaseline(): void {
+  ensureSupplementalClubsHydrated();
+  if (baselineClubsSnapshot) {
+    const restored = cloneClubsRegistryPreservingRefs(baselineClubsSnapshot);
+    const registry = CLUBS as Record<string, Club>;
+    for (const k of Object.keys(registry)) {
+      if (!(k in restored)) {
+        delete registry[k];
+      }
+    }
+    Object.assign(registry, restored);
+  }
+  resetAppliedClubSigningsTracking();
+}
 
 /**
  * Hidrata preguiçosamente todos os clubes complementares das 24 ligas (1ª e 2ª divisões)
@@ -256,6 +288,9 @@ export function ensureSupplementalClubsHydrated(): void {
   }
 
   Object.values(CLUBS).forEach(ensureCompleteClubSquad);
+  if (!baselineClubsSnapshot) {
+    baselineClubsSnapshot = cloneClubsRegistryPreservingRefs(CLUBS as Record<string, Club>);
+  }
 }
 
 /**
@@ -536,6 +571,7 @@ export function getCompletedLeagueRoundsForPlayer(
   player: PlayerProfile,
   extraRound?: number
 ): number {
+  if (player.isOffseasonWindow) return 0;
   if ((player.currentMatchDay || 1) > 38) return 38;
   const seasonYear = player.seasonYear || 2026;
   const allSeasonEntries = (player.matchHistory || []).filter(m => m.seasonYear === seasonYear);
@@ -647,11 +683,16 @@ function buildPlayerLeagueMatchesMap(
   }
 
   const leagueHistory = (player.matchHistory || [])
-    .filter(m => m.seasonYear === seasonYear && m.competitionType === 'league')
+    .filter(
+      m =>
+        m.seasonYear === seasonYear &&
+        m.competitionType === 'league' &&
+        (!m.clubId || m.clubId === playerClub.id)
+    )
     .sort((a, b) => a.round - b.round);
 
   leagueHistory.forEach((entry, idx) => {
-    if (entry.skippedReason) return;
+    if (entry.skippedReason && !entry.clubId) return;
     const leagueRound = entry.leagueRoundNumber || idx + 1;
     const oppClub = resolveClubByIdOrName(entry.opponentClubId) || resolveClubByIdOrName(entry.opponentName);
     const opponentId = oppClub?.id || entry.opponentClubId || '';
@@ -670,7 +711,7 @@ function buildPlayerLeagueMatchesMap(
       const pGoals = Math.max(0, entry.playerTeamScore || 0);
       const userGoals = Math.min(pGoals, Math.max(0, entry.goals || 0));
       for (let g = 0; g < userGoals; g++) {
-        playerTeamScorers.push({ name: `${player.name} "${player.surname}"`, minute: Math.min(89, 15 + g * 21) });
+        playerTeamScorers.push({ name: `${player.name} ${player.surname}`, minute: Math.min(89, 15 + g * 21) });
       }
       if (pGoals > userGoals) {
         const extra = generateScorersForClub(
@@ -762,12 +803,13 @@ export function syncActiveLeaguesUpToRound(
   }
 
   const hasSeasonHistory = (player.matchHistory || []).some(m => m.seasonYear === seasonYear);
-  const completedLeagueRounds =
-    (player.currentMatchDay || 1) > 38
-      ? 38
-      : hasSeasonHistory
-      ? getCompletedLeagueRoundsForPlayer(player, playerMatchResult?.round)
-      : Math.max(targetRound, playerMatchResult?.round || 0);
+  const completedLeagueRounds = player.isOffseasonWindow
+    ? 0
+    : (player.currentMatchDay || 1) > 38
+    ? 38
+    : hasSeasonHistory
+    ? getCompletedLeagueRoundsForPlayer(player, playerMatchResult?.round)
+    : Math.max(targetRound, playerMatchResult?.round || 0);
 
   const { matches: userMatchesMap, hash: userMatchesHash } = buildPlayerLeagueMatchesMap(
     player,
@@ -812,7 +854,21 @@ export function syncActiveLeaguesUpToRound(
         const userIdx = roundFixtures.findIndex(
           f => f.homeClubId === currentClubObj.id || f.awayClubId === currentClubObj.id
         );
-        if (userIdx !== -1) {
+        if (userIdx === -1 && userMatch.opponentId) {
+          // Liga ímpar (ex: Saudi Pro / Super Lig): usuário folgaria na tabela base — encaixa sua partida real
+          const desiredUserHome = userMatch.isHome ?? true;
+          const oppIdx = roundFixtures.findIndex(
+            f => f.homeClubId === userMatch.opponentId || f.awayClubId === userMatch.opponentId
+          );
+          if (oppIdx !== -1) {
+            roundFixtures.splice(oppIdx, 1);
+          }
+          roundFixtures.push({
+            round: nextRound,
+            homeClubId: desiredUserHome ? currentClubObj.id : userMatch.opponentId,
+            awayClubId: desiredUserHome ? userMatch.opponentId : currentClubObj.id
+          });
+        } else if (userIdx !== -1) {
           const cur = roundFixtures[userIdx];
           const curOppId = cur.homeClubId === currentClubObj.id ? cur.awayClubId : cur.homeClubId;
           const desiredUserHome = userMatch.isHome ?? (cur.homeClubId === currentClubObj.id);
@@ -1045,7 +1101,9 @@ export function recordStateCupPlayerMatch(
     const filtered = list.filter(m => m.seasonYear === seasonYear && m.round !== round);
     filtered.push({ seasonYear, round, homeClubId, awayClubId, homeScore, awayScore });
     localStorage.setItem(STATE_CUP_RESULTS_KEY, JSON.stringify(filtered));
-  } catch {}
+  } catch (err) {
+    console.warn('[SyncLeague] Falha ao gravar resultado do estadual:', err);
+  }
 }
 
 /**
@@ -1065,16 +1123,33 @@ export function getStateCupStandings(player: PlayerProfile): {
   const shortName = comps.stateCupShort || 'Estadual';
   const seasonYear = player.seasonYear || 2026;
 
-  const participants = getBrazilStateCupParticipants(currentClub, Object.values(CLUBS), true, 8).slice(0, 8);
-  const completedRounds = Math.min(5, Math.max(0, (player.currentMatchDay || 1) - 1));
-
   let playerMatches: StoredStateCupMatch[] = [];
   try {
     const raw = localStorage.getItem(STATE_CUP_RESULTS_KEY);
     if (raw) {
       playerMatches = (JSON.parse(raw) as StoredStateCupMatch[]).filter(m => m.seasonYear === seasonYear);
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[SyncLeague] Falha ao ler resultados do estadual:', err);
+  }
+
+  const baseParticipants = getBrazilStateCupParticipants(currentClub, Object.values(CLUBS), true, 8).slice(0, 8);
+  const participantIds = new Set(baseParticipants.map(c => c.id));
+  const participants = [...baseParticipants];
+  playerMatches.forEach(m => {
+    [m.homeClubId, m.awayClubId].forEach(cid => {
+      if (!cid || participantIds.has(cid)) return;
+      const found = resolveClubByIdOrName(cid);
+      if (found) {
+        participantIds.add(found.id);
+        participants.push(found);
+      }
+    });
+  });
+
+  const completedRounds = player.isOffseasonWindow
+    ? 0
+    : Math.min(5, Math.max(0, (player.currentMatchDay || 1) - 1));
 
   const map: Record<string, StoredLeagueStanding> = {};
   participants.forEach((c, idx) => {
@@ -1095,7 +1170,7 @@ export function getStateCupStandings(player: PlayerProfile): {
     };
   });
 
-  let rot = participants.map(p => p.id);
+  const allIds = participants.map(p => p.id);
   for (let r = 1; r <= completedRounds; r++) {
     const usedInRound = new Set<string>();
     const userMatch = playerMatches.find(m => m.round === r);
@@ -1124,28 +1199,28 @@ export function getStateCupStandings(player: PlayerProfile): {
       }
     }
 
-    const n = rot.length;
-    for (let i = 0; i < n / 2; i++) {
-      const hId = rot[i];
-      const aId = rot[n - 1 - i];
-      if (usedInRound.has(hId) || usedInRound.has(aId)) continue;
-      const hClub = participants.find(p => p.id === hId)!;
-      const aClub = participants.find(p => p.id === aId)!;
-      const sim = simulateMatchScore(hClub, aClub, seasonYear, r + 50);
+    // Pareia todos os clubes restantes da rodada após extrair o confronto do usuário (ninguém fica sem jogo em duelos extras)
+    const remainingIds = allIds.filter(id => !usedInRound.has(id));
+    if (remainingIds.length > 2) {
+      const shift = (r - 1) % remainingIds.length;
+      const rotatedRemaining = [...remainingIds.slice(shift), ...remainingIds.slice(0, shift)];
+      for (let i = 0; i + 1 < rotatedRemaining.length; i += 2) {
+        const hId = rotatedRemaining[i];
+        const aId = rotatedRemaining[i + 1];
+        const hClub = participants.find(p => p.id === hId);
+        const aClub = participants.find(p => p.id === aId);
+        if (!hClub || !aClub) continue;
+        const sim = simulateMatchScore(hClub, aClub, seasonYear, r + 50);
 
-      const hs = map[hId];
-      const as = map[aId];
-      hs.played += 1; hs.goalsFor += sim.homeScore; hs.goalsAgainst += sim.awayScore; hs.goalDifference = hs.goalsFor - hs.goalsAgainst;
-      as.played += 1; as.goalsFor += sim.awayScore; as.goalsAgainst += sim.homeScore; as.goalDifference = as.goalsFor - as.goalsAgainst;
-      if (sim.homeScore > sim.awayScore) { hs.won += 1; hs.points += 3; hs.form.push('V'); as.lost += 1; as.form.push('D'); }
-      else if (sim.homeScore === sim.awayScore) { hs.drawn += 1; hs.points += 1; as.drawn += 1; as.points += 1; hs.form.push('E'); as.form.push('E'); }
-      else { as.won += 1; as.points += 3; as.form.push('V'); hs.lost += 1; hs.form.push('D'); }
+        const hs = map[hId];
+        const as = map[aId];
+        hs.played += 1; hs.goalsFor += sim.homeScore; hs.goalsAgainst += sim.awayScore; hs.goalDifference = hs.goalsFor - hs.goalsAgainst;
+        as.played += 1; as.goalsFor += sim.awayScore; as.goalsAgainst += sim.homeScore; as.goalDifference = as.goalsFor - as.goalsAgainst;
+        if (sim.homeScore > sim.awayScore) { hs.won += 1; hs.points += 3; hs.form.push('V'); as.lost += 1; as.form.push('D'); }
+        else if (sim.homeScore === sim.awayScore) { hs.drawn += 1; hs.points += 1; as.drawn += 1; as.points += 1; hs.form.push('E'); as.form.push('E'); }
+        else { as.won += 1; as.points += 3; as.form.push('V'); hs.lost += 1; hs.form.push('D'); }
+      }
     }
-
-    const fixed = rot[0];
-    const rest = rot.slice(1);
-    rest.unshift(rest.pop()!);
-    rot = [fixed, ...rest];
   }
 
   return {
@@ -1217,13 +1292,15 @@ export function getLeagueTopScorersAndAssists(
     return candidates[Math.abs(seed) % candidates.length]?.name;
   };
 
-  const userFullName = player ? `${player.name} ${player.surname}`.toLowerCase() : '';
-  const userSurname = player ? player.surname.toLowerCase() : '';
+  const normActor = (s: string) => s.replace(/"/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const userFullName = player ? normActor(`${player.name} ${player.surname}`) : '';
+  const userSurname = player ? normActor(player.surname) : '';
+  const userKnownName = player?.knownName ? normActor(player.knownName) : '';
 
   const isUserNameMatch = (candidateName: string, clubId: string): boolean => {
     if (!player || !userClub || clubId !== userClub.id) return false;
-    const lower = candidateName.trim().toLowerCase();
-    return lower === userFullName || lower === userSurname;
+    const lower = normActor(candidateName);
+    return lower === userFullName || lower === userSurname || (Boolean(userKnownName) && lower === userKnownName);
   };
 
   const roundMatchesMap: Record<string, MatchScoreResult[]> = (leagueState?.roundMatches as any) || {};
@@ -1272,18 +1349,24 @@ export function getLeagueTopScorersAndAssists(
     });
   });
 
-  // Reconcilia estatísticas totais da temporada do jogador se pertencer a esta liga
+  // Reconcilia estatísticas APENAS da liga nacional do jogador (nunca soma estadual/copas/seleção)
   if (player && userClub && normalizeLeagueId(userClub.leagueId) === normLeagueId) {
-    const g = player.currentSeasonStats?.goals || 0;
-    const a = player.currentSeasonStats?.assists || 0;
-    if (g > 0 || a > 0 || playerMap['__USER__']) {
+    const leagueEntries = (player.matchHistory || []).filter(
+      m =>
+        m.seasonYear === seasonYear &&
+        m.competitionType === 'league' &&
+        (!m.clubId || m.clubId === userClub.id)
+    );
+    const leagueGoals = leagueEntries.reduce((sum, m) => sum + (m.goals || 0), 0);
+    const leagueAssists = leagueEntries.reduce((sum, m) => sum + (m.assists || 0), 0);
+    if (leagueGoals > 0 || leagueAssists > 0 || playerMap['__USER__']) {
       playerMap['__USER__'] = {
         playerName: `${player.name} "${player.surname}"`,
         clubId: userClub.id,
         clubName: userClub.name,
         shortName: userClub.shortName,
-        goals: Math.max(g, playerMap['__USER__']?.goals || 0),
-        assists: Math.max(a, playerMap['__USER__']?.assists || 0),
+        goals: Math.max(leagueGoals, playerMap['__USER__']?.goals || 0),
+        assists: Math.max(leagueAssists, playerMap['__USER__']?.assists || 0),
         isUser: true
       };
     }

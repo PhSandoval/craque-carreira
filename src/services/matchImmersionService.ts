@@ -130,10 +130,15 @@ export function getMomentFieldContext(
     allies[0];
 
   const rivals = awayLineup.filter(p => !p.isSubstituted && p.position !== 'GOL');
+  const keyOppNeedle = moment.keyOpponentPlayer?.name?.trim().toLowerCase() || '';
   const marker =
-    player.position === 'GOL'
+    (keyOppNeedle
+      ? rivals.find(p => p.name.toLowerCase() === keyOppNeedle) ||
+        rivals.find(p => p.name.toLowerCase().includes(keyOppNeedle) || keyOppNeedle.includes(p.name.toLowerCase()))
+      : undefined) ||
+    (player.position === 'GOL'
       ? rivals.find(p => ['CA', 'PE', 'PD', 'MEI'].includes(p.position)) || rivals[0]
-      : rivals.find(p => ['ZAG', 'VOL', 'LD', 'LE'].includes(p.position)) || rivals[0];
+      : rivals.find(p => ['ZAG', 'VOL', 'LD', 'LE'].includes(p.position)) || rivals[0]);
   const oppGk =
     awayLineup.find(p => !p.isSubstituted && p.position === 'GOL') ||
     awayLineup.find(p => p.position === 'GOL') ||

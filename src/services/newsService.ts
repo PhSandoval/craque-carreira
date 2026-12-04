@@ -1,5 +1,5 @@
 import { PlayerProfile, Club, MatchOutcome, NewsArticle } from '../types';
-import { CLUBS } from '../data/clubs';
+import { CLUBS, findClub } from '../data/clubs';
 import { getPositionShortRole } from '../utils/playerDisplay';
 import { getEffectiveClubCoachName } from './backstageTwistsService';
 
@@ -33,8 +33,12 @@ export function generateMatchNewsArticle(
   const isLoss = outcome.score.playerTeam < outcome.score.opponentTeam;
   const scored = outcome.playerStats.goals > 0;
   const assists = outcome.playerStats.assists > 0;
+  const goalsCount = outcome.playerStats.goals;
+  const isMotm = Boolean(outcome.motm?.isUser);
+  const seasonYear = player.seasonYear || 2026;
   const oppName = opponent.shortName || opponent.name;
-  const playerClubObj = CLUBS[player.currentClub] || CLUBS['Grêmio Novorizontino'];
+  const playerClubObj = findClub(player.currentClub) || CLUBS['Grêmio Novorizontino'];
+  const clubLabel = playerClubObj?.shortName || player.currentClub;
   const coachName = getEffectiveClubCoachName(player, playerClubObj);
 
   const outletObj = OUTLETS[Math.floor(Math.random() * OUTLETS.length)];
@@ -45,15 +49,17 @@ export function generateMatchNewsArticle(
   let fanComment = '';
   let coachQuote = '';
 
-  if (outcome.playerStats.goals >= 2) {
-    headline = `DOBLETE DE ${player.surname.toUpperCase()}! Camisa #${player.number} comanda goleada do ${player.currentClub} contra o ${oppName}`;
-    snippet = `Em noite inspirada no estádio, o jovem ${player.name} "${player.surname}" destruiu o sistema defensivo do ${oppName} marcando 2 gols e recebendo nota ${outcome.playerStats.rating.toFixed(1)}. O atleta de ${player.age} anos foi eleito o craque da partida com sobras.`;
-    fanComment = `Que atuação absurda do ${player.surname}! Jogou como veterano, fez dois gols de placa e ainda chamou a responsabilidade. Fenômeno!`;
-    coachQuote = `"O ${player.surname} tem uma maturidade fora da curva para a idade dele. Hoje ele decidiu o jogo no talento e na disciplina." - disse o técnico ${coachName}.`;
+  if (goalsCount >= 2) {
+    const featLabel = goalsCount >= 3 ? `HAT-TRICK (${goalsCount} GOLS)` : 'DOBLETE';
+    const resultWord = isWin ? 'vitória' : isLoss ? 'reveses em jogo movimentado' : 'empate frenético';
+    headline = `${featLabel} DE ${player.surname.toUpperCase()}! Camisa #${player.number} comanda o ${clubLabel} contra o ${oppName}`;
+    snippet = `Em noite inspirada, ${player.name} "${player.surname}" balançou as redes ${goalsCount} vezes no ${resultWord} (${outcome.score.playerTeam}x${outcome.score.opponentTeam}) contra o ${oppName}, recebendo nota ${outcome.playerStats.rating.toFixed(1)}${isMotm ? ' e sendo eleito o craque da partida' : ''}.`;
+    fanComment = `Que atuação absurda do ${player.surname}! Meteu ${goalsCount} gols e ainda chamou a responsabilidade pelo ${clubLabel}!`;
+    coachQuote = `"O ${player.surname} tem uma maturidade fora da curva para a idade dele. Hoje ele decidiu no talento e na disciplina." - disse ${coachName}.`;
   } else if (scored && isWin) {
-    headline = `Brilha a joia! ${player.surname} estufa as redes e garante vitória do ${player.currentClub} sobre o ${oppName}`;
-    snippet = `Com oportunismo e pontaria afiada, ${player.surname} balançou as redes na vitória por ${outcome.score.playerTeam} a ${outcome.score.opponentTeam} diante do ${oppName}. O gol consolida o momento positivo do camisa #${player.number} na temporada 2026.`;
-    fanComment = `Menino iluminado! Mais um gol de ${player.surname} com a camisa do ${player.currentClub}. A torcida já tem o seu novo xodó!`;
+    headline = `Brilha a joia! ${player.surname} estufa as redes e garante vitória do ${clubLabel} sobre o ${oppName}`;
+    snippet = `Com oportunismo e pontaria afiada, ${player.surname} balançou as redes na vitória por ${outcome.score.playerTeam} a ${outcome.score.opponentTeam} diante do ${oppName}. O gol consolida o momento positivo do camisa #${player.number} na temporada ${seasonYear}.`;
+    fanComment = `Menino iluminado! Mais um gol de ${player.surname} com a camisa do ${clubLabel}. A torcida já tem o seu novo xodó!`;
     coachQuote = `"A dedicação dele nos treinos durante a semana se refletiu dentro de campo hoje. Vitória merecida e importante para a tabela."`;
   } else if (assists && isWin) {
     const roleStr = getPositionShortRole(player.position);
@@ -87,7 +93,7 @@ export function generateMatchNewsArticle(
     id: `news_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
     round: player.currentMatchDay,
     matchDay: player.currentMatchDay,
-    dateStr: `Rodada ${player.currentMatchDay} • Temporada 2026`,
+    dateStr: `Rodada ${player.currentMatchDay} • Temporada ${seasonYear}`,
     outlet: outletObj.name,
     badgeColor: outletObj.badgeColor,
     category: 'match',
@@ -135,6 +141,11 @@ export function getOrInitNewsFeed(player: PlayerProfile): NewsArticle[] {
   const feed: NewsArticle[] = [];
   const gamesPlayed = player.currentSeasonStats?.games || 0;
   const goals = player.currentSeasonStats?.goals || 0;
+  const seasonYear = player.seasonYear || 2026;
+  const clubObj = findClub(player.currentClub);
+  const leagueName = clubObj.league || 'Campeonato Nacional';
+  const coachName = getEffectiveClubCoachName(player, clubObj);
+  const marketVal = typeof player.marketValueEur === 'number' && Number.isFinite(player.marketValueEur) ? player.marketValueEur : 1.5;
 
   // Se já jogou partidas, gera as matérias reais de cada rodada
   if (gamesPlayed > 0) {
@@ -142,17 +153,17 @@ export function getOrInitNewsFeed(player: PlayerProfile): NewsArticle[] {
       id: 'news_round_recent',
       round: player.currentMatchDay,
       matchDay: player.currentMatchDay,
-      dateStr: `Rodada ${player.currentMatchDay} • Brasileirão Série B`,
+      dateStr: `Rodada ${player.currentMatchDay} • ${leagueName}`,
       outlet: 'ge.globo',
       badgeColor: 'text-emerald-400 border-emerald-800 bg-emerald-950/60',
       category: 'match',
       categoryLabel: 'Análise da Rodada',
-      headline: `Raio-X de ${player.surname}: Joia do ${player.currentClub} soma ${goals} gols e lidera ofensiva da equipe`,
-      snippet: `Com ${gamesPlayed} partidas disputadas na temporada 2026 e ${goals} gol(s) anotado(s), o jovem camisa #${player.number} de ${player.age} anos vem se consolidando como a principal referência técnica sob o comando de Eduardo Baptista.`,
+      headline: `Raio-X de ${player.surname}: Destaque do ${player.currentClub} soma ${goals} gol(s) na campanha`,
+      snippet: `Com ${gamesPlayed} partidas disputadas na temporada ${seasonYear} e ${goals} gol(s) anotado(s), o camisa #${player.number} de ${player.age} anos vem ganhando espaço sob o comando de ${coachName}.`,
       socialMediaPost: {
         author: 'Central do Futebol',
         handle: '@central_futebol',
-        text: `O garoto ${player.surname} tá jogando muita bola pelo ${player.currentClub}. Com ${goals} gols na temporada, já começa a despertar sondagens dos gigantes da Série A!`,
+        text: `${player.surname} tá jogando muita bola pelo ${player.currentClub}. Com ${goals} gols na temporada ${seasonYear}, atrai atenção no mercado!`,
         likes: '12.4k',
         comments: '342'
       },
@@ -169,12 +180,12 @@ export function getOrInitNewsFeed(player: PlayerProfile): NewsArticle[] {
     badgeColor: 'text-amber-400 border-amber-800 bg-amber-950/60',
     category: 'transfer',
     categoryLabel: 'Mercado da Bola',
-    headline: `Clubes da Série A monitoram ${player.name} "${player.surname}" no ${player.currentClub}`,
-    snippet: `Com valor de mercado estimado em €${player.marketValueEur.toFixed(1)}M, scouts de grandes clubes nacionais e internacionais vêm enviando analistas aos jogos do ${player.currentClub} para acompanhar a movimentação do camisa #${player.number}.`,
+    headline: `Olheiros acompanham ${player.name} "${player.surname}" no ${player.currentClub}`,
+    snippet: `Com valor de mercado estimado em €${marketVal.toFixed(1)}M, scouts de clubes nacionais e internacionais vêm acompanhando a movimentação do camisa #${player.number}.`,
     socialMediaPost: {
-      author: 'Scout Brasileiro',
-      handle: '@scout_br',
-      text: `Olho vivo no ${player.surname}! O mapa de calor dele mostra altíssima inteligência tática entrelinhas. Não deve demorar para receber propostas formais na janela de fim de ano.`,
+      author: 'Scout de Mercado',
+      handle: '@scout_mercado',
+      text: `Olho vivo no ${player.surname}! O mapa de movimentação dele mostra ótima leitura tática para a janela.`,
       likes: '8.7k',
       comments: '185'
     }
@@ -184,17 +195,17 @@ export function getOrInitNewsFeed(player: PlayerProfile): NewsArticle[] {
   feed.push({
     id: 'news_debut',
     round: 1,
-    dateStr: `Temporada 2026 • Início da Carreira`,
+    dateStr: `Temporada ${seasonYear} • Início da Carreira`,
     outlet: 'TNT Sports',
     badgeColor: 'text-sky-400 border-sky-800 bg-sky-950/60',
     category: 'milestone',
     categoryLabel: 'Estreia Profissional',
-    headline: `Assinatura de Craque: ${player.name} assina contrato profissional e veste a #10 do ${player.currentClub}`,
-    snippet: `Aos ${player.age} anos, a promessa foi oficializada como atleta profissional do ${player.currentClub}. Com estilo arrojado e grande refino técnico, a comissão técnica aposta alto no talento do jovem para a temporada.`,
+    headline: `Assinatura Profissional: ${player.name} fecha vínculo e veste a #${player.number} do ${player.currentClub}`,
+    snippet: `Aos ${player.age} anos, o atleta foi apresentado oficialmente no ${player.currentClub} sob comando de ${coachName} para a disputa da ${leagueName}.`,
     socialMediaPost: {
-      author: 'Voz do Torcedor',
-      handle: '@torcida_gremio',
-      text: `Bem-vindo aos profissionais, ${player.surname}! Honre o manto e vá pra cima da zaga adversária!`,
+      author: 'Voz da Arquibancada',
+      handle: `@torcida_${(clubObj.shortName || 'clube').toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+      text: `Bem-vindo ao elenco, ${player.surname}! Honre o manto e faça história com a #${player.number}!`,
       likes: '5.2k',
       comments: '94'
     }

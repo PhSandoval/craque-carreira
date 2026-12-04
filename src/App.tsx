@@ -27,11 +27,14 @@ import { advanceInjuryRound } from './services/injuryAndMedicalService';
 import {
   syncActiveLeaguesUpToRound,
   recordStateCupPlayerMatch,
+  getStateCupStandings,
   resetLeagueSimulationState,
+  resetClubsMemoryToBaseline,
   getSynchronizedLeagueStandings,
   ensureSupplementalClubsHydrated,
   getCompletedLeagueRoundsForPlayer
 } from './services/syncLeagueSimulationService';
+import { applySavedClubSigningsToClubs, clearClubSigningsStorage } from './services/clubTransferAIService';
 import { generateRandomCareerOpportunity } from './services/dynamicCareerEngine';
 import { calculatePlayerYearlyProgression, checkPositionTransitionOpportunity, PositionTransitionRecommendation } from './services/playerAgingService';
 import { applyWorldStateToClubs, simulateWorldSeasonAdvance } from './services/worldSimulationService';
@@ -60,6 +63,8 @@ export const App: React.FC = () => {
   const [player, setPlayer] = useState<PlayerProfile | null>(() => {
     try {
       ensureSupplementalClubsHydrated();
+      applyWorldStateToClubs();
+      applySavedClubSigningsToClubs();
       // Limpa versões legadas de teste para garantir nova carreira limpa
       localStorage.removeItem('craque_carreira_player_v1');
       localStorage.removeItem('craque_carreira_player_v2');
@@ -160,9 +165,25 @@ export const App: React.FC = () => {
   const [cloudUser, setCloudUser] = useState<CloudUserInfo | null>(null);
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
   const advancingToMatchRef = useRef(false);
+  const dayCheckInFlightRef = useRef(false);
+  const careerGenerationRef = useRef(0);
+  const skipNextCloudUploadRef = useRef(false);
+  const playerRef = useRef<PlayerProfile | null>(player);
+  playerRef.current = player;
   const prevPlayerRef = useRef<PlayerProfile | null>(player);
   const hasLocalChangesSinceSyncRef = useRef(false);
   const cloudConflictCheckedUidRef = useRef<string | null>(null);
+  const popupHandlersRef = useRef<{
+    onTransfer: (clubName: string) => void;
+    onLoan: (clubName: string) => void;
+    onSimulateSkip: () => void;
+    onStartMatch: () => void;
+  }>({
+    onTransfer: () => {},
+    onLoan: () => {},
+    onSimulateSkip: () => {},
+    onStartMatch: () => {},
+  });
 
   const enqueuePopup = (event: CareerPopupEvent) => {
     setPopupQueue(prev => [...prev, event]);
@@ -171,11 +192,6 @@ export const App: React.FC = () => {
   const dismissCurrentPopup = () => {
     setPopupQueue(prev => prev.slice(1));
   };
-
-  // Inicializa o estado persistido do mundo (idades de adversários, regens e transferências anteriores)
-  useEffect(() => {
-    applyWorldStateToClubs();
-  }, []);
 
   // Observa sessão Firebase Auth apenas quando configurado (carrega SDK dinamicamente)
   useEffect(() => {
@@ -208,38 +224,47 @@ export const App: React.FC = () => {
       .then(async mod => {
         const meta = await mod.getCloudSaveMetadata(uid);
         if (cancelled) return;
-        const currentLocal = prevPlayerRef.current;
-        const cloudAhead =
+        const currentLocal = playerRef.current;
+        const cloudExistsForEmptyDevice = Boolean(meta && !currentLocal);
+        const cloudAhead = Boolean(
           meta &&
-          currentLocal &&
-          (meta.seasonYear > currentLocal.seasonYear ||
-            (meta.seasonYear === currentLocal.seasonYear &&
-              meta.currentMatchDay > currentLocal.currentMatchDay));
+            currentLocal &&
+            (meta.seasonYear > currentLocal.seasonYear ||
+              (meta.seasonYear === currentLocal.seasonYear &&
+                meta.currentMatchDay > currentLocal.currentMatchDay))
+        );
 
-        if (cloudAhead && meta) {
+        if ((cloudAhead || cloudExistsForEmptyDevice) && meta) {
           enqueuePopup({
             id: `popup_cloud_conflict_${uid}_${Date.now()}`,
             category: 'welcome',
-            badge: 'Save na Nuvem Mais Avançado',
+            badge: cloudExistsForEmptyDevice ? 'Save Encontrado na Nuvem' : 'Save na Nuvem Mais Avançado',
             title: `Carreira encontrada na nuvem (${meta.seasonYear} • R${meta.currentMatchDay})`,
             subtitle: `${meta.playerName} • ${meta.club} (${meta.ovr} OVR)`,
-            description:
-              'Sua conta já possui um progresso mais avançado na nuvem do que este dispositivo. Deseja baixar a carreira da nuvem ou manter a local?',
+            description: cloudExistsForEmptyDevice
+              ? 'Sua conta já possui uma carreira salva na nuvem. Deseja restaurá-la neste dispositivo ou começar uma nova (mantendo a nuvem protegida até escolher)?'
+              : 'Sua conta já possui um progresso mais avançado na nuvem do que este dispositivo. Deseja baixar a carreira da nuvem ou manter a local?',
             primaryActionLabel: 'Baixar Carreira da Nuvem',
             onPrimaryAction: () => {
               mod
                 .loadCareerFromCloud(uid)
                 .then(loaded => {
+                  careerGenerationRef.current += 1;
+                  resetClubsMemoryToBaseline();
+                  applyWorldStateToClubs();
+                  applySavedClubSigningsToClubs();
+                  skipNextCloudUploadRef.current = true;
                   hasLocalChangesSinceSyncRef.current = false;
                   cloudConflictCheckedUidRef.current = uid;
                   setLastCloudSyncAt(loaded.metadata.updatedAt);
                   setPlayer({ ...loaded.player, currentWeekDay: loaded.player.currentWeekDay || 1 });
                 })
-                .catch(() => {
+                .catch(err => {
+                  console.warn('[CloudSync] Falha ao carregar save da nuvem:', err);
                   cloudConflictCheckedUidRef.current = uid;
                 });
             },
-            secondaryActionLabel: 'Manter Save Local',
+            secondaryActionLabel: cloudExistsForEmptyDevice ? 'Começar Nova Carreira' : 'Manter Save Local',
             onSecondaryAction: () => {
               cloudConflictCheckedUidRef.current = uid;
             }
@@ -248,7 +273,8 @@ export const App: React.FC = () => {
         }
         cloudConflictCheckedUidRef.current = uid;
       })
-      .catch(() => {
+      .catch(err => {
+        console.warn('[CloudSync] Falha ao checar metadados:', err);
         if (!cancelled) cloudConflictCheckedUidRef.current = uid;
       });
 
@@ -262,7 +288,11 @@ export const App: React.FC = () => {
     const mutatedLocally = prevPlayerRef.current !== player;
     prevPlayerRef.current = player;
     if (mutatedLocally && player) {
-      hasLocalChangesSinceSyncRef.current = true;
+      if (skipNextCloudUploadRef.current) {
+        skipNextCloudUploadRef.current = false;
+      } else {
+        hasLocalChangesSinceSyncRef.current = true;
+      }
     }
 
     if (player) {
@@ -303,6 +333,9 @@ export const App: React.FC = () => {
   };
 
   const handleResetCareer = () => {
+    careerGenerationRef.current += 1;
+    advancingToMatchRef.current = false;
+    dayCheckInFlightRef.current = false;
     try {
       localStorage.removeItem(STORAGE_KEY_PLAYER);
       localStorage.removeItem('craque_world_state_v1');
@@ -310,7 +343,10 @@ export const App: React.FC = () => {
       localStorage.removeItem('craque_club_signings_v1');
       localStorage.removeItem('craque_recent_opp_keys_v1');
       resetLeagueSimulationState();
-    } catch {}
+      resetClubsMemoryToBaseline();
+    } catch (err) {
+      console.warn('[App] Falha ao limpar storage durante reset:', err);
+    }
     setPopupQueue([]);
     setActiveTab('resumo');
     setPlayer(null);
@@ -401,7 +437,7 @@ export const App: React.FC = () => {
           subtitle: `Faltam ${matchDayPlayer.activeInjury.roundsRemaining} ${matchDayPlayer.activeInjury.roundsRemaining === 1 ? 'rodada' : 'rodadas'}`,
           description: `Sua conduta médica já foi definida com o DM. Acompanhe a partida da tribuna para avançar sua recuperação física.`,
           primaryActionLabel: 'Acompanhar da Tribuna & Avançar Rodada',
-          onPrimaryAction: () => handleSimulateInjuryRound(),
+          onPrimaryAction: () => popupHandlersRef.current.onSimulateSkip(),
           secondaryActionLabel: 'Ficar no Resumo'
         });
       }
@@ -415,7 +451,7 @@ export const App: React.FC = () => {
         title: 'Você está suspenso nesta rodada',
         description: 'Cumpra a suspensão nas arquibancadas para avançar à próxima rodada.',
         primaryActionLabel: 'Cumprir Suspensão',
-        onPrimaryAction: () => handleSimulateInjuryRound()
+        onPrimaryAction: () => popupHandlersRef.current.onSimulateSkip()
       });
       return;
     }
@@ -510,6 +546,7 @@ export const App: React.FC = () => {
       const lastPlayed = (nextPlayer.matchHistory || [])
         .filter(m => !m.skippedReason)
         .slice(-1)[0];
+      const expectedGen = careerGenerationRef.current;
       const opp = await generateRandomCareerOpportunity(
         nextPlayer,
         effectiveMatchDay,
@@ -527,7 +564,12 @@ export const App: React.FC = () => {
             }
           : undefined
       );
+      if (careerGenerationRef.current !== expectedGen) return 'handled';
       if (opp) {
+        const live = playerRef.current;
+        if (!live || live.currentMatchDay !== nextPlayer.currentMatchDay || live.activeOpportunity) {
+          return 'handled';
+        }
         setPlayer(curr => (curr ? { ...curr, activeOpportunity: opp } : null));
         setShowOpportunityModal(true);
         return 'handled';
@@ -553,23 +595,24 @@ export const App: React.FC = () => {
   };
 
   const handleAdvanceDay = () => {
-    if (!player) return;
+    const livePlayer = playerRef.current;
+    if (!livePlayer || dayCheckInFlightRef.current || advancingToMatchRef.current) return;
     triggerHaptic('tap');
 
     const effectiveMatchDay = Math.max(
-      player.currentMatchDay || 1,
-      (player.currentSeasonStats?.games || 0) + 1
+      livePlayer.currentMatchDay || 1,
+      (livePlayer.currentSeasonStats?.games || 0) + 1
     );
-    const clubObj = findClub(player.currentClub);
-    const weekDay = Math.min(4, Math.max(1, player.currentWeekDay || 1));
+    const clubObj = findClub(livePlayer.currentClub);
+    const weekDay = Math.min(4, Math.max(1, livePlayer.currentWeekDay || 1));
 
-    if (effectiveMatchDay > 38) {
+    if (livePlayer.isOffseasonWindow || effectiveMatchDay > 38) {
       enqueuePopup({
         id: `popup_window_${Date.now()}`,
         category: 'transfer_window',
         badge: 'Janela de Transferências',
         title: 'Mercado Aberto para Negociações!',
-        subtitle: `Fim da temporada ${player.seasonYear}`,
+        subtitle: `Pré-temporada ${livePlayer.seasonYear}`,
         description: 'Chegaram novas propostas de clubes interessados no seu futebol. Avalie os contratos e salários ou escolha permanecer.',
         primaryActionLabel: 'Ir para o Mercado da Bola',
         onPrimaryAction: () => {
@@ -583,11 +626,11 @@ export const App: React.FC = () => {
 
     // Dia 1 -> Dia 2 (Dia de Treino no CT)
     if (weekDay === 1) {
-      const effectiveCoach = getEffectiveClubCoachName(player, clubObj);
+      const effectiveCoach = getEffectiveClubCoachName(livePlayer, clubObj);
       const nextPlayer: PlayerProfile = {
-        ...player,
+        ...livePlayer,
         currentWeekDay: 2,
-        energy: Math.min(100, (player.energy || 75) + 4)
+        energy: Math.min(100, (livePlayer.energy || 75) + 4)
       };
       setPlayer(nextPlayer);
 
@@ -617,19 +660,23 @@ export const App: React.FC = () => {
     // Dia 2 -> Dia 3 (Bastidores, Oportunidades e Avisos de Condição)
     if (weekDay === 2) {
       const nextPlayer: PlayerProfile = {
-        ...player,
+        ...livePlayer,
         currentWeekDay: 3,
-        energy: Math.min(100, (player.energy || 75) + 3)
+        energy: Math.min(100, (livePlayer.energy || 75) + 3)
       };
       setPlayer(nextPlayer);
-      void runDay3BackstageCheck(nextPlayer, effectiveMatchDay, { notifyCupEve: true });
+      dayCheckInFlightRef.current = true;
+      void runDay3BackstageCheck(nextPlayer, effectiveMatchDay, { notifyCupEve: true })
+        .finally(() => {
+          dayCheckInFlightRef.current = false;
+        });
       return;
     }
 
     // Dia 3 -> Dia 4 (Dia de Jogo!)
     if (weekDay === 3) {
       const nextPlayer: PlayerProfile = {
-        ...player,
+        ...livePlayer,
         currentWeekDay: 4
       };
       setPlayer(nextPlayer);
@@ -643,7 +690,7 @@ export const App: React.FC = () => {
           subtitle: nextPlayer.suspensionReason || 'Suspenso por cartões',
           description: `Faltam ${nextPlayer.suspensionRoundsRemaining} rodada(s) para cumprir a punição. Acompanhe o jogo das arquibancadas para avançar a rodada.`,
           primaryActionLabel: 'Cumprir Suspensão Agora',
-          onPrimaryAction: () => handleSimulateInjuryRound(),
+          onPrimaryAction: () => popupHandlersRef.current.onSimulateSkip(),
           secondaryActionLabel: 'Ficar no Resumo'
         });
         return;
@@ -661,7 +708,7 @@ export const App: React.FC = () => {
             subtitle: `Faltam ${nextPlayer.activeInjury.roundsRemaining} ${nextPlayer.activeInjury.roundsRemaining === 1 ? 'rodada' : 'rodadas'}`,
             description: `Sua conduta médica já foi definida com o DM. Acompanhe a partida da tribuna para avançar sua recuperação física.`,
             primaryActionLabel: 'Acompanhar da Tribuna & Avançar Rodada',
-            onPrimaryAction: () => handleSimulateInjuryRound(),
+            onPrimaryAction: () => popupHandlersRef.current.onSimulateSkip(),
             secondaryActionLabel: 'Ficar no Resumo'
           });
         }
@@ -696,33 +743,34 @@ export const App: React.FC = () => {
         subtitle: `${nextFixture.competitionName} • ${nextFixture.stageName}`,
         description: `Chegou a hora! O vestiário está pronto e a torcida já lota o ${clubObj.stadium}. Deseja ir para a preleção da partida?`,
         primaryActionLabel: 'Ir para a Partida Agora',
-        onPrimaryAction: () => handleStartMatch(),
+        onPrimaryAction: () => popupHandlersRef.current.onStartMatch(),
         secondaryActionLabel: 'Preparar Antes'
       });
       return;
     }
 
     // Dia 4: Tenta abrir a partida (respeitando bloqueios)
-    handleStartMatch();
+    popupHandlersRef.current.onStartMatch();
   };
 
   const handleAdvanceToMatchDay = async () => {
-    if (!player || advancingToMatchRef.current) return;
+    const livePlayer = playerRef.current;
+    if (!livePlayer || advancingToMatchRef.current || dayCheckInFlightRef.current) return;
     const effectiveMatchDay = Math.max(
-      player.currentMatchDay || 1,
-      (player.currentSeasonStats?.games || 0) + 1
+      livePlayer.currentMatchDay || 1,
+      (livePlayer.currentSeasonStats?.games || 0) + 1
     );
-    if (effectiveMatchDay > 38) {
+    if (livePlayer.isOffseasonWindow || effectiveMatchDay > 38) {
       handleAdvanceDay();
       return;
     }
 
-    const weekDay = Math.min(4, Math.max(1, player.currentWeekDay || 1));
-    if (!player.weeklyTrainingDone && weekDay < 2) {
+    const weekDay = Math.min(4, Math.max(1, livePlayer.currentWeekDay || 1));
+    if (!livePlayer.weeklyTrainingDone && weekDay < 2) {
       handleAdvanceDay();
       return;
     }
-    if (!player.weeklyTrainingDone) {
+    if (!livePlayer.weeklyTrainingDone) {
       setPlayer(curr => (curr ? { ...curr, currentWeekDay: 4 } : null));
       enqueuePopup({
         id: `popup_ff_train_${Date.now()}`,
@@ -740,28 +788,31 @@ export const App: React.FC = () => {
       return;
     }
 
-    if (player.activeOpportunity) {
+    if (livePlayer.activeOpportunity) {
       setShowOpportunityModal(true);
       return;
     }
 
     if (weekDay < 3) {
       advancingToMatchRef.current = true;
+      const expectedGen = careerGenerationRef.current;
       try {
         const day3Player: PlayerProfile = {
-          ...player,
+          ...livePlayer,
           currentWeekDay: 3,
-          energy: Math.min(100, (player.energy || 75) + 3),
+          energy: Math.min(100, (livePlayer.energy || 75) + 3),
         };
         setPlayer(day3Player);
         const status = await runDay3BackstageCheck(day3Player, effectiveMatchDay, {
           notifyCupEve: false,
         });
-        if (status === 'handled') {
+        if (careerGenerationRef.current !== expectedGen || status === 'handled') {
           return;
         }
-        const day4Player: PlayerProfile = { ...day3Player, currentWeekDay: 4 };
-        setPlayer(day4Player);
+        const latestBeforeMatch = playerRef.current;
+        if (!latestBeforeMatch || latestBeforeMatch.activeOpportunity) return;
+        const day4Player: PlayerProfile = { ...latestBeforeMatch, currentWeekDay: 4 };
+        setPlayer(curr => (curr ? { ...curr, currentWeekDay: 4 } : null));
         openMatchDayFlow(day4Player);
       } finally {
         advancingToMatchRef.current = false;
@@ -769,14 +820,15 @@ export const App: React.FC = () => {
       return;
     }
 
-    const updated: PlayerProfile = { ...player, currentWeekDay: 4 };
+    const updated: PlayerProfile = { ...livePlayer, currentWeekDay: 4 };
     setPlayer(updated);
     openMatchDayFlow(updated);
   };
 
   const handleStartMatch = () => {
-    if (!player) return;
-    if ((player.suspensionRoundsRemaining || 0) > 0) {
+    const livePlayer = playerRef.current;
+    if (!livePlayer) return;
+    if ((livePlayer.suspensionRoundsRemaining || 0) > 0) {
       enqueuePopup({
         id: `popup_start_susp_${Date.now()}`,
         category: 'suspension',
@@ -784,29 +836,29 @@ export const App: React.FC = () => {
         title: 'Você está suspenso nesta rodada',
         description: 'Cumpra a suspensão nas arquibancadas para avançar à próxima rodada.',
         primaryActionLabel: 'Cumprir Suspensão',
-        onPrimaryAction: () => handleSimulateInjuryRound()
+        onPrimaryAction: () => popupHandlersRef.current.onSimulateSkip()
       });
       return;
     }
-    if (player.activeInjury && !player.activeInjury.isPlayingOnSacrifice) {
-      if (!player.activeInjury.treatmentChosen) {
+    if (livePlayer.activeInjury && !livePlayer.activeInjury.isPlayingOnSacrifice) {
+      if (!livePlayer.activeInjury.treatmentChosen) {
         setShowMedicalCenterModal(true);
       } else {
         enqueuePopup({
           id: `popup_start_inj_${Date.now()}`,
           category: 'injury',
           badge: 'Em Recuperação no DM',
-          title: player.activeInjury.name,
-          subtitle: `Faltam ${player.activeInjury.roundsRemaining} ${player.activeInjury.roundsRemaining === 1 ? 'rodada' : 'rodadas'}`,
+          title: livePlayer.activeInjury.name,
+          subtitle: `Faltam ${livePlayer.activeInjury.roundsRemaining} ${livePlayer.activeInjury.roundsRemaining === 1 ? 'rodada' : 'rodadas'}`,
           description: 'Sua conduta médica já foi definida com o DM. Acompanhe a partida da tribuna para avançar sua recuperação física.',
           primaryActionLabel: 'Acompanhar da Tribuna & Avançar Rodada',
-          onPrimaryAction: () => handleSimulateInjuryRound(),
+          onPrimaryAction: () => popupHandlersRef.current.onSimulateSkip(),
           secondaryActionLabel: 'Ficar no Resumo'
         });
       }
       return;
     }
-    if (!player.weeklyTrainingDone) {
+    if (!livePlayer.weeklyTrainingDone) {
       enqueuePopup({
         id: `popup_block_train_${Date.now()}`,
         category: 'training',
@@ -821,7 +873,7 @@ export const App: React.FC = () => {
       });
       return;
     }
-    const fixture = getNextMatchFixture(player);
+    const fixture = getNextMatchFixture(livePlayer);
     setActiveFixture(fixture);
     setActiveOpponent(fixture.opponent);
     setShowMatchModal(true);
@@ -835,7 +887,8 @@ export const App: React.FC = () => {
     const currentClubEnd = findClub(postMatchEcon.currentClub);
     const finalStandings = getSynchronizedLeagueStandings(currentClubEnd.leagueId || 'serie_a', {
       ...postMatchEcon,
-      currentMatchDay: 39
+      currentMatchDay: 39,
+      isOffseasonWindow: false
     });
     const wonLeagueTitle = finalStandings[0]?.clubId === currentClubEnd.id || finalStandings[0]?.clubName === postMatchEcon.currentClub;
 
@@ -980,6 +1033,7 @@ export const App: React.FC = () => {
 
     // Simulação Profunda do Universo do Futebol (com Acesso/Rebaixamento, Regens e Transferências)
     const worldReport = simulateWorldSeasonAdvance(postMatchEcon.seasonYear, postMatchEcon.currentClub, postMatchEcon);
+    clearClubSigningsStorage();
     if (worldReport.newsArticles && worldReport.newsArticles.length > 0) {
       endNews.unshift(...worldReport.newsArticles);
     }
@@ -1056,8 +1110,9 @@ export const App: React.FC = () => {
         p.status === 'active' ? { ...p, status: 'expired' as const } : p
       ),
       seasonYear: nextSeasonYear,
-      // Mantém currentMatchDay = 39 na pós-temporada para a Janela de Transferências abrir de fato;
+      // Mantém currentMatchDay = 39 e isOffseasonWindow = true na pós-temporada para a Janela de Transferências abrir de fato;
       // só retorna para Rodada 1 ao renovar, transferir, aceitar empréstimo ou optar por seguir com o contrato atual.
+      isOffseasonWindow: true,
       currentMatchDay: 39,
       currentWeekDay: 1,
       history: [...postMatchEcon.history, newHistoryRecord],
@@ -1087,8 +1142,13 @@ export const App: React.FC = () => {
       if (!curr) return curr;
       return {
         ...curr,
+        isOffseasonWindow: false,
         currentMatchDay: 1,
         currentWeekDay: 1,
+        weeklyTrainingDone: false,
+        weeklyPhysioDone: false,
+        trainingVerdict: undefined,
+        lastTrainingResult: undefined,
       };
     });
     setActiveTab('resumo');
@@ -1164,6 +1224,17 @@ export const App: React.FC = () => {
         outcome.score.playerTeam,
         outcome.score.opponentTeam
       );
+      if (completedMatchDay === 5 && !(restedPlayer.eliminatedCompetitions || []).includes('state_cup')) {
+        const sc = getStateCupStandings({ ...restedPlayer, currentMatchDay: 6, isOffseasonWindow: false });
+        const top4 = sc.standings.slice(0, 4);
+        const qualified = top4.some(s => s.clubId === currentClubObj.id || s.clubName === currentClubObj.name);
+        if (!qualified) {
+          restedPlayer = {
+            ...restedPlayer,
+            eliminatedCompetitions: [...(restedPlayer.eliminatedCompetitions || []), 'state_cup'],
+          };
+        }
+      }
     }
 
     const isLeagueFixture = activeFixture?.competitionType === 'league';
@@ -1280,9 +1351,9 @@ export const App: React.FC = () => {
           primaryActionLabel: marketOffer.type === 'loan' ? 'Aceitar Empréstimo' : 'Aceitar Venda',
           onPrimaryAction: () => {
             if (marketOffer.type === 'loan') {
-              handleAcceptLoan(marketOffer.targetClub.name);
+              popupHandlersRef.current.onLoan(marketOffer.targetClub.name);
             } else {
-              handleSelectTransferClub(marketOffer.targetClub.name);
+              popupHandlersRef.current.onTransfer(marketOffer.targetClub.name);
             }
           },
           secondaryActionLabel: 'Ficar e Brigar por Espaço'
@@ -1330,16 +1401,20 @@ export const App: React.FC = () => {
           wasInjured: isInjuredNow
         };
 
+        const oppGen = careerGenerationRef.current;
         generateRandomCareerOpportunity(restedPlayer, safeMatchDay, apiKey, recentContext).then(opp => {
-          if (opp) {
-            setPlayer(curr => {
-              if (!curr || curr.currentMatchDay !== safeMatchDay || curr.activeOpportunity) {
-                return curr;
-              }
-              return { ...curr, activeOpportunity: opp };
-            });
-            setShowOpportunityModal(true);
+          if (!opp || careerGenerationRef.current !== oppGen) return;
+          const liveNow = playerRef.current;
+          if (!liveNow || liveNow.currentMatchDay !== safeMatchDay || liveNow.activeOpportunity) {
+            return;
           }
+          setPlayer(curr => {
+            if (!curr || curr.currentMatchDay !== safeMatchDay || curr.activeOpportunity) {
+              return curr;
+            }
+            return { ...curr, activeOpportunity: opp };
+          });
+          setShowOpportunityModal(true);
         });
       }
     }
@@ -1348,6 +1423,7 @@ export const App: React.FC = () => {
   };
 
   const handleAcceptLoan = (targetClubName: string) => {
+    careerGenerationRef.current += 1;
     setPlayer(prev => {
       if (!prev) return prev;
       const ensuredPlayer = ensurePlayerEconomy(prev);
@@ -1375,17 +1451,21 @@ export const App: React.FC = () => {
         snippet: `Sem sequência no ${parentClubName}, o atleta busca minutos importantes vestindo a camisa do ${targetClubObj.name}.`,
       };
 
-      const nextMatchDay = ensuredPlayer.currentMatchDay > 38
+      const nextMatchDay = ensuredPlayer.isOffseasonWindow || ensuredPlayer.currentMatchDay > 38
         ? 1
         : Math.max(ensuredPlayer.currentMatchDay, (ensuredPlayer.currentSeasonStats?.games || 0) + 1);
 
       return {
         ...ensuredPlayer,
         currentClub: targetClubObj.name,
+        isOffseasonWindow: false,
         currentMatchDay: nextMatchDay,
         currentWeekDay: 1,
         energy: 100,
+        weeklyTrainingDone: false,
         weeklyPhysioDone: false,
+        trainingVerdict: undefined,
+        lastTrainingResult: undefined,
         teammateAffinities: undefined,
         clubBackstage: null,
         freeKickTakerPrivilege: false,
@@ -1429,11 +1509,13 @@ export const App: React.FC = () => {
   };
 
   const handleSelectTransferClub = (newClubName: string) => {
-    if (!player) return;
+    const livePlayer = playerRef.current;
+    if (!livePlayer) return;
 
-    const ensuredPlayer = ensurePlayerEconomy(player);
+    const ensuredPlayer = ensurePlayerEconomy(livePlayer);
     const targetClubObj = findClub(newClubName);
     const isCurrent = newClubName === ensuredPlayer.currentClub;
+    const isOffseason = Boolean(ensuredPlayer.isOffseasonWindow || ensuredPlayer.currentMatchDay > 38);
     const offer = calculateContractOffer(targetClubObj, ensuredPlayer, isCurrent);
     const nextBalance = (ensuredPlayer.bankBalanceEur || 0) + offer.signingBonusEur;
     const nextContract = {
@@ -1445,7 +1527,7 @@ export const App: React.FC = () => {
     };
     const signingTx = {
       id: `tx_sign_${Date.now()}`,
-      round: ensuredPlayer.currentMatchDay > 38 ? 1 : ensuredPlayer.currentMatchDay,
+      round: isOffseason ? 1 : ensuredPlayer.currentMatchDay,
       seasonYear: ensuredPlayer.seasonYear,
       label: `${isCurrent ? 'Luvas de Renovação' : 'Luvas de Assinatura'} — ${targetClubObj.shortName}`,
       amountEur: offer.signingBonusEur,
@@ -1463,15 +1545,24 @@ export const App: React.FC = () => {
         importance: 'alta'
       });
 
-      const nextMatchDay = ensuredPlayer.currentMatchDay > 38 
+      const nextMatchDay = isOffseason
         ? 1 
         : Math.max(ensuredPlayer.currentMatchDay, (ensuredPlayer.currentSeasonStats?.games || 0) + 1);
 
       triggerHaptic('trophy_award');
       setPlayer({
         ...ensuredPlayer,
+        isOffseasonWindow: false,
         currentMatchDay: nextMatchDay,
         currentWeekDay: 1,
+        ...(isOffseason
+          ? {
+              weeklyTrainingDone: false,
+              weeklyPhysioDone: false,
+              trainingVerdict: undefined,
+              lastTrainingResult: undefined,
+            }
+          : {}),
         contract: nextContract,
         bankBalanceEur: nextBalance,
         financeHistory: [signingTx, ...(ensuredPlayer.financeHistory || [])].slice(0, 30),
@@ -1493,6 +1584,7 @@ export const App: React.FC = () => {
       });
     } else {
       // Transferiu-se para novo clube (pode mudar de liga!)
+      careerGenerationRef.current += 1;
       const oldClub = ensuredPlayer.currentClub;
       const mem = createMemory(ensuredPlayer, {
         title: `Transferência bombástica para o ${newClubName}`,
@@ -1503,7 +1595,7 @@ export const App: React.FC = () => {
         importance: 'lendaria'
       });
 
-      const nextMatchDay = ensuredPlayer.currentMatchDay > 38 
+      const nextMatchDay = isOffseason
         ? 1 
         : Math.max(ensuredPlayer.currentMatchDay, (ensuredPlayer.currentSeasonStats?.games || 0) + 1);
 
@@ -1511,10 +1603,14 @@ export const App: React.FC = () => {
       setPlayer({
         ...ensuredPlayer,
         currentClub: newClubName,
+        isOffseasonWindow: false,
         currentMatchDay: nextMatchDay,
         currentWeekDay: 1,
         energy: 100,
+        weeklyTrainingDone: false,
         weeklyPhysioDone: false,
+        trainingVerdict: undefined,
+        lastTrainingResult: undefined,
         loanStatus: null,
         teammateAffinities: undefined,
         clubBackstage: null,
@@ -1555,23 +1651,37 @@ export const App: React.FC = () => {
   };
 
   const handleSimulateInjuryRound = () => {
-    if (!player) return;
+    const livePlayer = playerRef.current;
+    if (!livePlayer) return;
 
-    const fixture = getNextMatchFixture(player);
+    const fixture = getNextMatchFixture(livePlayer);
+    const playerClub = findClub(livePlayer.currentClub);
+    const skippedRoundNum = livePlayer.currentMatchDay || 1;
+
+    // Simula placar realista do clube na ausência do jogador para manter copas/estaduais/mata-mata íntegros
+    const edge = ((playerClub.prestige || 3) - (fixture.opponent.prestige || 3)) * 0.25 + (fixture.isHome === false ? -0.15 : 0.25);
+    let simHomeScore = Math.max(0, Math.min(4, Math.round(1.1 + edge + (Math.random() - 0.5) * 2.2)));
+    let simAwayScore = Math.max(0, Math.min(4, Math.round(1.0 - edge + (Math.random() - 0.5) * 2.2)));
+    if (fixture.isCupKnockout && simHomeScore === simAwayScore) {
+      if (Math.random() < 0.52 + edge * 0.15) simHomeScore += 1;
+      else simAwayScore += 1;
+    }
+
     const buildSkippedEntry = (reason: 'injury' | 'suspension'): MatchHistoryEntry => ({
-      round: player.currentMatchDay,
-      seasonYear: player.seasonYear,
+      round: skippedRoundNum,
+      seasonYear: livePlayer.seasonYear,
       competitionName: fixture.competitionName,
       competitionShort: fixture.competitionShort,
       competitionType: fixture.competitionType,
       stageName: fixture.stageName,
       opponentName: fixture.opponent.name,
       opponentShortName: fixture.opponent.shortName,
+      clubId: playerClub.id,
       opponentClubId: fixture.opponent.id,
       leagueRoundNumber: fixture.leagueRoundNumber,
       isHome: fixture.isHome,
-      playerTeamScore: 0,
-      opponentTeamScore: 0,
+      playerTeamScore: simHomeScore,
+      opponentTeamScore: simAwayScore,
       goals: 0,
       assists: 0,
       rating: 0,
@@ -1582,51 +1692,132 @@ export const App: React.FC = () => {
       skippedReason: reason
     });
 
-    // Caso 1: Cumprindo Suspensão Automática por Cartões
-    if ((player.suspensionRoundsRemaining || 0) > 0) {
-      const playerClub = findClub(player.currentClub);
-      const remaining = Math.max(0, (player.suspensionRoundsRemaining || 1) - 1);
+    const finalizeSkippedRoundState = (candidate: PlayerProfile): PlayerProfile => {
+      let resultPlayer = { ...candidate };
+
+      if (fixture.competitionType === 'state_cup') {
+        recordStateCupPlayerMatch(
+          resultPlayer.seasonYear || 2026,
+          skippedRoundNum,
+          playerClub.id,
+          fixture.opponent.id,
+          simHomeScore,
+          simAwayScore
+        );
+        if (skippedRoundNum === 5 && !(resultPlayer.eliminatedCompetitions || []).includes('state_cup')) {
+          const sc = getStateCupStandings({ ...resultPlayer, currentMatchDay: 6, isOffseasonWindow: false });
+          const qualified = sc.standings
+            .slice(0, 4)
+            .some(s => s.clubId === playerClub.id || s.clubName === playerClub.name);
+          if (!qualified) {
+            resultPlayer = {
+              ...resultPlayer,
+              eliminatedCompetitions: [...(resultPlayer.eliminatedCompetitions || []), 'state_cup'],
+            };
+          }
+        }
+      }
+
+      if (fixture.isCupKnockout && !fixture.isNationalTeamMatch) {
+        if (simHomeScore < simAwayScore) {
+          const prevElim = resultPlayer.eliminatedCompetitions || [];
+          if (!prevElim.includes(fixture.competitionType)) {
+            resultPlayer = {
+              ...resultPlayer,
+              eliminatedCompetitions: [...prevElim, fixture.competitionType],
+            };
+          }
+        } else if (fixture.trophyName && simHomeScore > simAwayScore) {
+          const prevTitles = resultPlayer.seasonTitlesWon || [];
+          if (!prevTitles.includes(fixture.trophyName)) {
+            resultPlayer = {
+              ...resultPlayer,
+              seasonTitlesWon: [...prevTitles, fixture.trophyName],
+              careerTotals: {
+                ...resultPlayer.careerTotals,
+                trophies: (resultPlayer.careerTotals.trophies || 0) + 1,
+              },
+            };
+          }
+        }
+      }
+
+      if (skippedRoundNum % 4 === 0 && skippedRoundNum < 38) {
+        const potmRes = evaluatePlayerOfTheMonth(resultPlayer, skippedRoundNum);
+        if (potmRes.triggered && potmRes.won && potmRes.award) {
+          const prevAw = resultPlayer.awards || {
+            motmCount: 0,
+            seasonMotmCount: 0,
+            potmHistory: [],
+            seasonAwards: [],
+            ballonDorCount: 0,
+          };
+          resultPlayer = {
+            ...resultPlayer,
+            marketValueEur: Number((resultPlayer.marketValueEur + potmRes.marketValueDelta).toFixed(1)),
+            moral: Math.min(100, (resultPlayer.moral || 80) + potmRes.moralDelta),
+            awards: { ...prevAw, potmHistory: [...prevAw.potmHistory, potmRes.award] },
+            memories: potmRes.memory ? [potmRes.memory, ...(resultPlayer.memories || [])] : resultPlayer.memories,
+            newsFeed: potmRes.newsArticle
+              ? [potmRes.newsArticle, ...(resultPlayer.newsFeed || [])].slice(0, 25)
+              : resultPlayer.newsFeed,
+          };
+        }
+      }
+
+      try {
+        const completedRounds = getCompletedLeagueRoundsForPlayer(resultPlayer);
+        syncActiveLeaguesUpToRound(completedRounds, resultPlayer);
+      } catch (err) {
+        console.warn('[App] Falha ao sincronizar ligas após rodada simulada:', err);
+      }
+
+      return resultPlayer;
+    };
+
+    // Caso 1: Cumprindo Suspensão Automática por Cartões (também avança lesão concomitante)
+    if ((livePlayer.suspensionRoundsRemaining || 0) > 0) {
+      let workingPlayer = livePlayer;
+      if (workingPlayer.activeInjury && workingPlayer.activeInjury.occurredAtRound < skippedRoundNum) {
+        workingPlayer = advanceInjuryRound(workingPlayer).updatedPlayer;
+      }
+
+      const remaining = Math.max(0, (workingPlayer.suspensionRoundsRemaining || 1) - 1);
       const suspArticle: NewsArticle = {
         id: `news_susp_${Date.now()}`,
-        round: player.currentMatchDay,
-        matchDay: player.currentMatchDay,
+        round: skippedRoundNum,
+        matchDay: skippedRoundNum,
         dateStr: new Date().toLocaleDateString('pt-BR'),
         outlet: 'ge.globo',
         badgeColor: '#F59E0B',
         category: 'match',
         categoryLabel: 'Suspensão Cumprida',
-        headline: `${player.surname.toUpperCase()} cumpre suspensão automática e volta a ficar à disposição no ${playerClub.shortName}`,
-        snippet: `Fora da relação por ${player.suspensionReason || 'cartões'}, o camisa #${player.number} acompanhou a partida dos camarotes e está liberado para retornar na próxima rodada.`
+        headline: `${workingPlayer.surname.toUpperCase()} cumpre suspensão automática e volta a ficar à disposição no ${playerClub.shortName}`,
+        snippet: `Fora da relação por ${workingPlayer.suspensionReason || 'cartões'}, o camisa #${workingPlayer.number} acompanhou a partida (${playerClub.shortName} ${simHomeScore}x${simAwayScore} ${fixture.opponent.shortName}) dos camarotes e está liberado na próxima rodada.`
       };
 
       const skippedEntry = buildSkippedEntry('suspension');
-      const skippedRoundNum = player.currentMatchDay || 1;
       const nextPlayerBase: PlayerProfile = {
-        ...player,
+        ...workingPlayer,
         currentMatchDay: skippedRoundNum + 1,
         currentWeekDay: 1,
         suspensionRoundsRemaining: remaining,
-        suspensionReason: remaining === 0 ? undefined : player.suspensionReason,
-        energy: Math.min(100, (player.energy || 75) + 25),
-        matchHistory: [...(player.matchHistory || []), skippedEntry],
-        newsFeed: [suspArticle, ...(player.newsFeed || [])].slice(0, 25),
+        suspensionReason: remaining === 0 ? undefined : workingPlayer.suspensionReason,
+        energy: Math.min(100, (workingPlayer.energy || 75) + 25),
+        matchHistory: [...(workingPlayer.matchHistory || []), skippedEntry],
+        newsFeed: [suspArticle, ...(workingPlayer.newsFeed || [])].slice(0, 25),
         weeklyTrainingDone: false,
         weeklyPhysioDone: false,
         trainingVerdict: undefined,
         lastTrainingResult: undefined
       };
       const rawSuspPlayer = processPostMatchEconomy(nextPlayerBase, skippedRoundNum, 0, false).updatedPlayer;
-      const nextPlayerWithHistory: PlayerProfile = {
+      const nextPlayerWithHistory = finalizeSkippedRoundState({
         ...rawSuspPlayer,
         activePromises: (rawSuspPlayer.activePromises || []).map(p =>
           p.status === 'active' && p.deadlineRound < rawSuspPlayer.currentMatchDay ? { ...p, status: 'expired' as const } : p
         ),
-      };
-
-      try {
-        const completedRounds = getCompletedLeagueRoundsForPlayer(nextPlayerWithHistory);
-        syncActiveLeaguesUpToRound(completedRounds, nextPlayerWithHistory);
-      } catch {}
+      });
 
       if (nextPlayerWithHistory.currentMatchDay > 38) {
         finalizeSeasonRollover(nextPlayerWithHistory);
@@ -1647,23 +1838,21 @@ export const App: React.FC = () => {
       return;
     }
 
-    if (!player.activeInjury) return;
-
-    const playerClub = findClub(player.currentClub);
+    if (!livePlayer.activeInjury) return;
 
     // Avança 1 rodada do protocolo de recuperação no DM (já cria memória de superação quando curado)
-    const adv = advanceInjuryRound(player);
+    const adv = advanceInjuryRound(livePlayer);
     const healed = adv.healed;
     const updated = adv.updatedPlayer;
 
     const newsTitle = healed
-      ? `ALTA MÉDICA: ${player.surname.toUpperCase()} está 100% recuperado e liberado para voltar aos gramados!`
-      : `BOLETIM DO DM: ${player.surname.toUpperCase()} cumpre protocolo médico e desfalca o ${playerClub.shortName} na rodada`;
+      ? `ALTA MÉDICA: ${livePlayer.surname.toUpperCase()} está 100% recuperado e liberado para voltar aos gramados!`
+      : `BOLETIM DO DM: ${livePlayer.surname.toUpperCase()} cumpre protocolo médico e desfalca o ${playerClub.shortName} na rodada`;
 
     const newsArticle: NewsArticle = {
       id: `news_dm_${Date.now()}`,
-      round: player.currentMatchDay,
-      matchDay: player.currentMatchDay,
+      round: skippedRoundNum,
+      matchDay: skippedRoundNum,
       dateStr: new Date().toLocaleDateString('pt-BR'),
       outlet: 'ge.globo',
       badgeColor: healed ? '#10B981' : '#EF4444',
@@ -1671,8 +1860,8 @@ export const App: React.FC = () => {
       categoryLabel: healed ? 'Alta Médica Oficial' : 'Boletim do DM',
       headline: newsTitle,
       snippet: healed
-        ? `Após cumprir o protocolo médico do Departamento Médico, ${player.surname} foi reavaliado pelo chefe do DM e liberado para treinar e jogar com bola.`
-        : `O atleta acompanhou a rodada da tribuna enquanto cumpria sessões de fisioterapia no DM. Restam ${updated.activeInjury?.roundsRemaining || 0} rodada(s) para o retorno.`,
+        ? `Após cumprir o protocolo médico do Departamento Médico, ${livePlayer.surname} foi reavaliado pelo chefe do DM e liberado para treinar e jogar com bola.`
+        : `O atleta acompanhou a partida (${playerClub.shortName} ${simHomeScore}x${simAwayScore} ${fixture.opponent.shortName}) da tribuna enquanto cumpria fisioterapia. Restam ${updated.activeInjury?.roundsRemaining || 0} rodada(s) para o retorno.`,
       socialMediaPost: {
         author: 'Torcida Raiz',
         handle: '@torcida_raiz',
@@ -1682,13 +1871,12 @@ export const App: React.FC = () => {
     };
 
     const skippedInj = buildSkippedEntry('injury');
-    const skippedInjRound = player.currentMatchDay || 1;
-    const safeMatchDay = skippedInjRound + 1;
+    const safeMatchDay = skippedRoundNum + 1;
     const nextInjBase: PlayerProfile = {
       ...updated,
       currentMatchDay: safeMatchDay,
       currentWeekDay: 1,
-      energy: Math.min(100, (updated.energy || 75) + 30), // Descanso total na tribuna recupera energia!
+      energy: Math.min(100, (updated.energy || 75) + 30),
       matchHistory: [...(updated.matchHistory || []), skippedInj],
       newsFeed: [newsArticle, ...(updated.newsFeed || [])].slice(0, 25),
       memories: [...(updated.memories || [])],
@@ -1697,19 +1885,13 @@ export const App: React.FC = () => {
       trainingVerdict: undefined,
       lastTrainingResult: undefined
     };
-    const rawInjPlayer = processPostMatchEconomy(nextInjBase, skippedInjRound, 0, false).updatedPlayer;
-    const nextInjPlayer: PlayerProfile = {
+    const rawInjPlayer = processPostMatchEconomy(nextInjBase, skippedRoundNum, 0, false).updatedPlayer;
+    const nextInjPlayer = finalizeSkippedRoundState({
       ...rawInjPlayer,
       activePromises: (rawInjPlayer.activePromises || []).map(p =>
         p.status === 'active' && p.deadlineRound < safeMatchDay ? { ...p, status: 'expired' as const } : p
       ),
-    };
-
-    // Sincroniza simulação das ligas apenas se a rodada pulada for de liga
-    try {
-      const completedRounds = getCompletedLeagueRoundsForPlayer(nextInjPlayer);
-      syncActiveLeaguesUpToRound(completedRounds, nextInjPlayer);
-    } catch {}
+    });
 
     if (nextInjPlayer.currentMatchDay > 38) {
       finalizeSeasonRollover(nextInjPlayer);
@@ -1729,7 +1911,21 @@ export const App: React.FC = () => {
     });
   };
 
-  const activePopup = popupQueue.length > 0 && !showMatchModal ? popupQueue[0] : null;
+  popupHandlersRef.current = {
+    onTransfer: handleSelectTransferClub,
+    onLoan: handleAcceptLoan,
+    onSimulateSkip: handleSimulateInjuryRound,
+    onStartMatch: handleStartMatch,
+  };
+
+  const activePopup =
+    popupQueue.length > 0 &&
+    !showMatchModal &&
+    !showTransitionModal &&
+    !showOpportunityModal &&
+    !showMedicalCenterModal
+      ? popupQueue[0]
+      : null;
 
   return (
     <div className="min-h-screen bg-[#0a0d12] text-slate-100 flex flex-col font-sans pb-20 sm:pb-10 selection:bg-emerald-500 selection:text-black">
@@ -1748,6 +1944,11 @@ export const App: React.FC = () => {
             <PlayerIdentitySetup
               onComplete={handleCareerCreated}
               onLoadExistingCareer={(loaded) => {
+                careerGenerationRef.current += 1;
+                resetClubsMemoryToBaseline();
+                applyWorldStateToClubs();
+                applySavedClubSigningsToClubs();
+                skipNextCloudUploadRef.current = true;
                 setPlayer({ ...loaded, currentWeekDay: loaded.currentWeekDay || 1 });
                 setActiveTab('resumo');
               }}
@@ -1849,7 +2050,14 @@ export const App: React.FC = () => {
             onSaveApiKey={handleSaveApiKey}
             onResetCareer={handleResetCareer}
             player={player}
-            onImportPlayer={(imported) => setPlayer({ ...imported, currentWeekDay: imported.currentWeekDay || 1 })}
+            onImportPlayer={(imported) => {
+              careerGenerationRef.current += 1;
+              resetClubsMemoryToBaseline();
+              applyWorldStateToClubs();
+              applySavedClubSigningsToClubs();
+              skipNextCloudUploadRef.current = true;
+              setPlayer({ ...imported, currentWeekDay: imported.currentWeekDay || 1 });
+            }}
             cloudUser={cloudUser}
             lastCloudSyncAt={lastCloudSyncAt}
             onCloudSynced={(ts) => setLastCloudSyncAt(ts)}
@@ -1871,7 +2079,12 @@ export const App: React.FC = () => {
             dismissCurrentPopup();
             if (cb) cb();
           }}
-          onDismiss={dismissCurrentPopup}
+          onDismiss={() => {
+            const cb = activePopup.onSecondaryAction;
+            const isCloudPrompt = activePopup.id.startsWith('popup_cloud_conflict_');
+            dismissCurrentPopup();
+            if (isCloudPrompt && cb) cb();
+          }}
         />
       )}
 

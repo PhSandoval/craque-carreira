@@ -45,7 +45,7 @@ export const MatchIntroView: React.FC<MatchIntroViewProps> = ({
           <ClubBadge club={playerClub} size="lg" />
           <div className="min-w-0">
             <span className="text-sm sm:text-base font-bold text-white block truncate">
-              {player.currentClub}
+              {playerClub.shortName || playerClub.name}
             </span>
             <span className="text-[11px] text-slate-400">
               {fixture?.isHome === false ? 'Visitante' : 'Mandante'}

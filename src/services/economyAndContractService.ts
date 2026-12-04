@@ -129,14 +129,23 @@ export function ensurePlayerEconomy(player: PlayerProfile): PlayerProfile {
         roleLabel: getRoleLabelForContract(player.ovr)
       };
 
-  const bankBalanceEur = typeof player.bankBalanceEur === 'number'
-    ? Math.max(0, Math.round(player.bankBalanceEur))
-    : contract.monthlySalaryEur * 2;
+  const bankBalanceEur =
+    typeof player.bankBalanceEur === 'number' && Number.isFinite(player.bankBalanceEur)
+      ? Math.max(0, Math.round(player.bankBalanceEur))
+      : contract.monthlySalaryEur * 2;
+  const marketValueEur =
+    typeof player.marketValueEur === 'number' && Number.isFinite(player.marketValueEur)
+      ? Math.max(0.2, Number(player.marketValueEur.toFixed(1)))
+      : 1.5;
 
   return {
     ...player,
+    marketValueEur,
     contract,
     bankBalanceEur,
+    history: Array.isArray(player.history) ? player.history : [],
+    memories: Array.isArray(player.memories) ? player.memories : [],
+    rivals: Array.isArray(player.rivals) ? player.rivals : [],
     activeSponsors: Array.isArray(player.activeSponsors) ? player.activeSponsors : [],
     financeHistory: Array.isArray(player.financeHistory) ? player.financeHistory : [],
     purchasedUpgrades: Array.isArray(player.purchasedUpgrades) ? player.purchasedUpgrades : [],
@@ -411,13 +420,18 @@ export function purchaseStrategicInvestment(
     };
     msg = `Ação social emocionante realizada! +10% Torcida, +8% Moral e registro no Dossiê.`;
   } else if (investmentId === 'hyperbaric_chef') {
-    const newAttrs = {
-      ...updated.attributes,
-      physical: Math.min(99, (updated.attributes.physical || 65) + 2)
+    const hydratedAttrs = hydrateFMAttributes(updated.attributes, updated.position);
+    const newAttrs: PlayerAttributes = {
+      ...hydratedAttrs,
+      physical: Math.min(99, (hydratedAttrs.physical || 65) + 2),
+      strength: Math.min(99, (hydratedAttrs.strength || hydratedAttrs.physical || 65) + 2),
+      stamina: Math.min(99, (hydratedAttrs.stamina || hydratedAttrs.physical || 65) + 2),
+      balance: Math.min(99, (hydratedAttrs.balance || hydratedAttrs.physical || 65) + 1)
     };
     updated = {
       ...updated,
       attributes: newAttrs,
+      ovr: Math.max(updated.ovr, computePositionOvr(newAttrs, updated.position)),
       moral: Math.min(100, (updated.moral || 80) + 5),
       energy: Math.min(100, (updated.energy || 75) + 25)
     };
@@ -439,7 +453,7 @@ export function registerSponsorshipFromOpportunity(
   rawPlayer: PlayerProfile,
   opportunity: CareerOpportunity,
   chosenOptionLabel: string
-): { updatedPlayer: PlayerProfile; dealAdded?: SponsorshipDeal } {
+): { updatedPlayer: PlayerProfile; dealAdded?: SponsorshipDeal; capReached?: boolean } {
   const player = ensurePlayerEconomy(rawPlayer);
   const lowered = chosenOptionLabel.toLowerCase();
   const isRefusal =
@@ -454,7 +468,7 @@ export function registerSponsorshipFromOpportunity(
   const brand = detectBrandFromOpportunity(opportunity);
   const existing = (player.activeSponsors || []).filter(s => s.brand !== brand);
   if (existing.length >= 3) {
-    return { updatedPlayer: player };
+    return { updatedPlayer: player, capReached: true };
   }
   const club = findClub(player.currentClub);
   const prestige = club.prestige || 3;
